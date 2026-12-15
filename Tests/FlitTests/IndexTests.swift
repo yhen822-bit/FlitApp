@@ -51,3 +51,31 @@ import Testing
   let filtered = Fuzzy.search(active.map(\.row), query: " SLK ")
   #expect(filtered.first?.id == "app:test.slack")
 }
+
+@Test @MainActor func refreshWithinThirtySeconds() async throws {
+  let fm = FileManager.default
+  let root = fm.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+  try fm.createDirectory(at: root, withIntermediateDirectories: true)
+  defer { try? fm.removeItem(at: root) }
+  let catalog = AppCatalog()
+  catalog.extra = [root.path]
+  let id = "org.example.flit.fixture." + UUID().uuidString
+  catalog.start()
+  let deadline = ContinuousClock.now + .seconds(10)
+  while catalog.apps.isEmpty && ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  try #require(!catalog.apps.isEmpty)
+  let contents = root.appending(path: "Fixture.app/Contents")
+  try fm.createDirectory(at: contents, withIntermediateDirectories: true)
+  let plist = try PropertyListSerialization.data(
+    fromPropertyList: ["CFBundleIdentifier": id], format: .xml, options: 0)
+  try plist.write(to: contents.appending(path: "Info.plist"))
+  let start = ContinuousClock.now
+  while !catalog.apps.contains(where: { $0.id == id }) && ContinuousClock.now - start < .seconds(30)
+  {
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  #expect(catalog.apps.contains { $0.id == id })
+  #expect(ContinuousClock.now - start < .seconds(30))
+}

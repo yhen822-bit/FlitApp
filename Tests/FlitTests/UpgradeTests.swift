@@ -34,3 +34,28 @@ import Testing
   #expect(clips == previous)
   #expect(!FileManager.default.fileExists(atPath: orphan.path))
 }
+
+@Test @MainActor func linkActionsPersist() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let model = Links()
+  try await model.attach(Storage.open(at: root))
+  var link = Quicklink()
+  link.name = "Fixture"
+  link.link = "https://example.org"
+  model.commit([link])
+  while model.busy { await Task.yield() }
+  #expect(model.rows.map(\.title) == ["Fixture"])
+  model.perform(.duplicate, item: link, apps: [])
+  while model.busy { await Task.yield() }
+  model.perform(.toggle, item: link, apps: [])
+  while model.busy { await Task.yield() }
+  let restored = Links()
+  try await restored.attach(Storage.open(at: root))
+  #expect(restored.items.count == 2)
+  #expect(restored.rows.map(\.title) == ["Fixture 2"])
+  restored.commit([])
+  while restored.busy { await Task.yield() }
+  try await model.attach(Storage.open(at: root))
+  #expect(model.items.isEmpty)
+}

@@ -59,3 +59,9 @@ open build/Flit.app
 ## 双屏集成检查
 
 `scripts/check-windows.sh "$HOME/Applications/Flit.app"` 对安装副本执行检查。脚本编译一个独立、无用户数据的测试应用。Flit 会读取真实屏幕的可用区域，授权后只对该测试应用执行窗口操作，结束后关闭测试应用。未授权会输出 SKIP 并返回非零。使用 ad-hoc 签名时，修改可执行文件后应重新检查权限。
+
+### 复现检查
+
+- `swift test` 包含一次真实的 25 秒目录轮询，在临时目录创建测试应用条目并验证它在 30 秒内出现。Vision 测试使用进程内绘制的文字样图，分别调用快速和准确模式。
+- `build/Flit.app/Contents/MacOS/Flit --smoke-test --check-history` 通过独立粘贴板进行三次记录，输出耗时和匹配状态。若系统正在进行安全输入或前台应用在排除列表中，过滤逻辑仍会生效。不要在测试期间切换应用。
+- `build/Flit.app/Contents/MacOS/Flit --smoke-test --render-test` 在 build 目录输出启动器和设置内容视图，便于检查排版。系统合成的毛玻璃与标题栏效果需要在实际窗口中查看。

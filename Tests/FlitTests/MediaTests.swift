@@ -57,3 +57,27 @@ import Testing
   #expect(!late)
   #expect(!FileManager.default.fileExists(atPath: folder.path))
 }
+
+@Test @MainActor func visionReadsFixture() async throws {
+  let image = try #require(
+    NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: 900, pixelsHigh: 200,
+      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+  let context = try #require(NSGraphicsContext(bitmapImageRep: image))
+  NSGraphicsContext.saveGraphicsState()
+  NSGraphicsContext.current = context
+  NSColor.white.setFill()
+  NSRect(x: 0, y: 0, width: 900, height: 200).fill()
+  NSString(string: "SAMPLE TEXT").draw(
+    at: NSPoint(x: 80, y: 55),
+    withAttributes: [
+      .font: NSFont.systemFont(ofSize: 90, weight: .medium), .foregroundColor: NSColor.black,
+    ])
+  NSGraphicsContext.restoreGraphicsState()
+  let bytes = try #require(image.representation(using: .png, properties: [:]))
+  for accurate in [false, true] {
+    let result = try await Task.detached { try Media.recognize(bytes, accurate: accurate) }.value
+    #expect(result.contains("SAMPLE TEXT"))
+  }
+}
