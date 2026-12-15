@@ -74,7 +74,7 @@ enum Fuzzy {
       if rows[item.group] == nil { groups.append(item.group) }
       rows[item.group, default: []].append(item)
     }
-    let priority = [Strings.apps, Strings.commands]
+    let priority = [Strings.apps, Strings.links, Strings.commands]
     groups.sort { lhs, rhs in
       let a = scored.first { $0.0.group == lhs }?.1 ?? 0
       let b = scored.first { $0.0.group == rhs }?.1 ?? 0

@@ -56,6 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let store = try await Storage.open(at: root)
         state.storage = store
         try await state.catalog.attach(store)
+        state.links.changed = state.catalog.changed
+        try await state.links.attach(store)
         if smoke {
 
           precondition(NSApp.activationPolicy() == .accessory && settingsWindow == nil)

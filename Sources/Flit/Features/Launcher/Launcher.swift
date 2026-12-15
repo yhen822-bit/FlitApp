@@ -126,7 +126,11 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   private var pendingEnter = false
   private var actionTarget: ResultRow?
 
+  private var parameters: ParameterSession?
+
   func hide() {
+    parameters = nil
+    search.isEditable = true
     searchTask?.cancel()
     request += 1
     generation += 1
@@ -144,7 +148,13 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
   }
 
-  func controlTextDidChange(_ obj: Notification) { update() }
+  func controlTextDidChange(_ obj: Notification) {
+    if let session = parameters {
+      session.values[session.index] = search.stringValue
+    } else {
+      update()
+    }
+  }
 
   private func application(_ row: ResultRow) -> IndexedApp? {
     guard row.id.hasPrefix("app:") else { return nil }
@@ -152,6 +162,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   func update(restoring index: Int = 0) {
+    guard parameters == nil else { return }
     let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     request += 1
     let token = request
@@ -161,15 +172,20 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     results.selection.index = 0
     let apps = state.catalog.apps
     let ranking = state.catalog.ranking
+    let commands: [ResultRow] = [.settings, .create]
     if results.actionMode, let target = actionTarget {
-      let menu = application(target)?.actions ?? [target]
+      let menu =
+        application(target)?.actions ?? link(target).map { item in
+          LinkAction.allCases.map { $0.row(item) }
+        } ?? [target]
       results.rows = query.isEmpty ? menu : Fuzzy.search(menu, query: query)
     } else if query.isEmpty {
       results.rows =
-        Array(Fuzzy.search(ranking.rows(apps), query: "", ranking: ranking).prefix(8)) + [.settings]
+        Array(Fuzzy.search(ranking.rows(apps), query: "", ranking: ranking).prefix(8)) + commands
     } else {
+      let links = state.links.rows
       let work = Task.detached(priority: .userInitiated) {
-        Fuzzy.search(ranking.rows(apps) + [.settings], query: query, ranking: ranking)
+        Fuzzy.search(ranking.rows(apps) + links + commands, query: query, ranking: ranking)
       }
       searchTask = work
       Task {
@@ -203,7 +219,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   private func actions() {
-    guard results.current != nil, !results.actionMode else { return }
+    guard parameters == nil, results.current != nil, !results.actionMode else { return }
     guard searchTask == nil else { return }
     actionTarget = results.current
     previousQuery = search.stringValue
@@ -216,6 +232,13 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   private func execute(_ index: Int) {
+    if let session = parameters {
+      if session.argument.options.indices.contains(index) {
+        session.values[session.index] = session.argument.options[index]
+      }
+      submit(session)
+      return
+    }
     if searchTask != nil {
       pendingEnter = true
       return
@@ -226,7 +249,35 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
     let row = results.rows[index]
     let target = results.actionMode ? actionTarget ?? row : row
-    if let app = application(target) {
+    if target.id == "create" {
+      hide()
+      state.links.edit(apps: state.catalog.apps)
+    } else if let item = link(target) {
+      let action = results.actionMode ? Int(row.id).flatMap(LinkAction.init(rawValue:)) : .open
+      guard let action else { return }
+      if action == .open || action == .choose {
+        guard let template = try? Template(item.link) else {
+          hide()
+          Dialog.message(Strings.invalidLink)
+          return
+        }
+        let session = ParameterSession(item, template, action == .choose)
+        if template.arguments.isEmpty {
+          submit(session)
+          return
+        }
+        if !results.actionMode {
+          previousQuery = search.stringValue
+          previousIndex = index
+        }
+        results.actionMode = false
+        parameters = session
+        display(session)
+      } else {
+        hide()
+        state.links.perform(action, item: item, apps: state.catalog.apps)
+      }
+    } else if let app = application(target) {
       let action = results.actionMode ? Int(row.id).flatMap(AppAction.init(rawValue:)) : .open
       guard let action else {
         NSSound.beep()
@@ -243,6 +294,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
   func handle(_ event: NSEvent) -> Bool {
     if (search.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
+    if let session = parameters { return handleParameter(event, session) }
     let command = event.modifierFlags.contains(.command)
     switch Int(event.keyCode) {
     case kVK_UpArrow, kVK_DownArrow:
@@ -291,5 +343,94 @@ extension Launcher {
     key(kVK_Escape, "\u{1B}")
     precondition(!visible, "Second Esc")
     print("PASS: first character and two-stage Escape")
+  }
+}
+
+private final class ParameterSession {
+  let item: Quicklink
+  let template: Template
+  let choose: Bool
+  var values: [String]
+  var index = 0
+  var argument: Template.Argument { template.arguments[index] }
+  init(_ item: Quicklink, _ template: Template, _ choose: Bool) {
+    self.item = item
+    self.choose = choose
+    self.template = template
+    values = template.arguments.map { $0.initial ?? "" }
+  }
+}
+
+extension Launcher {
+  private func link(_ row: ResultRow) -> Quicklink? {
+    state.links.items.first { row.id == "link:" + $0.id }
+  }
+
+  private func display(_ session: ParameterSession) {
+    let arg = session.argument
+    search.placeholderString = arg.name
+    search.stringValue = session.values[session.index]
+    results.rows = session.template.arguments.enumerated().map { i, arg in
+      ResultRow(
+        id: "arg-\(i)", title: arg.name, subtitle: session.values[i],
+        symbol: i == session.index ? "pencil" : "text.cursor", group: session.item.name)
+    }
+    results.selection.index = session.index
+    if !arg.options.isEmpty {
+      results.rows = arg.options.map {
+        ResultRow(id: $0, title: $0, subtitle: "", symbol: "chevron.down", group: arg.name)
+      }
+      results.selection.index = arg.options.firstIndex(of: search.stringValue) ?? 0
+      search.stringValue = arg.options[results.selection.index]
+      session.values[session.index] = search.stringValue
+    }
+    layout()
+    panel.makeFirstResponder(search)
+    search.selectText(nil)
+  }
+
+  private func submit(_ session: ParameterSession) {
+    if let missing = session.values.indices.first(where: {
+      session.values[$0].isEmpty && session.template.arguments[$0].initial == nil
+    }) {
+      session.index = missing
+      display(session)
+      search.placeholderString = Strings.missingArgument + " · " + session.argument.name
+      NSSound.beep()
+      return
+    }
+    do {
+      let url = try session.template.url(values: session.values)
+      hide()
+      state.links.open(url, with: session.item.openWith, choose: session.choose)
+    } catch {
+      NSSound.beep()
+      search.placeholderString = Strings.invalidLink
+    }
+  }
+
+  private func handleParameter(_ event: NSEvent, _ session: ParameterSession) -> Bool {
+    let count = session.values.count
+    switch Int(event.keyCode) {
+    case kVK_Escape:
+      parameters = nil
+      search.placeholderString = Strings.search
+      search.stringValue = previousQuery
+      update(restoring: previousIndex)
+    case kVK_Tab:
+      session.index =
+        (session.index + (event.modifierFlags.contains(.shift) ? count - 1 : 1)) % count
+      display(session)
+    case kVK_Return, kVK_ANSI_KeypadEnter: submit(session)
+    case kVK_UpArrow, kVK_DownArrow:
+      guard !session.argument.options.isEmpty else { return false }
+      results.selection.move(
+        event.keyCode == kVK_UpArrow ? -1 : 1, groups: results.rows.map(\.group), jump: false)
+      search.stringValue = session.argument.options[results.selection.index]
+      session.values[session.index] = search.stringValue
+      search.selectText(nil)
+    default: return !session.argument.options.isEmpty && !event.modifierFlags.contains(.command)
+    }
+    return true
   }
 }

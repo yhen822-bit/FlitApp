@@ -9,6 +9,7 @@ struct ResultRow: Identifiable, Sendable {
   var terms: [String] = []
   var iconPath: String?
   var alias: String?
+  var site: URL?
   static let settings = ResultRow(
     id: "settings", title: Strings.settings, subtitle: "Settings",
     symbol: "gearshape", group: Strings.commands)
@@ -101,7 +102,9 @@ struct ResultsView: View {
 
   private func row(_ item: ResultRow, selected: Bool) -> some View {
     HStack(spacing: 12) {
-      if let path = item.iconPath {
+      if let url = item.site {
+        SiteIcon(url: url)
+      } else if let path = item.iconPath {
         Image(nsImage: AppIcons.icon(path)).resizable().frame(width: 28, height: 28)
       } else {
         Image(systemName: item.symbol).font(.system(size: 19)).frame(width: 28)

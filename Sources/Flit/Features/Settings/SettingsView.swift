@@ -5,6 +5,7 @@ final class AppState {
   var storage: Storage?
   var storageFailed = false
   let catalog = AppCatalog()
+  let links = Links()
   let keys = Hotkeys { CarbonRegistry.shared.replace($0, $1) }
 }
 
@@ -48,6 +49,7 @@ struct SettingsView: View {
       }
       .formStyle(.grouped)
       .tabItem { Label(Strings.general, systemImage: "gearshape") }
+      LinkSettings(state: state).tabItem { Label(Strings.links, systemImage: "link") }
       AppSettings(catalog: state.catalog).tabItem {
         Label(Strings.apps, systemImage: "square.grid.2x2")
       }

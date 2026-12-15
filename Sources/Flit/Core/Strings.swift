@@ -56,3 +56,28 @@ extension Strings {
     "打开", "在 Finder 中显示", "显示包内容", "拷贝 Bundle ID", "拷贝路径", alias, "隐藏", "退出", "强制退出",
   ]
 }
+
+extension Strings {
+  static let links = "快捷链接"
+  static let createLink = "新建快捷链接…"
+  static let editLink = "编辑快捷链接"
+  static let name = "名称"
+  static let template = "链接或路径"
+  static let pasteLink = "从剪贴板填入"
+  static let systemDefault = "系统默认"
+  static let openWith = "打开方式"
+  static let hidden = "在启动器中隐藏"
+  static let visible = "在启动器中显示"
+  static let fetchIcons = "从 HTTPS 站点获取图标"
+  static let invalidLink = "请检查名称、链接和参数格式。参数最多 3 个，不能插入域名或查询键。"
+  static let duplicateLink = "名称已存在，请使用其他名称。"
+  static let importLinks = "导入 JSON…"
+  static let exportLinks = "导出 JSON…"
+  static let importFailed = "导入失败，请检查文件、版本和链接格式。原有数据已保留。"
+  static let missingArgument = "请填写必填参数"
+  static let openLinkFailed = "无法打开链接，请检查路径和关联应用。"
+  static let delete = "删除"
+  static let linkActions = ["打开", "用其他应用打开…", "编辑…", "复制一份", "拷贝链接", "拷贝名称", hidden, delete]
+  static let arguments = "参数"
+  static let pick = "选择…"
+}
