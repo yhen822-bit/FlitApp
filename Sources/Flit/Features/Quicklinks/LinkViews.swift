@@ -7,40 +7,55 @@ struct LinkForm: View {
   @State var item: Quicklink
   @State private var error = ""
   var body: some View {
-    VStack {
+    VStack(spacing: 0) {
+      HStack(spacing: 13) {
+        SymbolTile(symbol: item.iconName ?? "link", color: .indigo, size: 40)
+        Text(original == nil ? Strings.createLink : Strings.editLink).font(.title2.bold())
+        Spacer()
+      }.padding(.horizontal, 22).padding(.top, 16)
       Form {
-        TextField(Strings.name, text: $item.name)
-        TextField(Strings.template, text: $item.link)
-        Button(Strings.pasteLink) {
-          if let text = Board.linkText(Board.current, expected: Board.current.changeCount) {
-            item.link = text
-          } else {
-            error = Strings.clipboardUnavailable
+        Section {
+          TextField(Strings.name, text: $item.name)
+          TextField(Strings.template, text: $item.link)
+          HStack {
+            Button(Strings.pasteLink) {
+              if let text = Board.linkText(Board.current, expected: Board.current.changeCount) {
+                item.link = text
+                error = ""
+              } else {
+                error = Strings.clipboardUnavailable
+              }
+            }
+            Spacer()
           }
+          if let template = try? Template(item.link),
+            !template.arguments.isEmpty || template.usesClipboard
+          {
+            LabeledContent(
+              Strings.arguments,
+              value: (template.arguments.map(\.name)
+                + (template.usesClipboard ? ["{clipboard}"] : [])).joined(separator: " · "))
+          }
+        } footer: {
+          Text(Strings.linkExample)
+            .font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).textSelection(
+              .enabled)
         }
-        if let template = try? Template(item.link),
-          !template.arguments.isEmpty || template.usesClipboard
-        {
-          LabeledContent(
-            Strings.arguments,
-            value: (template.arguments.map(\.name)
-              + (template.usesClipboard ? ["{clipboard}"] : [])).joined(separator: " · "))
+        Section {
+          HStack {
+            TextField(
+              Strings.iconField,
+              text: Binding(
+                get: { item.iconName ?? "" }, set: { item.iconName = $0.isEmpty ? nil : $0 }))
+            Image(systemName: item.iconName ?? "link")
+          }
+          Picker(Strings.openWith, selection: $item.openWith) {
+            Text(Strings.systemDefault).tag(nil as String?)
+            ForEach(apps) { app in Text(app.name).tag(Optional(app.id)) }
+          }
+          Toggle(Strings.hidden, isOn: $item.hidden)
         }
-        Text(#"https://example.org/?q={argument name="关键词"}"#)
-          .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-        HStack {
-          TextField(
-            "SF Symbol",
-            text: Binding(
-              get: { item.iconName ?? "" }, set: { item.iconName = $0.isEmpty ? nil : $0 }))
-          Image(systemName: item.iconName ?? "link")
-        }
-        Picker(Strings.openWith, selection: $item.openWith) {
-          Text(Strings.systemDefault).tag(nil as String?)
-          ForEach(apps) { app in Text(app.name).tag(Optional(app.id)) }
-        }
-        Toggle(Strings.hidden, isOn: $item.hidden)
-      }.formStyle(.grouped)
+      }.formStyle(.grouped).scrollContentBackground(.hidden)
       if !error.isEmpty { Text(error).foregroundStyle(.red) }
       HStack {
         Spacer()
@@ -58,9 +73,9 @@ struct LinkForm: View {
             return
           }
           model.commit(rest + [item], close: true)
-        }.keyboardShortcut(.defaultAction).disabled(model.busy)
-      }.padding()
-    }.frame(width: 520, height: 450)
+        }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(model.busy)
+      }.controlSize(.large).padding(18)
+    }.frame(width: 550, height: 490)
   }
 }
 
@@ -68,12 +83,24 @@ struct LinkSettings: View {
   let state: AppState
   @AppStorage("fetchIcons", store: Preferences.current) var fetch = false
   var body: some View {
-    VStack {
-      Toggle(Strings.fetchIcons, isOn: $fetch).frame(maxWidth: .infinity, alignment: .leading)
+    VStack(spacing: 14) {
+      HStack {
+        Toggle(Strings.fetchIcons, isOn: $fetch)
+        Spacer()
+        Button {
+          state.links.edit(apps: state.catalog.apps)
+        } label: {
+          Label(Strings.createLink, systemImage: "plus")
+        }.buttonStyle(.borderedProminent)
+      }
       List(state.links.items) { link in
         HStack {
-          Image(systemName: link.iconName ?? "link")
-          Text(link.name).lineLimit(1)
+          SymbolTile(symbol: link.iconName ?? "link", color: .indigo)
+          VStack(alignment: .leading, spacing: 3) {
+            Text(link.name).font(.body.weight(.medium)).lineLimit(1)
+            Text(link.link).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(
+              .middle)
+          }
           if link.hidden { Image(systemName: "eye.slash").foregroundStyle(.secondary) }
           Spacer()
           Button(Strings.editLink) { state.links.edit(link, apps: state.catalog.apps) }
@@ -84,17 +111,21 @@ struct LinkSettings: View {
               }
             }
           } label: {
-            Image(systemName: "ellipsis")
+            Label(Strings.more, systemImage: "ellipsis.circle").labelStyle(.iconOnly)
           }.fixedSize()
-        }.padding(.vertical, 3)
-      }
+        }.padding(.vertical, 6)
+      }.listStyle(.inset).insetSurface()
+        .overlay {
+          if state.links.items.isEmpty {
+            EmptyResults(symbol: "link.badge.plus", title: Strings.emptyLinks)
+          }
+        }
       HStack {
-        Button(Strings.createLink) { state.links.edit(apps: state.catalog.apps) }
         Spacer()
         Button(Strings.importLinks) { state.links.importFile() }
         Button(Strings.exportLinks) { state.links.exportFile() }
       }
-    }.disabled(state.links.busy).padding()
+    }.disabled(state.links.busy).padding(22)
   }
 }
 

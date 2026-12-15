@@ -267,22 +267,31 @@ struct ClipboardSettings: View {
   @Bindable var model: Clipboard
   var body: some View {
     Form {
-      Toggle(Strings.pause, isOn: $model.config.paused)
-      if let message = model.message { Text(message).foregroundStyle(.orange) }
-      Picker(Strings.retention, selection: $model.config.days) {
-        ForEach(Strings.periods.indices, id: \.self) { i in
-          Text(Strings.periods[i]).tag([1, 7, 30, 90, 0][i])
+      Section {
+        Toggle(Strings.pause, isOn: $model.config.paused)
+        if let message = model.message { Text(message).foregroundStyle(.orange) }
+        Picker(Strings.retention, selection: $model.config.days) {
+          ForEach(Strings.periods.indices, id: \.self) { i in
+            Text(Strings.periods[i]).tag([1, 7, 30, 90, 0][i])
+          }
         }
+        Picker(Strings.capacity, selection: $model.config.capacityMB) {
+          ForEach([128, 256, 512, 1024, 2048, 4096], id: \.self) { Text("\($0) MB").tag($0) }
+        }
+      } header: {
+        SectionTitle(text: Strings.historyStorage, symbol: "clock.arrow.circlepath")
       }
-      Picker(Strings.capacity, selection: $model.config.capacityMB) {
-        ForEach([128, 256, 512, 1024, 2048, 4096], id: \.self) { Text("\($0) MB").tag($0) }
+      Section {
+        Toggle(Strings.recognize, isOn: $model.config.recognize)
+        Picker(Strings.recognition, selection: $model.config.accurate) {
+          Text(Strings.fast).tag(false)
+          Text(Strings.accurate).tag(true)
+        }
+        .disabled(!model.config.recognize)
+      } header: {
+        SectionTitle(text: Strings.textRecognition, symbol: "text.viewfinder")
       }
-      Toggle(Strings.recognize, isOn: $model.config.recognize)
-      Picker(Strings.recognition, selection: $model.config.accurate) {
-        Text(Strings.fast).tag(false)
-        Text(Strings.accurate).tag(true)
-      }
-      Section(Strings.excluded) {
+      Section {
         ForEach(model.config.excluded, id: \.self) { id in
           LabeledContent(id) {
             Button(Strings.remove) { model.config.excluded.removeAll { $0 == id } }
@@ -299,6 +308,8 @@ struct ClipboardSettings: View {
             model.config.excluded.append(id)
           }
         }
+      } header: {
+        SectionTitle(text: Strings.excluded, symbol: "eye.slash")
       }
     }.formStyle(.grouped)
   }

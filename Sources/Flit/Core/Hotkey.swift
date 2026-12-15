@@ -198,13 +198,26 @@ struct ShortcutRow: View {
   var body: some View {
     VStack(alignment: .leading) {
       LabeledContent(title) {
-        Button(
-          keys.recording == name ? Strings.recording : keys.values[name]?.title ?? Strings.record
-        ) {
+        Button {
           if keys.recording == name { keys.cancel() } else { keys.record(name) }
+        } label: {
+          if keys.recording == name {
+            Text(Strings.recording).foregroundStyle(Color.accentColor)
+          } else if let value = keys.values[name] {
+            KeyCap(value.title)
+          } else {
+            Label(Strings.record, systemImage: "plus").font(.callout).foregroundStyle(.secondary)
+              .padding(.horizontal, 9).padding(.vertical, 4).background(
+                .primary.opacity(0.05), in: Capsule())
+          }
+        }.buttonStyle(.plain)
+        Menu {
+          Button(Strings.clear) { keys.assign(nil, to: name) }.disabled(keys.values[name] == nil)
+          Button(Strings.reset) { keys.assign(initial, to: name) }
+        } label: {
+          Label(Strings.more, systemImage: "ellipsis.circle").labelStyle(.iconOnly)
         }
-        Button(Strings.clear) { keys.assign(nil, to: name) }
-        Button(Strings.reset) { keys.assign(initial, to: name) }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
       }
       if let message = keys.message(for: name) {
         HStack {

@@ -1,4 +1,18 @@
 enum Strings {
+  static let launcherSection = "启动器"
+  static let keyboardHint = "选择一项录制快捷键，按 Esc 取消。"
+  static let emptyHistory = "还没有剪贴板记录"
+  static let emptyLinks = "还没有快捷链接"
+  static let more = "更多操作"
+  static let openItem = "打开"
+  static let linkExample = #"https://example.org/?q={argument name="关键词"}"#
+  static let iconField = "SF Symbol"
+  static let historyStorage = "记录与保留"
+  static let textRecognition = "图像文字识别"
+  static let appSelectionHint = "勾选应用以显示在搜索结果中"
+  static let back = "返回"
+  static let version = "版本"
+
   static let useClipboard = "使用剪贴板文本打开"
   static let clipboardWarning = "剪贴板文本将传给以下链接或应用，可能被网站或浏览器历史记录保存。"
   static let clipboardUnavailable = "剪贴板已变更、受保护或没有可用文本。"
@@ -162,7 +176,8 @@ extension Strings {
     ("左下四分之一", "Bottom Left Quarter"), ("右下四分之一", "Bottom Right Quarter"),
     ("切换全屏", "Toggle Full Screen"), ("移到上一个显示器", "Previous Display"), ("移到下一个显示器", "Next Display"),
     ("左上六分之一", "Top Left Sixth"), ("中上六分之一", "Top Center Sixth"), ("右上六分之一", "Top Right Sixth"),
-    ("左下六分之一", "Bottom Left Sixth"), ("中下六分之一", "Bottom Center Sixth"), ("右下六分之一", "Bottom Right Sixth"),
+    ("左下六分之一", "Bottom Left Sixth"), ("中下六分之一", "Bottom Center Sixth"),
+    ("右下六分之一", "Bottom Right Sixth"),
     ("合理尺寸", "Reasonable Size"), ("移动窗口…", "Move Window"), ("调整大小…", "Resize Window"),
     ("最小化当前显示器所有窗口", "Minimize All Windows"),
   ]

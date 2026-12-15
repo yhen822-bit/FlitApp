@@ -206,9 +206,11 @@ final class WindowActions {
     panel.hidesOnDeactivate = false
     let view = NSHostingView(
       rootView:
-        HStack {
-          Image(systemName: shortcut ? "keyboard" : "exclamationmark.circle")
-          Text(message)
+        HStack(spacing: 12) {
+          SymbolTile(
+            symbol: shortcut ? "keyboard" : access ? "lock.fill" : "exclamationmark",
+            color: shortcut ? .blue : .orange, size: 28)
+          Text(message).font(.system(size: 14, weight: .medium))
           if access {
             Button(Strings.systemSettings) {
               if let url = URL(
@@ -219,7 +221,7 @@ final class WindowActions {
               }
             }
           }
-        }.padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        }.padding(.horizontal, 17).padding(.vertical, 13).flitGlass(radius: 23)
     )
     panel.contentView = view
     panel.setContentSize(view.fittingSize)

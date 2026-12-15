@@ -102,12 +102,15 @@ extension AppCatalog {
       scroll.hasVerticalScroller = true
       scroll.hasHorizontalScroller = true
       let list = NSStackView()
+      list.spacing = 9
+      list.edgeInsets = NSEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
       list.orientation = .vertical
       list.alignment = .leading
       var boxes: [(URL, NSButton)] = []
       for plan in plans {
         let label = NSTextField(labelWithString: plan.app.url.path)
         label.isSelectable = true
+        label.font = .systemFont(ofSize: 13, weight: .semibold)
         list.addArrangedSubview(label)
         for file in plan.leftovers {
           let box = NSButton(checkboxWithTitle: file.url.path, target: nil, action: nil)

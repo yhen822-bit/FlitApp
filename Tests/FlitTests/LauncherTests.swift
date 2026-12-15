@@ -100,12 +100,14 @@ import Testing
   var approved = false
   var requested = false
   var denied = false
-  let model = LoginItem(read: {
-    requested ? (approved ? .enabled : .requiresApproval) : .notRegistered
-  }, write: { value in
-    if denied { throw CocoaError(.fileWriteNoPermission) }
-    requested = value
-  })
+  let model = LoginItem(
+    read: {
+      requested ? (approved ? .enabled : .requiresApproval) : .notRegistered
+    },
+    write: { value in
+      if denied { throw CocoaError(.fileWriteNoPermission) }
+      requested = value
+    })
   #expect(!model.requested)
   model.set(true)
   #expect(model.requested && model.status == .requiresApproval)
@@ -125,4 +127,16 @@ import Testing
   #expect(!model.requested && !model.failed)
   model.set(true)
   #expect(!model.requested && model.failed)
+}
+
+@Test func glassPanelFitsCompleteGroups() {
+  let groups = Array(repeating: "a", count: 6) + ["b", "b"]
+  let chrome = PanelMetrics.header + PanelMetrics.footer + 2 * PanelMetrics.inset
+  let six = chrome + PanelMetrics.section + 6 * PanelMetrics.row
+  #expect(PanelMetrics.height(groups: groups, preview: false, available: 800) == six)
+  #expect(PanelMetrics.height(groups: groups, preview: true, available: 800) == 480)
+  #expect(PanelMetrics.height(groups: [], preview: false, available: 190) == 190)
+  #expect(
+    PanelMetrics.height(groups: ["a", "b"], preview: false, available: 800) == chrome + 2
+      * (PanelMetrics.section + PanelMetrics.row))
 }

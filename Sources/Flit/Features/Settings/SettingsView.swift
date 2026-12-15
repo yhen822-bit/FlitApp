@@ -2,6 +2,7 @@ import SwiftUI
 
 @MainActor @Observable
 final class AppState {
+  var settingsPage = SettingsPage.general
   var storage: Storage?
   var storageFailed = false
   let writes = PendingWrites()
@@ -15,6 +16,20 @@ final class AppState {
   let keys = Hotkeys { CarbonRegistry.shared.replace($0, $1) }
 }
 
+enum SettingsPage: CaseIterable, Identifiable {
+  case general, apps, clipboard, links, shortcuts
+  var id: Self { self }
+  var label: (name: String, symbol: String, tint: Color) {
+    switch self {
+    case .general: (Strings.general, "gearshape.fill", .gray)
+    case .apps: (Strings.apps, "square.grid.2x2.fill", .blue)
+    case .clipboard: (Strings.clips, "clipboard.fill", .teal)
+    case .links: (Strings.links, "link", .indigo)
+    case .shortcuts: (Strings.shortcuts, "keyboard.fill", .orange)
+    }
+  }
+}
+
 struct SettingsView: View {
   let state: AppState
   @AppStorage("compact") var compact = false
@@ -22,30 +37,116 @@ struct SettingsView: View {
   @AppStorage("gap") var gap = 0
   @AppStorage("animate") var animate = false
   @AppStorage("screen") var screen = 0
+  @Environment(\.accessibilityReduceTransparency) private var opaque
+  @Environment(\.colorScheme) private var scheme
+  @State private var hovered: SettingsPage?
 
   var body: some View {
-    TabView {
-      Form {
-        Section(Strings.launcher) {
-          LoginItemControl()
-          Toggle(Strings.compact, isOn: $compact)
-          Picker(Strings.screen, selection: $screen) {
-            ForEach(Strings.screens.indices, id: \.self) { Text(Strings.screens[$0]).tag($0) }
+    HStack(spacing: 0) {
+      sidebar
+      VStack(alignment: .leading, spacing: 0) {
+        Text(state.settingsPage.label.name)
+          .font(.system(size: 23, weight: .bold)).accessibilityAddTraits(.isHeader)
+          .padding(.horizontal, 23).padding(.top, 18).padding(.bottom, 4)
+        Group {
+          switch state.settingsPage {
+          case .general: general
+          case .clipboard: ClipboardSettings(model: state.clipboard)
+          case .links: LinkSettings(state: state)
+          case .apps: AppSettings(catalog: state.catalog)
+          case .shortcuts: shortcuts
+          }
+        }.scrollContentBackground(.hidden)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    }
+    .padding(10)
+    .background {
+      if !opaque {
+        LinearGradient(
+          colors: [Color.cyan.opacity(0.12), Color.indigo.opacity(0.07), .clear],
+          startPoint: .topLeading, endPoint: .bottomTrailing
+        ).ignoresSafeArea()
+      }
+    }
+    .frame(minWidth: 720, idealWidth: 812, minHeight: 480, idealHeight: 604)
+  }
+
+  private var sidebar: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 8) {
+        Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 48, height: 48)
+        Text("Flit").font(.system(size: 24, weight: .bold, design: .rounded))
+      }.padding(.horizontal, 5).padding(.vertical, 16)
+      ForEach(SettingsPage.allCases) { page in
+        let selected = state.settingsPage == page
+        Button {
+          state.settingsPage = page
+        } label: {
+          HStack(spacing: 10) {
+            SymbolTile(symbol: page.label.symbol, color: page.label.tint, size: 24)
+            Text(page.label.name).font(.system(size: 14, weight: selected ? .semibold : .regular))
+            Spacer()
+          }.padding(.horizontal, 10).frame(height: 40)
+            .background(
+              selected
+                ? Color.accentColor.opacity(scheme == .dark ? 0.32 : 0.15)
+                : Color.primary.opacity(hovered == page ? 0.06 : 0),
+              in: RoundedRectangle(cornerRadius: 12)
+            )
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+          .accessibilityLabel(page.label.name)
+          .accessibilityAddTraits(selected ? .isSelected : [])
+          .onHover { inside in hovered = inside ? page : nil }
+      }
+      Spacer()
+      Divider().padding(.horizontal, 8)
+      HStack {
+        Circle().fill(state.storageFailed ? Color.red : state.storage == nil ? .orange : .green)
+          .frame(width: 7, height: 7)
+        Text(
+          state.storageFailed
+            ? Strings.storage : state.storage == nil ? Strings.loading : Strings.ready)
+        Spacer()
+        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
+          as? String
+        {
+          Text(version).monospacedDigit().help(Strings.version)
+        }
+      }.font(.caption).foregroundStyle(.secondary).padding(10)
+    }.padding(10).frame(width: 191)
+      .flitGlass(radius: 23)
+  }
+
+  private var general: some View {
+    Form {
+      Section {
+        LoginItemControl()
+        Toggle(Strings.compact, isOn: $compact)
+        Picker(Strings.screen, selection: $screen) {
+          ForEach(Strings.screens.indices, id: \.self) { Text(Strings.screens[$0]).tag($0) }
+        }
+      } header: {
+        SectionTitle(text: Strings.launcherSection, symbol: "magnifyingglass")
+      }
+      Section {
+        spacing(Strings.edge, value: $edge)
+        spacing(Strings.gap, value: $gap)
+        Toggle(Strings.animate, isOn: $animate)
+      } header: {
+        SectionTitle(text: Strings.window, symbol: "macwindow")
+      }
+      Section {
+        TimelineView(.periodic(from: .now, by: 2)) { _ in
+          VStack(spacing: 12) {
+            permission(Strings.accessibility, AXIsProcessTrusted())
+            permission(Strings.postEvents, CGPreflightPostEventAccess())
           }
         }
-        Section(Strings.window) {
-          Stepper(Strings.edge + " · " + String(edge) + " pt", value: $edge, in: 0...60)
-          Stepper(Strings.gap + " · " + String(gap) + " pt", value: $gap, in: 0...60)
-          Toggle(Strings.animate, isOn: $animate)
-        }
-        Section(Strings.permissions) {
-          TimelineView(.periodic(from: .now, by: 2)) { _ in
-            VStack(spacing: 12) {
-              permission(Strings.accessibility, AXIsProcessTrusted())
-              permission(Strings.postEvents, CGPreflightPostEventAccess())
-            }
-          }
-          Text(Strings.permissionHint).foregroundStyle(.secondary)
+        HStack {
+          Text(Strings.permissionHint).font(.callout).foregroundStyle(.secondary)
+          Spacer()
           Button(Strings.systemSettings) {
             if let url = URL(
               string:
@@ -53,38 +154,22 @@ struct SettingsView: View {
             {
               NSWorkspace.shared.open(url)
             }
-          }
+          }.fixedSize()
         }
-        Section(Strings.storage) {
-          if state.storageFailed {
-            Label(Strings.failed, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-          } else {
-            Label(
-              state.storage == nil ? Strings.loading : Strings.ready, systemImage: "internaldrive")
-          }
-        }
+      } header: {
+        SectionTitle(text: Strings.permissions, symbol: "hand.raised")
       }
-      .formStyle(.grouped)
-      .tabItem { Label(Strings.general, systemImage: "gearshape") }
-      ClipboardSettings(model: state.clipboard).tabItem {
-        Label(Strings.clips, systemImage: "clipboard")
+      if state.storageFailed {
+        Label(Strings.failed, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
       }
-      LinkSettings(state: state).tabItem { Label(Strings.links, systemImage: "link") }
-      AppSettings(catalog: state.catalog).tabItem {
-        Label(Strings.apps, systemImage: "square.grid.2x2")
-      }
-      Form {
-        ShortcutRow(keys: state.keys, name: "launcher", title: Strings.launcher, initial: .launcher)
-        ShortcutRow(keys: state.keys, name: "history", title: Strings.clipboard, initial: .history)
-        Section(Strings.window) {
-          ForEach(WindowCommand.allCases, id: \.id) { command in
-            ShortcutRow(keys: state.keys, name: command.id, title: command.title, initial: nil)
-          }
-        }
-      }.formStyle(.grouped).tabItem { Label(Strings.shortcuts, systemImage: "keyboard") }
+    }.formStyle(.grouped)
+  }
+
+  private func spacing(_ name: String, value: Binding<Int>) -> some View {
+    LabeledContent(name) {
+      Text("\(value.wrappedValue) pt").monospacedDigit().foregroundStyle(.secondary)
+      Stepper(name, value: value, in: 0...60).labelsHidden()
     }
-    .frame(width: 560, height: 480)
-    .padding()
   }
 
   private func permission(_ title: String, _ granted: Bool) -> some View {
@@ -95,5 +180,23 @@ struct SettingsView: View {
       )
       .foregroundStyle(granted ? Color.green : .secondary)
     }
+  }
+
+  private var shortcuts: some View {
+    Form {
+      Section {
+        ShortcutRow(keys: state.keys, name: "launcher", title: Strings.launcher, initial: .launcher)
+        ShortcutRow(keys: state.keys, name: "history", title: Strings.clipboard, initial: .history)
+      } footer: {
+        Text(Strings.keyboardHint)
+      }
+      Section {
+        ForEach(WindowCommand.allCases, id: \.id) { command in
+          ShortcutRow(keys: state.keys, name: command.id, title: command.title, initial: nil)
+        }
+      } header: {
+        SectionTitle(text: Strings.window, symbol: "macwindow")
+      }
+    }.formStyle(.grouped)
   }
 }

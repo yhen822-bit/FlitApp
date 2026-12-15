@@ -230,3 +230,14 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - bash -n scripts/build-app.sh 退出 0。独立临时仓库绑定无效指纹，打包按预期退出 1 并提示，不降级为 ad-hoc。两轮 scripts/build-app.sh 退出 0，构建号 1 和 2 的 CDHash 不同，身份规则相同，codesign --verify --strict 双向显式要求校验均退出 0。
 - 用户为第一份稳定签名包授权一次。分别在升级前后通过 Launch Services 从 ~/Applications/Flit.app 运行 --smoke-test，两次均输出 Accessibility: true, Post events: true 和 PASS: menu quit。升级过程中未重新授权。scripts/check-windows.sh 对升级安装版退出 0，外部应用接收粘贴、图像和多文件还原、双屏操作均通过。正常版已重启。
 - build/Flit-arm64.zip 已同步，解压后严格签名校验及与安装版可执行文件逐字节比对退出 0。原临时签名安装版备份在 build/backup.ruHSEu/Flit.zip。本次只修改打包和说明，未修改 Swift 源码，未重跑单元测试。系统重置权限、换证、改用其他签名或迁移机器后可能需重新授权。
+
+### 全界面改版与安装验收（2026-12-16）
+
+- 以 macOS 27 的设计方向重新布局。开发及验证机为 Apple M2 Pro、macOS 26.7.4、SDK 26.5、Swift 6.3.3。macOS 26 以上使用 NSGlassEffectView 和 SwiftUI glassEffect，14–15 降级为系统材质。保持非激活 NSPanel、原输入框、Carbon 热键、Bundle ID、已绑定签名及数据格式；未增加依赖。
+- 启动器改为大圆角连续玻璃背景，增加搜索栏设置入口、分组图标、键盘与悬停选中态、上下文操作标题及可点击的主动作和快捷键提示。按可见分组和完整行计算高度。剪贴板增加复制时间、类型图标、带日期的预览和返回入口。启用减少透明度时隐藏玻璃与边缘光，保留减少动态效果分支。
+- 设置改为可缩放、记忆窗口位置的五页侧栏，更新权限及数据库状态、快捷键录制、应用别名和多选、剪贴板偏好、链接管理和编辑、窗口 HUD、菜单栏菜单、精确输入、卸载审核清单与应用图标。系统确认框和文件选择器沿用原生控件。
+- 调试版 swift build 及 --smoke-test --check-history --render-test 退出 0。检查截图发现缓存视图不含窗口合成材质，改为只捕获测试进程指定窗口并检查。修正底部只露半行、菜单显示内部名称和按钮拥挤。新版设置首次检查退出 1，AX 将标题报告为 AXHeading，侧栏以 AXSelected 报告状态；改为同时断言选中状态和当前标题。重新编译 scripts/SettingsCheck.swift，Release 复测退出 0，临时数据库写锁期间的退出、重新打开应用和图标偏好核对通过。
+- 第一次全量构建因重命名调用缺少 clip: 参数标签退出 1，补齐后 FLIT_TEST_TRASH=1 scripts/check.sh 退出 0。swift build、swift test（46/46，25.247 秒）、scripts/build-app.sh、严格签名及运行冒烟均退出 0，覆盖面板行高、首字、组字、Esc 及紧凑模式。Release 视图检查退出 0，检查了浅色/深色、减少透明度、动作菜单、历史面板、设置五页和链接编辑器。使用独立偏好、粘贴板和数据库。
+- 覆盖前检查原安装与上次交付一致，保留 build/backup.j1rCVx/Flit.zip。构建号 3 通过旧版签名身份规则检查，安装后无需重新授权。scripts/check-windows.sh 对安装版普通模式和 --launch --check-hotkeys 均退出 0，双屏、原生全屏、激活与焦点、外部粘贴、图片及文件、OCR、29 条 Carbon 窗口命令通过；正常版已在菜单栏运行。build/Flit-arm64.zip 解包后通过严格签名，cmp 与安装版一致，SHA-256 为 f4154097760fb10ca1067dbfac6b474875477278f231a8607819e0c35481db7b。
+- 未在 macOS 27 或 14–15 实机运行。新版未重新人工逐键验收中文候选、切换桌面及实际系统辅助显示开关。复测方法见 README T1、T9。测试截图中的内容来自隔离数据。真实玻璃折射随系统版本、背后窗口和辅助显示设置变化。
+- 交付 Release --smoke-test --benchmark 退出 0。预热 10 次后 100 次唤起 P95 9.14 ms，1000 项搜索 P95 11.41 ms，首字符丢失与崩溃均为 0。每 10 次 RSS 为 121、121、121、121、121、122、122、122、122、122 MiB。三次文本入列 126、501、509 ms，均匹配。60 秒空闲 CPU 为单核 0.21%。

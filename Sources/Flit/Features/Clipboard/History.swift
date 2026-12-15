@@ -221,6 +221,24 @@ enum ClipAction: String, CaseIterable {
     return actions + [.rename, .pin, .delete, .clear]
   }
 
+  private var symbol: String {
+    switch self {
+    case .paste: "clipboard"
+    case .copy: "doc.on.doc"
+    case .plain: "textformat"
+    case .rename: "pencil"
+    case .pin: "pin"
+    case .delete: "trash"
+    case .clear: "trash.slash"
+    case .openFiles: "arrow.up.right"
+    case .reveal: "folder"
+    case .saveImage: "square.and.arrow.down"
+    case .copyPNG: "photo"
+    case .copyText: "text.viewfinder"
+    case .copyQR: "qrcode.viewfinder"
+    }
+  }
+
   func row(for clip: Clip) -> ResultRow {
     let title: String
     let shortcut: String
@@ -240,7 +258,7 @@ enum ClipAction: String, CaseIterable {
     case .clear: (title, shortcut) = (Strings.deleteAll, "⇧⌘X")
     }
     return ResultRow(
-      id: rawValue, title: title, subtitle: shortcut, symbol: "chevron.right",
+      id: rawValue, title: title, subtitle: shortcut, symbol: symbol,
       group: Strings.actions)
   }
 }

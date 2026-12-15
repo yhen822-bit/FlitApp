@@ -28,8 +28,11 @@ extension WindowActions {
     let fields = values.map { NSTextField(string: String(Int($0.rounded()))) }
     let stack = NSStackView()
     stack.orientation = .horizontal
+    stack.spacing = 10
     for index in fields.indices {
       stack.addArrangedSubview(NSTextField(labelWithString: labels[index]))
+      fields[index].controlSize = .large
+      fields[index].bezelStyle = .roundedBezel
       fields[index].setAccessibilityLabel(labels[index])
       fields[index].widthAnchor.constraint(equalToConstant: 90).isActive = true
       stack.addArrangedSubview(fields[index])

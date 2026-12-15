@@ -27,8 +27,23 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   private let panel = SearchPanel(
     contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless],
     backing: .buffered, defer: false)
-  private let backdrop = NSVisualEffectView()
+  private let backdrop = NSView()
+  private let settingsButton = NSButton()
+  private let material: NSView = {
+    if #available(macOS 26, *) {
+      let glass = NSGlassEffectView()
+      glass.style = .regular
+      glass.cornerRadius = PanelMetrics.radius
+      return glass
+    }
+    let effect = NSVisualEffectView()
+    effect.material = .popover
+    effect.blendingMode = .behindWindow
+    effect.state = .active
+    return effect
+  }()
   private let solidBackground = NSBox()
+  private let sheen = PanelSheen()
   private let magnifier = NSImageView()
   private lazy var list = NSHostingView(rootView: ResultsView(model: results))
   private var anchor: CGRect = .zero
@@ -52,16 +67,17 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     panel.level = .floating
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
     panel.isFloatingPanel = true
-    backdrop.blendingMode = .behindWindow
-    backdrop.material = .hudWindow
-    backdrop.state = .active
     backdrop.wantsLayer = true
-    backdrop.layer?.cornerRadius = 18
+    backdrop.layer?.cornerRadius = PanelMetrics.radius
     backdrop.layer?.cornerCurve = .continuous
     backdrop.layer?.masksToBounds = true
-    backdrop.layer?.borderWidth = 1
-    backdrop.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
     panel.contentView = backdrop
+    material.frame = backdrop.bounds
+    material.autoresizingMask = [.width, .height]
+    backdrop.addSubview(material)
+    sheen.frame = backdrop.bounds
+    sheen.autoresizingMask = [.width, .height]
+    backdrop.addSubview(sheen)
     solidBackground.boxType = .custom
     solidBackground.borderWidth = 0
     solidBackground.fillColor = .windowBackgroundColor
@@ -75,18 +91,28 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     search.isBordered = false
     search.drawsBackground = false
     search.focusRingType = .none
-    search.font = .systemFont(ofSize: 20)
+    search.font = .systemFont(ofSize: 21, weight: .regular)
     search.usesSingleLineMode = true
     search.delegate = self
     search.placeholderString = Strings.search
-    magnifier.image = NSImage(
-      systemSymbolName: "magnifyingglass", accessibilityDescription: Strings.search)?
-      .withSymbolConfiguration(.init(pointSize: 19, weight: .regular))
     magnifier.contentTintColor = .secondaryLabelColor
+    settingsButton.bezelStyle = .circular
+    settingsButton.image = NSImage(
+      systemSymbolName: "slider.horizontal.3", accessibilityDescription: Strings.settings)
+    settingsButton.imagePosition = .imageOnly
+    settingsButton.toolTip = Strings.settings + "  ⌘,"
+    settingsButton.target = self
+    settingsButton.action = #selector(showPreferences)
+    settingsButton.refusesFirstResponder = true
+    backdrop.addSubview(settingsButton)
     backdrop.addSubview(magnifier)
     backdrop.addSubview(search)
     list.sizingOptions = []
     backdrop.addSubview(list)
+    results.closePreview = { [weak self] in
+      self?.results.preview = nil
+      self?.layout()
+    }
     results.filterChanged = { [weak self] kind in
       self?.results.filter = kind
       self?.update()
@@ -109,7 +135,12 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     results.actions = { [weak self] in self?.actions() }
   }
 
-  private var renaming: Clip?
+  @objc private func showPreferences() {
+    hide()
+    openSettings?()
+  }
+
+  private var renaming: Clip? { didSet { results.renaming = renaming != nil } }
   private var confirming = false
   func toggle() {
     if visible {
@@ -153,6 +184,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   private func applyDisplayOptions(reduceMotion: Bool, reduceTransparency: Bool, opening: Bool) {
+    material.isHidden = reduceTransparency
+    sheen.isHidden = reduceTransparency
     solidBackground.isHidden = !reduceTransparency
     if reduceMotion {
       backdrop.layer?.removeAnimation(forKey: "show")
@@ -181,6 +214,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   func hide() {
     parameters = nil
     results.history = false
+    results.targetTitle = ""
     results.preview = nil
     results.filter = nil
     renaming = nil
@@ -277,28 +311,42 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   private func layout() {
     let width = min(anchor.width - 20, 680)
     let visibleRows = results.rows.prefix(9)
-    let groupCount = Set(visibleRows.map(\.group)).count
-    let ideal = 112 + 44 * visibleRows.count + 24 * groupCount
     list.isHidden = compact
+    let header = list.isHidden ? 60 : PanelMetrics.header
     let height =
       list.isHidden
-      ? 60
-      : min(
-        anchor.height - 20, 480, results.preview == nil ? max(180, CGFloat(ideal)) : 480)
+      ? header
+      : PanelMetrics.height(
+        groups: visibleRows.map(\.group), preview: results.preview != nil,
+        available: anchor.height - 20)
+    results.enteringParameter = parameters != nil
+    results.hasHistory = !state.clipboard.entries.isEmpty
+    magnifier.image = NSImage(
+      systemSymbolName:
+        results.actionMode
+        ? "command"
+        : results.history ? "clipboard" : parameters != nil ? "link" : "magnifyingglass",
+      accessibilityDescription: search.placeholderString)?
+      .withSymbolConfiguration(.init(pointSize: 21, weight: .medium))
     let top = min(anchor.maxY - 10, anchor.midY + min(270, anchor.height * 0.37))
     let y = round(max(anchor.minY + 10, top - height))
     panel.setFrame(
       NSRect(x: anchor.midX - width / 2, y: y, width: width, height: height).integral, display: true
     )
-    search.frame = CGRect(x: 52, y: height - 44, width: width - 74, height: 28)
-    magnifier.frame = CGRect(x: 18, y: height - 42, width: 24, height: 24)
-    list.frame = CGRect(x: 0, y: 0, width: width, height: height - 60)
+    let center = height - header / 2
+    search.frame = CGRect(x: 56, y: center - 15, width: width - 126, height: 30)
+    magnifier.frame = CGRect(x: 20, y: center - 13, width: 26, height: 26)
+    settingsButton.frame = CGRect(x: width - 54, y: center - 18, width: 36, height: 36)
+    list.frame = CGRect(x: 0, y: 0, width: width, height: max(0, height - header))
   }
 
   private func actions() {
-    guard parameters == nil, results.current != nil, !results.actionMode else { return }
+    guard renaming == nil, parameters == nil, results.current != nil, !results.actionMode else {
+      return
+    }
     guard searchTask == nil else { return }
     actionTarget = results.current
+    results.targetTitle = actionTarget?.title ?? Strings.actions
     previousQuery = search.stringValue
     previousIndex = results.selection.index
     results.actionMode = true
@@ -309,6 +357,10 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   private func execute(_ index: Int) {
+    if let clip = renaming {
+      finishRename(clip, save: true)
+      return
+    }
     if let session = parameters {
       if session.argument.options.indices.contains(index) {
         session.values[session.index] = session.argument.options[index]
@@ -619,6 +671,7 @@ extension Launcher {
             symbol: clip.kind.symbol,
             group: clip.pinned ? Strings.pin : Strings.recent)
           if clip.kind == .color { row.rgba = Clip.rgba(clip.text) }
+          row.copiedAt = clip.date
           row.clipImage = clip.kind == .image
           row.iconPath = clip.paths.first
           if clip.kind == .files {
@@ -644,20 +697,24 @@ extension Launcher {
     layout()
   }
 
+  private func finishRename(_ clip: Clip, save: Bool) {
+    let name = search.stringValue
+    renaming = nil
+    search.stringValue = previousQuery
+    search.placeholderString = Strings.clipboard
+    if save {
+      state.writes.submit { [state] in
+        await state.clipboard.mutate(.rename, clip: clip, name: name)
+      }
+    }
+    update(restoring: previousIndex)
+  }
+
   private func historyKey(_ event: NSEvent) -> Bool {
     let code = Int(event.keyCode)
     if let clip = renaming {
       if code == kVK_Escape || code == kVK_Return {
-        let name = search.stringValue
-        renaming = nil
-        search.stringValue = previousQuery
-        search.placeholderString = Strings.clipboard
-        if code == kVK_Return {
-          state.writes.submit { [state] in
-            await state.clipboard.mutate(.rename, clip: clip, name: name)
-          }
-        }
-        update(restoring: previousIndex)
+        finishRename(clip, save: code == kVK_Return)
         return true
       }
       return false
@@ -858,7 +915,7 @@ extension Launcher {
   }
 
   func renderTest(settingsWindow: NSWindow) async throws {
-    func render(_ view: NSView, name: String) throws {
+    func render(_ view: NSView, name: String) async throws {
       view.layoutSubtreeIfNeeded()
       guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
         throw HistoryError.removed
@@ -866,33 +923,66 @@ extension Launcher {
       view.cacheDisplay(in: view.bounds, to: rep)
       let path = URL(fileURLWithPath: "build").appending(path: name + ".png")
       try rep.representation(using: .png, properties: [:])?.write(to: path)
+      // Allow the window server to present this state before advancing the fixture.
+      try await Task.sleep(for: .milliseconds(220))
     }
     try await Task.sleep(for: .milliseconds(300))
     for (appearance, suffix) in [(NSAppearance.Name.aqua, ""), (.darkAqua, "-dark")] {
       settingsWindow.appearance = NSAppearance(named: appearance)
       try await Task.sleep(for: .milliseconds(250))
-      try render(settingsWindow.contentView!, name: "settings" + suffix)
+      try await render(settingsWindow.contentView!, name: "settings" + suffix)
     }
+    for page in SettingsPage.allCases where page != .general {
+      state.settingsPage = page
+      try await Task.sleep(for: .milliseconds(300))
+      try await render(settingsWindow.contentView!, name: "settings-" + String(describing: page))
+    }
+    state.settingsPage = .general
+    state.links.edit(apps: state.catalog.apps)
+    try await Task.sleep(for: .milliseconds(350))
+    if let editor = NSApp.windows.first(where: { $0.title == Strings.createLink && $0.isVisible }),
+      let view = editor.contentView
+    {
+      try await render(view, name: "link-editor")
+    } else {
+      throw HistoryError.removed
+    }
+    state.links.cancel()
     settingsWindow.close()
     toggle()
+    try await Task.sleep(for: .milliseconds(350))
+    try await render(backdrop, name: "home")
     search.stringValue = "left"
     update()
     try await Task.sleep(for: .milliseconds(350))
     for (appearance, suffix) in [(NSAppearance.Name.aqua, ""), (.darkAqua, "-dark")] {
       panel.appearance = NSAppearance(named: appearance)
       try await Task.sleep(for: .milliseconds(250))
-      try render(backdrop, name: "launcher" + suffix)
+      guard !material.isHidden || !solidBackground.isHidden else { throw HistoryError.removed }
+      try await render(backdrop, name: "launcher" + suffix)
       applyDisplayOptions(reduceMotion: true, reduceTransparency: true, opening: true)
-      guard !solidBackground.isHidden, solidBackground.frame == backdrop.bounds,
+      guard material.isHidden, !solidBackground.isHidden, solidBackground.frame == backdrop.bounds,
         backdrop.layer?.animation(forKey: "show") == nil,
         backdrop.layer?.animation(forKey: "scale") == nil
       else { throw HistoryError.removed }
       try await Task.sleep(for: .milliseconds(100))
-      try render(backdrop, name: "launcher-reduced" + suffix)
+      try await render(backdrop, name: "launcher-reduced" + suffix)
       displayOptionsChanged()
       print("PASS: reduced transparency and motion" + suffix)
     }
+    search.stringValue = "app"
+    update()
+    try await Task.sleep(for: .milliseconds(350))
+    actions()
+    try await Task.sleep(for: .milliseconds(250))
+    try await render(backdrop, name: "actions")
     hide()
+    if !state.clipboard.entries.isEmpty {
+      showHistory()
+      try await Task.sleep(for: .milliseconds(300))
+      try await render(backdrop, name: "history")
+      hide()
+    }
   }
 }
 

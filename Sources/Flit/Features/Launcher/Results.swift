@@ -13,6 +13,7 @@ struct ResultRow: Identifiable, Sendable {
   var site: URL?
   var rgba: UInt32?
   var clipImage = false
+  var copiedAt: Date?
   var windowCommand: WindowCommand?
   static let settings = ResultRow(
     id: "settings", title: Strings.settings, subtitle: "Settings",
@@ -47,10 +48,15 @@ struct Selection {
 final class Results {
   var rows: [ResultRow] = []
   var selection = Selection()
+  var enteringParameter = false
+  var hasHistory = false
   var actionMode = false
+  var targetTitle = ""
+  var renaming = false
   var history = false
   var filter: ClipKind?
   var filterChanged: ((ClipKind?) -> Void)?
+  var closePreview: (() -> Void)?
   var preview: Clip?
   var storage: Storage?
   var message: String?
@@ -63,115 +69,228 @@ final class Results {
 
 struct ResultsView: View {
   let model: Results
+  @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+  @Environment(\.colorSchemeContrast) private var contrast
+  @State private var hovering: Int?
 
   var body: some View {
     VStack(spacing: 0) {
-      Divider()
-      if let clip = model.preview {
-        if clip.kind == .color, let rgba = Clip.rgba(clip.text) {
-          swatch(rgba).padding()
-          Text(clip.text).monospaced().textSelection(.enabled).padding(.bottom)
-        } else if let store = model.storage, clip.kind == .image {
-          ClipImage(store: store, id: clip.id, large: true).padding()
+      line
+      Group {
+        if let clip = model.preview {
+          preview(clip)
+        } else if model.rows.isEmpty {
+          let empty = model.history && !model.hasHistory
+          EmptyResults(
+            symbol: empty ? "clipboard" : "magnifyingglass",
+            title: empty ? Strings.emptyHistory : Strings.empty)
         } else {
-          ScrollView {
-            Text(clip.paths.isEmpty ? clip.text : clip.paths.joined(separator: "\n")).textSelection(
-              .enabled
-            ).frame(maxWidth: .infinity, alignment: .leading)
-              .padding()
-          }
+          resultsList
         }
-      } else if model.rows.isEmpty {
-        Text(Strings.empty).foregroundStyle(.secondary).frame(
-          maxWidth: .infinity, maxHeight: .infinity)
-      } else {
-        ScrollViewReader { proxy in
-          ScrollView {
-            LazyVStack(spacing: 0) {
-              let snapshot = model.rows
-              ForEach(snapshot.indices, id: \.self) { i in
-                // Keep one structural child per item so SwiftUI can skip off-screen rows.
-                VStack(spacing: 0) {
-                  if i == 0 || snapshot[i].group != snapshot[i - 1].group {
-                    Text(snapshot[i].group).font(.caption.weight(.medium))
-                      .foregroundStyle(.secondary)
-                      .frame(maxWidth: .infinity, alignment: .leading)
-                      .padding(.horizontal, 12).frame(height: 24)
-                  }
-                  row(snapshot[i], selected: model.selection.index == i)
-                    .onTapGesture { model.execute?(i) }
-                }
+      }.frame(maxWidth: .infinity, maxHeight: .infinity)
+      line
+      footer
+    }
+  }
+
+  private var line: some View {
+    Rectangle().fill(.primary.opacity(0.1)).frame(height: 0.5).padding(.horizontal, 20)
+  }
+
+  private var resultsList: some View {
+    ScrollViewReader { proxy in
+      ScrollView {
+        LazyVStack(spacing: 0) {
+          let snapshot = model.rows
+          ForEach(snapshot.indices, id: \.self) { i in
+            VStack(spacing: 0) {
+              if i == 0 || snapshot[i].group != snapshot[i - 1].group {
+                Text(model.actionMode ? model.targetTitle : snapshot[i].group).font(
+                  .system(size: 12, weight: .semibold)
+                )
+                .foregroundStyle(.secondary).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14).frame(height: PanelMetrics.section)
               }
-            }.padding(8)
-          }
-          .onChange(of: model.selection.index) { _, index in proxy.scrollTo(index) }
-          .onChange(of: model.rows.first?.id) { _, _ in
-            proxy.scrollTo(model.selection.index, anchor: .top)
-          }
-        }
-      }
-      Divider()
-      HStack(spacing: 8) {
-        Image(systemName: "bolt.fill").foregroundStyle(Color.accentColor)
-        if model.history {
-          Menu(model.filter?.title ?? Strings.all) {
-            Button(Strings.all) { model.filterChanged?(nil) }
-            ForEach(ClipKind.allCases, id: \.self) { kind in
-              Button(kind.title) { model.filterChanged?(kind) }
+              row(snapshot[i], index: i)
             }
-          }.fixedSize()
-          if let message = model.message { Text(message).foregroundStyle(.orange).lineLimit(1) }
-        } else {
-          Text("Flit").fontWeight(.medium)
-        }
+          }
+        }.padding(.horizontal, PanelMetrics.inset)
+      }.padding(.vertical, PanelMetrics.inset).onChange(of: model.selection.index) { _, index in
+        proxy.scrollTo(index)
+      }
+      .onChange(of: model.rows.first?.id) { _, _ in
+        hovering = nil
+        proxy.scrollTo(model.selection.index, anchor: .top)
+      }
+    }
+  }
+
+  private func preview(_ clip: Clip) -> some View {
+    VStack(spacing: 12) {
+      HStack {
+        Label(clip.name.isEmpty ? clip.kind.title : clip.name, systemImage: clip.kind.symbol)
+          .font(.headline).lineLimit(1)
         Spacer()
-        if !model.actionMode {
+        Text(clip.date, style: .date)
+        Text(clip.date, style: .time)
+      }.foregroundStyle(.secondary)
+      if clip.kind == .color, let rgba = Clip.rgba(clip.text) {
+        swatch(rgba)
+        Text(clip.text).monospaced().textSelection(.enabled)
+      } else if let store = model.storage, clip.kind == .image {
+        ClipImage(store: store, id: clip.id, large: true).clipShape(
+          RoundedRectangle(cornerRadius: 14))
+      } else {
+        ScrollView {
+          Text(clip.paths.isEmpty ? clip.text : clip.paths.joined(separator: "\n"))
+            .textSelection(.enabled).font(.system(size: 15)).lineSpacing(4)
+            .frame(maxWidth: .infinity, alignment: .leading).padding()
+        }.insetSurface()
+      }
+    }.padding(20)
+  }
+
+  private var primaryAction: String {
+    if model.renaming { return Strings.save }
+    if model.actionMode || model.enteringParameter { return Strings.run }
+    if model.history { return Strings.paste }
+    return model.current?.windowCommand == nil ? Strings.openItem : Strings.run
+  }
+
+  private var footer: some View {
+    HStack(spacing: 7) {
+      if model.history && !model.actionMode && !model.renaming {
+        Menu {
+          Button(Strings.all) { model.filterChanged?(nil) }
+          ForEach(ClipKind.allCases, id: \.self) { kind in
+            Button {
+              model.filterChanged?(kind)
+            } label: {
+              Label(kind.title, systemImage: kind.symbol)
+            }
+          }
+        } label: {
+          Label(model.filter?.title ?? Strings.all, systemImage: "line.3.horizontal.decrease")
+        }
+        .fixedSize()
+        if let message = model.message { Text(message).foregroundStyle(.orange).lineLimit(1) }
+      } else {
+        Image(systemName: "bolt.fill").foregroundStyle(Color.accentColor.gradient)
+        Text("Flit").font(.system(size: 14, weight: .semibold, design: .rounded))
+      }
+      Spacer(minLength: 4)
+      if model.preview != nil {
+        Button {
+          model.closePreview?()
+        } label: {
+          HStack {
+            Text(Strings.back)
+            KeyCap("⌘Y")
+          }
+        }.buttonStyle(.plain)
+      } else if model.current != nil {
+        if !model.actionMode && !model.enteringParameter && !model.renaming {
           Button {
             model.actions?()
           } label: {
-            Text(Strings.actions + "  ⌘K")
-          }
-          .buttonStyle(.plain)
-          Divider().frame(height: 13)
+            HStack(spacing: 5) {
+              Text(Strings.actions)
+              KeyCap("⌘K")
+            }
+          }.buttonStyle(.plain)
+          Divider().frame(height: 14).padding(.horizontal, 6)
         }
-        Text((model.history && !model.actionMode ? Strings.paste : Strings.run) + "  ↵")
-      }.font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 18).frame(
-        height: 36)
-    }
+        Button {
+          model.execute?(model.selection.index)
+        } label: {
+          HStack(spacing: 6) {
+            Text(primaryAction)
+            KeyCap("↵")
+          }.foregroundStyle(.primary)
+        }.buttonStyle(.plain)
+      }
+    }.font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+      .padding(.horizontal, 21).frame(height: PanelMetrics.footer - 1)
   }
 
   private func swatch(_ rgba: UInt32) -> some View {
     func channel(_ shift: Int) -> Double { Double((rgba >> shift) & 255) / 255 }
-    return RoundedRectangle(cornerRadius: 6)
+    return RoundedRectangle(cornerRadius: 9)
       .fill(
         Color(.sRGB, red: channel(24), green: channel(16), blue: channel(8), opacity: channel(0))
       )
-      .overlay(RoundedRectangle(cornerRadius: 6).stroke(.secondary))
+      .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.2)))
   }
 
-  private func row(_ item: ResultRow, selected: Bool) -> some View {
-    HStack(spacing: 12) {
-      if let command = item.windowCommand {
-        WindowGlyph(command: command).frame(width: 28, height: 22)
-      } else if let rgba = item.rgba {
-        swatch(rgba).frame(width: 28, height: 28)
-      } else if item.clipImage, let store = model.storage {
-        ClipImage(store: store, id: item.id, large: false).frame(width: 32, height: 32)
-      } else if let url = item.site {
-        SiteIcon(url: url)
-      } else if let path = item.iconPath {
-        Image(nsImage: AppIcons.icon(path)).resizable().frame(width: 28, height: 28)
-      } else {
-        Image(systemName: item.symbol).font(.system(size: 19)).frame(width: 28)
+  @ViewBuilder private func icon(_ item: ResultRow) -> some View {
+    if let command = item.windowCommand {
+      WindowGlyph(command: command).frame(width: 28, height: 22)
+    } else if let rgba = item.rgba {
+      swatch(rgba).frame(width: 30, height: 30)
+    } else if item.clipImage, let store = model.storage {
+      ClipImage(store: store, id: item.id, large: false).frame(width: 34, height: 34)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    } else if let url = item.site {
+      SiteIcon(url: url)
+    } else if let path = item.iconPath {
+      Image(nsImage: AppIcons.icon(path)).resizable().frame(width: 34, height: 34)
+    } else if model.actionMode || model.enteringParameter {
+      Image(systemName: item.symbol).font(.system(size: 17, weight: .medium))
+        .foregroundStyle(.secondary)
+    } else {
+      SymbolTile(
+        symbol: item.symbol,
+        color: item.id == "settings"
+          ? .gray : item.id == "history" || model.history ? .teal : .indigo)
+    }
+  }
+
+  private func row(_ item: ResultRow, index: Int) -> some View {
+    let selected = model.selection.index == index
+    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+    let tint = Color.accentColor
+    return HStack(spacing: 11) {
+      icon(item).frame(width: 34)
+      Text(item.title).font(.system(size: 15, weight: selected ? .semibold : .medium))
+        .lineLimit(model.history ? 2 : 1).layoutPriority(1)
+      Spacer(minLength: 8)
+      if let alias = item.alias, !alias.isEmpty { KeyCap(alias) }
+      if let date = item.copiedAt {
+        Text(date, style: .time).font(.caption).foregroundStyle(.secondary).lineLimit(1)
       }
-      Text(item.title).font(.system(size: 14, weight: .medium)).lineLimit(model.history ? 2 : 1)
-      Spacer()
-      Text(item.subtitle).foregroundStyle(.secondary).font(.callout)
-    }.lineLimit(1).padding(.horizontal, 12).frame(height: 44)
-      .background(
-        selected ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 9)
-      )
-      .contentShape(Rectangle())
+      if model.actionMode && model.history && !item.subtitle.isEmpty {
+        KeyCap(item.subtitle)
+      } else if !model.actionMode && !item.subtitle.isEmpty
+        && (!item.id.hasPrefix("app:") || selected || hovering == index)
+      {
+        Text(item.subtitle).foregroundStyle(.secondary).font(.system(size: 12))
+          .lineLimit(1).truncationMode(.middle).frame(maxWidth: 190, alignment: .trailing)
+      }
+      if selected && differentiate { Image(systemName: "checkmark") }
+    }.padding(.horizontal, 13).frame(height: PanelMetrics.row - 2)
+      .background {
+        if selected {
+          shape.fill(
+            LinearGradient(
+              colors: [
+                tint.opacity(contrast == .increased ? 0.36 : 0.21),
+                tint.opacity(contrast == .increased ? 0.28 : 0.105),
+              ], startPoint: .leading, endPoint: .trailing)
+          )
+          .overlay(shape.strokeBorder(tint.opacity(contrast == .increased ? 0.9 : 0.2)))
+        } else if hovering == index {
+          shape.fill(.primary.opacity(0.05))
+        }
+      }
+      .padding(.vertical, 1).contentShape(Rectangle())
+      .onHover { inside in
+        if inside { hovering = index } else if hovering == index { hovering = nil }
+      }
+      .onTapGesture { model.execute?(index) }
+      .accessibilityElement(children: .combine)
+      .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+      .accessibilityAction { model.execute?(index) }
   }
 }
 

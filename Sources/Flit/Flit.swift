@@ -54,6 +54,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     menu.addItem(.separator())
     menu.addItem(
       withTitle: Strings.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    for (entry, icon) in zip(
+      menu.items, ["magnifyingglass", "clipboard", "gearshape", "", "power"]) where !icon.isEmpty
+    {
+      entry.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
+    }
     item.menu = menu
     installMainMenu()
     Task {
@@ -193,10 +198,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       let window = NSWindow(
         contentViewController: NSHostingController(
           rootView: SettingsView(state: state).defaultAppStorage(Preferences.current)))
-      window.styleMask = [.titled, .closable, .miniaturizable]
+      window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+      window.titlebarAppearsTransparent = true
+      window.setContentSize(NSSize(width: 812, height: 604))
+
       window.title = Strings.settingsTitle
       window.isReleasedWhenClosed = false
       window.center()
+      if Preferences.testSuite == nil { window.setFrameAutosaveName("FlitSettings") }
       settingsWindow = window
     }
     NSApp.activate()

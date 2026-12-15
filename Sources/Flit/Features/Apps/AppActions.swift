@@ -61,8 +61,11 @@ extension AppCatalog {
     let alert = NSAlert()
     alert.messageText = Strings.alias
     alert.informativeText = app.name
+    alert.icon = AppIcons.icon(app.url.path)
     let field = NSTextField(string: ranking.aliases[app.id] ?? "")
-    field.frame.size = NSSize(width: 260, height: 24)
+    field.controlSize = .large
+    field.frame.size = NSSize(width: 280, height: 32)
+    field.bezelStyle = .roundedBezel
     alert.accessoryView = field
     alert.window.initialFirstResponder = field
     alert.addButton(withTitle: Strings.save)
@@ -105,8 +108,19 @@ struct AppSettings: View {
   var body: some View {
     VStack(spacing: 12) {
       HStack {
-        TextField(Strings.searchApps, text: $query).textFieldStyle(.roundedBorder)
-        Button(Strings.uninstall) {
+        HStack(spacing: 8) {
+          Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+          TextField(Strings.searchApps, text: $query).textFieldStyle(.plain)
+          if !query.isEmpty {
+            Button {
+              query = ""
+            } label: {
+              Image(systemName: "xmark.circle.fill")
+            }
+            .buttonStyle(.plain).accessibilityLabel(Strings.clear)
+          }
+        }.padding(.horizontal, 12).frame(height: 34).insetSurface(17)
+        Button(Strings.uninstall, role: .destructive) {
           catalog.uninstall(catalog.apps.filter { selection.contains($0.id) })
         }.disabled(
           Preferences.testSuite != nil || selection.isEmpty
@@ -116,11 +130,12 @@ struct AppSettings: View {
           catalog.persist()
         }
       }
-      List(
-        catalog.apps.filter {
-          query.isEmpty || $0.terms.contains { $0.contains(Fuzzy.normalize(query)) }
-        }, selection: $selection
-      ) { app in
+      Text(Strings.appSelectionHint).font(.callout).foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading)
+      let filtered = catalog.apps.filter {
+        query.isEmpty || $0.terms.contains { $0.contains(Fuzzy.normalize(query)) }
+      }
+      List(filtered, selection: $selection) { app in
         HStack {
           Toggle(
             app.name,
@@ -130,14 +145,26 @@ struct AppSettings: View {
                 catalog.setEnabled(active, for: app.id)
               })
           ).toggleStyle(.checkbox).labelsHidden()
-          Image(nsImage: AppIcons.icon(app.url.path)).resizable().frame(width: 24, height: 24)
-          Text(app.name).lineLimit(1).help(app.url.path)
+          Image(nsImage: AppIcons.icon(app.url.path)).resizable().frame(width: 30, height: 30)
+          Text(app.name).fontWeight(.medium).lineLimit(1).help(app.url.path)
           Spacer()
-          Button(catalog.ranking.aliases[app.id] ?? Strings.alias) { catalog.editAlias(app) }
-        }.padding(.vertical, 3).tag(app.id)
-      }.border(Color.secondary.opacity(0.2)).onChange(of: query) { selection.removeAll() }
+          Button {
+            catalog.editAlias(app)
+          } label: {
+            if let alias = catalog.ranking.aliases[app.id] {
+              KeyCap(alias)
+            } else {
+              Image(systemName: "tag").foregroundStyle(.secondary).frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+            }
+          }.buttonStyle(.plain).help(Strings.alias).accessibilityLabel(Strings.alias)
+        }.padding(.vertical, 4).tag(app.id)
+      }.listStyle(.inset).insetSurface().onChange(of: query) { selection.removeAll() }
+        .overlay {
+          if filtered.isEmpty { EmptyResults(symbol: "magnifyingglass", title: Strings.empty) }
+        }
       HStack {
-        Text(Strings.directories).font(.headline)
+        SectionTitle(text: Strings.directories, symbol: "folder")
         Spacer()
         Button(Strings.addFolder) {
           let picker = NSOpenPanel()
@@ -159,6 +186,6 @@ struct AppSettings: View {
           }
         }.frame(maxHeight: 80)
       }
-    }.padding()
+    }.padding(22)
   }
 }

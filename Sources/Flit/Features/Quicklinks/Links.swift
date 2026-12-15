@@ -77,6 +77,8 @@ final class Links {
     let window = NSWindow(contentViewController: NSHostingController(rootView: view))
     window.title = item == nil ? Strings.createLink : Strings.editLink
     window.styleMask = [.titled, .closable]
+    window.titleVisibility = .hidden
+    window.titlebarAppearsTransparent = true
     window.isReleasedWhenClosed = false
     window.center()
     editor = window

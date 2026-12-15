@@ -86,10 +86,12 @@ enum SettingsCheck {
       previousPID = fixture.processIdentifier
       let window = try await app.waitFor { $0.role == "AXWindow" && $0.label == "Flit 设置" }
       func tab(_ name: String) async throws {
-        let button = try await window.waitFor { $0.role == "AXRadioButton" && $0.label == name }
+        let button = try await window.waitFor { $0.role == "AXButton" && $0.label == name }
         try button.press()
         try await Task.sleep(for: .milliseconds(350))
-        guard button.flag == true else { throw Failure("Tab not selected") }
+        guard (button.read(kAXSelectedAttribute) as? NSNumber)?.boolValue == true,
+          window.find({ $0.role == "AXHeading" && $0.label == name }) != nil
+        else { throw Failure("Sidebar page not selected") }
       }
       try await tab("快捷链接")
       let icon = try await window.waitFor {
