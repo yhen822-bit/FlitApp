@@ -91,11 +91,13 @@ enum GlassSurface {
   case launcher, settings
   var radius: CGFloat { self == .launcher ? PanelMetrics.radius : 16 }
 
+  var rim: CGFloat { self == .launcher ? 10 : 8 }
+
   func tintOpacity(dark: Bool, increasedContrast: Bool) -> CGFloat {
     if increasedContrast { return dark ? 0.66 : 0.62 }
     switch self {
-    case .launcher: return dark ? 0.48 : 0.15
-    case .settings: return dark ? 0.48 : 0.21
+    case .launcher: return dark ? 0.42 : 0.15
+    case .settings: return dark ? 0.42 : 0.21
     }
   }
 }
@@ -107,14 +109,18 @@ final class FrostedSurface: NSView {
     sheen = PanelSheen(surface)
     super.init(frame: .zero)
     if #available(macOS 26, *) {
-      // Clear glass alone can reveal fine detail when the window becomes key.
-      let frost = NSHostingView(rootView: Rectangle().fill(.ultraThinMaterial))
-      frost.sizingOptions = []
-      install(frost)
       let lens = NSGlassEffectView()
       lens.style = .clear
       lens.cornerRadius = surface.radius
       install(lens)
+      // Preserve the native lens at the perimeter and feather the blur under the text.
+      let frost = NSHostingView(
+        rootView: Rectangle().fill(.ultraThinMaterial).mask {
+          RoundedRectangle(cornerRadius: surface.radius - surface.rim, style: .continuous)
+            .padding(surface.rim).blur(radius: 4)
+        })
+      frost.sizingOptions = []
+      install(frost)
     } else {
       let blur = NSVisualEffectView()
       blur.blendingMode = .behindWindow
@@ -155,9 +161,60 @@ private final class PanelSheen: NSView {
   var increasedContrast = false {
     didSet { if oldValue != increasedContrast { needsDisplay = true } }
   }
+  private let reflection = CAGradientLayer()
+  private let edgeMask = CAShapeLayer()
+
   init(_ surface: GlassSurface) {
     self.surface = surface
     super.init(frame: .zero)
+    wantsLayer = true
+    reflection.type = .radial
+    reflection.colors = [NSColor.white.cgColor, NSColor.white.withAlphaComponent(0).cgColor]
+    reflection.isHidden = true
+    edgeMask.fillColor = nil
+    edgeMask.strokeColor = NSColor.white.cgColor
+    edgeMask.lineWidth = 4
+    reflection.mask = edgeMask
+    layer?.addSublayer(reflection)
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero,
+        options: [
+          .activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved,
+        ], owner: self))
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self, selector: #selector(clearReflection),
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+  }
+
+  override func layout() {
+    super.layout()
+    reflection.frame = bounds
+    edgeMask.frame = bounds
+    let radius = surface.radius - 2
+    edgeMask.path = CGPath(
+      roundedRect: bounds.insetBy(dx: 2, dy: 2),
+      cornerWidth: radius, cornerHeight: radius, transform: nil)
+  }
+
+  @objc private func clearReflection() { reflection.isHidden = true }
+  override func mouseExited(with event: NSEvent) { clearReflection() }
+  override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+  override func mouseMoved(with event: NSEvent) {
+    guard !bounds.isEmpty, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    else {
+      clearReflection()
+      return
+    }
+    let point = convert(event.locationInWindow, from: nil)
+    let focus = CGPoint(x: point.x / bounds.width, y: point.y / bounds.height)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    reflection.startPoint = focus
+    reflection.endPoint = CGPoint(x: focus.x + 160 / bounds.width, y: focus.y + 160 / bounds.height)
+    reflection.isHidden = false
+    CATransaction.commit()
   }
   required init?(coder: NSCoder) { nil }
 
@@ -167,12 +224,25 @@ private final class PanelSheen: NSView {
     let base = dark ? NSColor(srgbRed: 0.025, green: 0.04, blue: 0.09, alpha: 1) : .white
     let radius = surface.radius
     let opacity = surface.tintOpacity(dark: dark, increasedContrast: increasedContrast)
-    NSGradient(colors: [
-      base.withAlphaComponent(opacity + 0.055),
-      base.withAlphaComponent(opacity),
-      base.withAlphaComponent(opacity - 0.015),
-    ])?.draw(in: bounds, angle: -45)
-
+    let core = bounds.insetBy(dx: surface.rim, dy: surface.rim)
+    let coreRadius = radius - surface.rim
+    let path = NSBezierPath(roundedRect: core, xRadius: coreRadius, yRadius: coreRadius)
+    context.saveGState()
+    context.setShadow(
+      offset: .zero, blur: surface.rim, color: base.withAlphaComponent(0.28).cgColor)
+    context.setAlpha(opacity)
+    base.setFill()
+    path.fill()
+    context.restoreGState()
+    for i in 1...Int(surface.rim) {
+      let inset = CGFloat(i) - 0.5
+      let band = NSBezierPath(
+        roundedRect: bounds.insetBy(dx: inset, dy: inset),
+        xRadius: radius - inset, yRadius: radius - inset)
+      let t = inset / surface.rim
+      NSColor.white.withAlphaComponent(0.38 * pow(1 - t, 3)).setStroke()
+      band.stroke()
+    }
     let light = NSColor.white
     let glint = NSGradient(
       starting: light.withAlphaComponent(dark ? 0.16 : 0.31),

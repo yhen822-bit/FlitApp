@@ -161,3 +161,34 @@ import Testing
     }
   }
 }
+
+@Test @MainActor func glassEdgeTracksPointer() throws {
+  let window = NSWindow(
+    contentRect: NSRect(x: 0, y: 0, width: 680, height: 420),
+    styleMask: .borderless, backing: .buffered, defer: false)
+  let background = FrostedSurface(.launcher)
+  window.contentView = background
+  background.layoutSubtreeIfNeeded()
+  let sheen = try #require(background.subviews.last)
+  let gradient = try #require(sheen.layer?.sublayers?.compactMap { $0 as? CAGradientLayer }.first)
+  let mask = try #require((gradient.mask as? CAShapeLayer)?.path)
+  #expect(mask.boundingBox.width == background.bounds.width - 4)
+  #expect(gradient.isHidden)
+  let event = try #require(
+    NSEvent.mouseEvent(
+      with: .mouseMoved, location: NSPoint(x: 170, y: 10),
+      modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+      eventNumber: 0, clickCount: 0, pressure: 0))
+  sheen.mouseMoved(with: event)
+  let workspace = NSWorkspace.shared
+  if workspace.accessibilityDisplayShouldReduceMotion
+    || workspace.accessibilityDisplayShouldReduceTransparency
+  {
+    #expect(gradient.isHidden)
+  } else {
+    #expect(!gradient.isHidden)
+    #expect(gradient.startPoint.x == 0.25)
+  }
+  sheen.mouseExited(with: event)
+  #expect(gradient.isHidden)
+}
