@@ -1,0 +1,52 @@
+import Foundation
+import Testing
+
+@testable import Flit
+
+@Test func frequencyAndAliases() {
+  let now = Date(timeIntervalSince1970: 1_700_000_000)
+  var rank = Ranking()
+  rank.record("A", query: " Al ", now: now.addingTimeInterval(-14 * 86400))
+  #expect(rank.boost("A", query: "", now: now) == 0.5)
+  #expect(rank.boost("A", query: "al", now: now) > rank.boost("A", query: "a", now: now))
+  for _ in 0..<21 { rank.record("A", query: "x", now: now) }
+  #expect(rank.history["A"]?.count == 20)
+  #expect(rank.boost("A", query: "x", now: now) == 17)
+  let aliasResult14 = rank.alias("al", for: "A")
+  #expect(aliasResult14)
+  let aliasResult15 = !rank.alias("al", for: "B")
+  #expect(aliasResult15)
+  let aliasResult16 = !rank.alias("Hi!", for: "B")
+  #expect(aliasResult16)
+  let aliasResult17 = rank.alias("", for: "A")
+  #expect(aliasResult17)
+  #expect(rank.aliases.isEmpty)
+}
+
+@Test func learningAndReset() {
+  let now = Date()
+  var rank = Ranking()
+  let apps = ["Alpha", "Alpine"].map {
+    IndexedApp(
+      id: $0, name: $0, version: "1", url: URL(fileURLWithPath: "/" + $0), terms: [$0.lowercased()])
+  }
+  func best() -> String? {
+    Fuzzy.search(rank.rows(apps), query: "al", ranking: rank, now: now).first?.title
+  }
+  #expect(best() == "Alpha")
+  for _ in 0..<3 { rank.record("Alpine", query: "al", now: now) }
+  #expect(best() == "Alpine")
+  let aliasResult34 = rank.alias("al", for: "Alpha")
+  #expect(aliasResult34)
+  #expect(best() == "Alpha")
+  rank.disabled.insert("Alpha")
+  #expect(best() == "Alpine")
+  rank = Ranking()
+  #expect(best() == "Alpha")
+}
+
+@Test func groupTie() {
+  let command = ResultRow(id: "c", title: "a", subtitle: "", symbol: "", group: Strings.commands)
+  let app = ResultRow(id: "app:z", title: "a", subtitle: "", symbol: "", group: Strings.apps)
+  #expect(Fuzzy.search([command, app], query: "a").first?.id == app.id)
+}

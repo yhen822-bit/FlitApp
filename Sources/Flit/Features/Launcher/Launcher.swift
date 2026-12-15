@@ -146,7 +146,12 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
   func controlTextDidChange(_ obj: Notification) { update() }
 
-  func update() {
+  private func application(_ row: ResultRow) -> IndexedApp? {
+    guard row.id.hasPrefix("app:") else { return nil }
+    return state.catalog.apps.first { "app:" + $0.id == row.id }
+  }
+
+  func update(restoring index: Int = 0) {
     let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     request += 1
     let token = request
@@ -155,13 +160,16 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     pendingEnter = false
     results.selection.index = 0
     let apps = state.catalog.apps
+    let ranking = state.catalog.ranking
     if results.actionMode, let target = actionTarget {
-      results.rows = Fuzzy.search([target], query: query)
+      let menu = application(target)?.actions ?? [target]
+      results.rows = query.isEmpty ? menu : Fuzzy.search(menu, query: query)
     } else if query.isEmpty {
-      results.rows = apps.prefix(8).map(\.row) + [.settings]
+      results.rows =
+        Array(Fuzzy.search(ranking.rows(apps), query: "", ranking: ranking).prefix(8)) + [.settings]
     } else {
       let work = Task.detached(priority: .userInitiated) {
-        Fuzzy.search(apps.map(\.row) + [.settings], query: query)
+        Fuzzy.search(ranking.rows(apps) + [.settings], query: query, ranking: ranking)
       }
       searchTask = work
       Task {
@@ -169,11 +177,13 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         guard token == request else { return }
         searchTask = nil
         results.rows = rows
+        results.selection.index = min(index, max(0, rows.count - 1))
         layout()
         if pendingEnter { execute(0) }
       }
       return
     }
+    results.selection.index = min(index, max(0, results.rows.count - 1))
     layout()
   }
 
@@ -215,11 +225,16 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       return
     }
     let row = results.rows[index]
-    if row.id.hasPrefix("app:"),
-      let app = state.catalog.apps.first(where: { "app:" + $0.id == row.id })
-    {
+    let target = results.actionMode ? actionTarget ?? row : row
+    if let app = application(target) {
+      let action = results.actionMode ? Int(row.id).flatMap(AppAction.init(rawValue:)) : .open
+      guard let action else {
+        NSSound.beep()
+        return
+      }
+      let query = results.actionMode ? previousQuery : search.stringValue
       hide()
-      state.catalog.launch(app)
+      state.catalog.perform(action, on: app, query: query)
     } else if row.id == "settings" {
       hide()
       openSettings?()
@@ -247,8 +262,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         results.actionMode = false
         search.placeholderString = Strings.search
         search.stringValue = previousQuery
-        update()
-        results.selection.index = min(previousIndex, max(0, results.rows.count - 1))
+        update(restoring: previousIndex)
       } else {
         hide()
       }

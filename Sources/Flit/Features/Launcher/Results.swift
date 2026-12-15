@@ -3,11 +3,12 @@ import SwiftUI
 struct ResultRow: Identifiable, Sendable {
   let id: String
   let title: String
-  let subtitle: String
+  var subtitle: String
   let symbol: String
   let group: String
   var terms: [String] = []
   var iconPath: String?
+  var alias: String?
   static let settings = ResultRow(
     id: "settings", title: Strings.settings, subtitle: "Settings",
     symbol: "gearshape", group: Strings.commands)

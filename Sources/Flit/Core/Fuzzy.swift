@@ -48,7 +48,9 @@ enum Fuzzy {
     return nil
   }
 
-  static func search(_ items: [ResultRow], query: String) -> [ResultRow] {
+  static func search(
+    _ items: [ResultRow], query: String, ranking: Ranking = Ranking(), now: Date = .now
+  ) -> [ResultRow] {
     let needle = normalize(query)
     var scored: [(ResultRow, Double)] = []
     for item in items {
@@ -56,7 +58,10 @@ enum Fuzzy {
       let terms =
         item.terms.isEmpty ? [normalize(item.title), normalize(item.subtitle)] : item.terms
       guard let best = terms.compactMap({ score(needle, in: $0) }).max() else { continue }
-      scored.append((item, best))
+      let bonus =
+        item.id.hasPrefix("app:")
+        ? ranking.boost(String(item.id.dropFirst(4)), query: needle, now: now) : 0
+      scored.append((item, item.alias == needle ? 1000 : best + bonus))
     }
     scored.sort {
       if $0.1 != $1.1 { return $0.1 > $1.1 }
@@ -68,6 +73,13 @@ enum Fuzzy {
     for (item, _) in scored {
       if rows[item.group] == nil { groups.append(item.group) }
       rows[item.group, default: []].append(item)
+    }
+    let priority = [Strings.apps, Strings.commands]
+    groups.sort { lhs, rhs in
+      let a = scored.first { $0.0.group == lhs }?.1 ?? 0
+      let b = scored.first { $0.0.group == rhs }?.1 ?? 0
+      return a == b
+        ? (priority.firstIndex(of: lhs) ?? 2) < (priority.firstIndex(of: rhs) ?? 2) : a > b
     }
     return groups.flatMap { rows[$0] ?? [] }
   }

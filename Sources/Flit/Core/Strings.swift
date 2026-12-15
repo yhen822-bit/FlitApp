@@ -39,3 +39,20 @@ extension Strings {
   static let apps = "应用"
   static let openFailed = "无法打开应用"
 }
+
+extension Strings {
+  static let directories = "附加搜索目录"
+  static let addFolder = "添加目录…"
+  static let remove = "移除"
+  static let resetRank = "重置排名"
+  static let searchApps = "搜索应用"
+  static let invalidAlias = "别名只能使用小写英文字母和数字，且不能重复。留空可清除。"
+  static let cancel = "取消"
+  static let save = "保存"
+  static let alias = "设置别名…"
+  static let saveFailed = "未能保存更改，请检查本地存储。"
+  static let forceWarning = "强制退出可能丢失未保存的更改。"
+  static let appActions = [
+    "打开", "在 Finder 中显示", "显示包内容", "拷贝 Bundle ID", "拷贝路径", alias, "隐藏", "退出", "强制退出",
+  ]
+}

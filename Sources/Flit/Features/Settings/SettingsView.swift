@@ -48,6 +48,9 @@ struct SettingsView: View {
       }
       .formStyle(.grouped)
       .tabItem { Label(Strings.general, systemImage: "gearshape") }
+      AppSettings(catalog: state.catalog).tabItem {
+        Label(Strings.apps, systemImage: "square.grid.2x2")
+      }
       Form {
         ShortcutRow(keys: state.keys, name: "launcher", title: Strings.launcher, initial: .launcher)
         if let error = state.keys.error { Text(error).foregroundStyle(.red) }

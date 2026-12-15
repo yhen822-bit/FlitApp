@@ -53,7 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           smoke
           ? FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
           : Storage.directory
-        state.storage = try await Storage.open(at: root)
+        let store = try await Storage.open(at: root)
+        state.storage = store
+        try await state.catalog.attach(store)
         if smoke {
 
           precondition(NSApp.activationPolicy() == .accessory && settingsWindow == nil)

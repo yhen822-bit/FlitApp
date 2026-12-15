@@ -111,6 +111,39 @@ final class AppCatalog {
   var extra: [String] = Preferences().read("directories", fallback: [])
   private var refreshTask: Task<Void, Never>?
 
+  var ranking = Ranking()
+  var storage: Storage?
+  private var writeTask: Task<Void, Never>?
+
+  func attach(_ store: Storage) async throws {
+    ranking = try await store.load(Ranking.self, scope: "apps")["ranking"] ?? Ranking()
+    storage = store
+    changed?()
+  }
+
+  func persist() {
+    changed?()
+    guard let storage else {
+      Dialog.message(Strings.saveFailed)
+      return
+    }
+    let previous = writeTask
+    writeTask = Task { [ranking] in
+      await previous?.value
+      do { try await storage.save(["ranking": ranking], scope: "apps") } catch {
+        Dialog.message(Strings.saveFailed)
+      }
+    }
+  }
+
+  func setDirectories(_ directories: [String]) {
+    do {
+      try Preferences().write(directories, key: "directories")
+      extra = directories
+      start()
+    } catch { Dialog.message(Strings.saveFailed) }
+  }
+
   func start() {
     refreshTask?.cancel()
     refreshTask = Task { [weak self] in
@@ -132,7 +165,7 @@ final class AppCatalog {
     changed?()
   }
 
-  func launch(_ app: IndexedApp) {
+  func launch(_ app: IndexedApp, query: String) {
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.activates = true
     Task {
@@ -140,6 +173,8 @@ final class AppCatalog {
         let running = try await NSWorkspace.shared.openApplication(
           at: app.url, configuration: configuration)
         if !running.isActive { running.activate() }
+        ranking.record(app.id, query: query)
+        persist()
       } catch {
         let alert = NSAlert()
         alert.messageText = Strings.openFailed
