@@ -8,9 +8,11 @@ struct ResultRow: Identifiable, Sendable {
   let group: String
   var terms: [String] = []
   var iconPath: String?
+  var sortIndex: Int?
   var alias: String?
   var site: URL?
   var clipImage = false
+  var windowCommand: WindowCommand?
   static let settings = ResultRow(
     id: "settings", title: Strings.settings, subtitle: "Settings",
     symbol: "gearshape", group: Strings.commands)
@@ -82,14 +84,15 @@ struct ResultsView: View {
         ScrollViewReader { proxy in
           ScrollView {
             LazyVStack(spacing: 0) {
-              ForEach(model.rows.indices, id: \.self) { i in
-                if i == 0 || model.rows[i].group != model.rows[i - 1].group {
-                  Text(model.rows[i].group).font(.caption.weight(.medium))
+              let snapshot = model.rows
+              ForEach(snapshot.indices, id: \.self) { i in
+                if i == 0 || snapshot[i].group != snapshot[i - 1].group {
+                  Text(snapshot[i].group).font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).frame(height: 24)
                 }
-                row(model.rows[i], selected: model.selection.index == i)
+                row(snapshot[i], selected: model.selection.index == i)
                   .id(i).onTapGesture { model.execute?(i) }
               }
             }.padding(8)
@@ -130,7 +133,9 @@ struct ResultsView: View {
 
   private func row(_ item: ResultRow, selected: Bool) -> some View {
     HStack(spacing: 12) {
-      if item.clipImage, let store = model.storage {
+      if let command = item.windowCommand {
+        WindowGlyph(command: command).frame(width: 28, height: 22)
+      } else if item.clipImage, let store = model.storage {
         ClipImage(store: store, id: item.id, large: false).frame(width: 32, height: 32)
       } else if let url = item.site {
         SiteIcon(url: url)
@@ -147,5 +152,30 @@ struct ResultsView: View {
         selected ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 9)
       )
       .contentShape(Rectangle())
+  }
+}
+
+private struct WindowGlyph: View {
+  let command: WindowCommand
+  var body: some View {
+    let bounds = CGRect(x: 0, y: 0, width: 24, height: 18)
+    let area = ScreenArea(frame: bounds, visible: bounds)
+    if let fill = area.target(command, original: bounds.insetBy(dx: 5, dy: 4)) {
+      ZStack(alignment: .topLeading) {
+        RoundedRectangle(cornerRadius: 4).strokeBorder(.secondary, lineWidth: 1.5)
+        RoundedRectangle(cornerRadius: 2).fill(Color.accentColor)
+          .frame(width: fill.width, height: fill.height).offset(x: fill.minX + 2, y: fill.minY + 2)
+      }
+    } else {
+      Image(systemName: symbol).font(.system(size: 18))
+    }
+  }
+  var symbol: String {
+    switch command {
+    case .previous: "arrow.left.to.line"
+    case .next: "arrow.right.to.line"
+    case .restore: "arrow.uturn.backward"
+    default: "arrow.up.left.and.arrow.down.right"
+    }
   }
 }

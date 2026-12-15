@@ -71,3 +71,16 @@ import Testing
   #expect(screens[0].target(.maxHeight, original: original)?.width == original.width)
   #expect(Set(WindowCommand.allCases.map(\.id)).count == Strings.windowCommands.count)
 }
+
+@Test func dockBoundary() {
+  let builtIn = ScreenArea.fromAppKit(
+    frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+    visible: CGRect(x: 0, y: 60, width: 1512, height: 889), primaryTop: 982)
+  let external = ScreenArea.fromAppKit(
+    frame: CGRect(x: -536, y: 982, width: 2560, height: 1440),
+    visible: CGRect(x: -536, y: 982, width: 2560, height: 1410), primaryTop: 982)
+  #expect(builtIn.visible == CGRect(x: 0, y: 33, width: 1512, height: 888))
+  #expect(external.visible == CGRect(x: -536, y: -1410, width: 2560, height: 1410))
+  #expect(builtIn.target(.left, original: .zero) == CGRect(x: 0, y: 33, width: 756, height: 888))
+  #expect(builtIn.target(.bottom, original: .zero)?.maxY == 921)
+}

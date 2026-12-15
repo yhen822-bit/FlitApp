@@ -23,13 +23,42 @@ actor AppIndex {
   }
   private var cache: [URL: (Date, IndexedApp)] = [:]
 
+  private var monitored: [String: Date?] = [:]
+  private var previousRoots: [URL] = []
+  private var previousRunning = Set<URL>()
+  private var previousResult: [IndexedApp] = []
+
+  private func modified(_ path: String) -> Date? {
+    var info = stat()
+    guard stat(path, &info) == 0 else { return nil }
+    return Date(
+      timeIntervalSince1970: Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec)
+        / 1e9)
+  }
+
   func scan(roots: [URL], running: Set<URL>) -> [IndexedApp] {
+    if previousRoots == roots, previousRunning == running, !monitored.isEmpty,
+      monitored.allSatisfy({ modified($0.key) == $0.value })
+    {
+      return previousResult
+    }
+    var stamps: [String: Date?] = [:]
+    func track(_ url: URL) { stamps.updateValue(modified(url.path), forKey: url.path) }
     var seen: [URL: Int] = [:]
     var found: [String: IndexedApp] = [:]
     let manager = FileManager.default
     func visit(_ source: URL, depth: Int) {
       if Task.isCancelled { return }
+      let properties = try? source.resourceValues(forKeys: [
+        .isSymbolicLinkKey, .isAliasFileKey, .isDirectoryKey,
+      ])
+      if depth != 0 && properties?.isSymbolicLink != true && properties?.isAliasFile != true
+        && properties?.isDirectory != true
+      {
+        return
+      }
       var url = source.resolvingSymlinksInPath().standardizedFileURL
+      if source.path != url.path || properties?.isAliasFile == true { track(source) }
       if (try? url.resourceValues(forKeys: [.isAliasFileKey]).isAliasFile) == true {
         guard
           let target = try? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting])
@@ -39,6 +68,7 @@ actor AppIndex {
       if let previous = seen[url], previous <= depth { return }
       seen[url] = depth
       if url.pathExtension.lowercased() == "app" {
+        track(url.appending(path: "Contents/Info.plist"))
         guard let app = read(url) else { return }
         if let other = found[app.id] {
           let active = running.contains(app.url)
@@ -56,16 +86,26 @@ actor AppIndex {
         found[app.id] = app
         return
       }
+      if depth <= 2 { track(url) }
       guard depth <= 2, (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
         let children = try? manager.contentsOfDirectory(
-          at: url, includingPropertiesForKeys: [.isDirectoryKey, .isAliasFileKey],
+          at: url,
+          includingPropertiesForKeys: [.isDirectoryKey, .isAliasFileKey, .isSymbolicLinkKey],
           options: [.skipsHiddenFiles])
       else { return }
       for child in children { visit(child, depth: depth + 1) }
     }
     for root in roots { visit(root, depth: 0) }
     cache = cache.filter { seen[$0.key] != nil }
-    return found.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    guard !Task.isCancelled else { return previousResult }
+    previousRunning = running
+    previousRoots = roots
+    monitored = stamps
+    previousResult = found.values.sorted {
+      let order = $0.name.localizedStandardCompare($1.name)
+      return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+    }
+    return previousResult
   }
 
   private func read(_ url: URL) -> IndexedApp? {

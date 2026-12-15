@@ -34,9 +34,10 @@ struct Ranking: Sendable, Codable {
   }
 
   func rows(_ apps: [IndexedApp]) -> [ResultRow] {
-    apps.compactMap { app in
+    apps.enumerated().compactMap { index, app in
       guard !disabled.contains(app.id) else { return nil }
       var row = app.row
+      row.sortIndex = index
       if let alias = aliases[app.id] {
         row.alias = alias
         row.terms.append(alias)

@@ -91,7 +91,7 @@ final class Clipboard {
         scheduleOCR()
         changed?()
       }
-      if config.paused != oldValue.paused { lastCount = NSPasteboard.general.changeCount }
+      if config.paused != oldValue.paused { lastCount = monitored.changeCount }
       do { try Preferences().write(config, key: "clipboard") } catch {
         message = Strings.saveFailed
       }
@@ -104,14 +104,16 @@ final class Clipboard {
   var entries: [Clip] = [] { didSet { changed?() } }
   var changed: (() -> Void)?
   var store: Storage?
+  private var monitored: NSPasteboard = .general
   private var lastCount = 0
   private var skip = false
   private var warned = false
   private var nextCleanup = Date.distantPast
 
-  func start(_ storage: Storage, front: Frontmost) async throws {
+  func start(_ storage: Storage, front: Frontmost, board: NSPasteboard = .general) async throws {
+    monitored = board
     store = storage
-    lastCount = NSPasteboard.general.changeCount
+    lastCount = monitored.changeCount
     front.activated = { [weak self] app in
       guard let self else { return }
       if self.config.excludes(app.bundleIdentifier) { self.skip = true }
@@ -141,7 +143,7 @@ final class Clipboard {
       nextCleanup = Date().addingTimeInterval(86400)
       await cleanup()
     }
-    let board = NSPasteboard.general
+    let board = monitored
     let count = board.changeCount
     let excluded = config.excludes(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
     let ignore = skip || excluded || IsSecureEventInputEnabled()

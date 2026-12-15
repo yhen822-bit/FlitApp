@@ -9,6 +9,9 @@ stage=$(mktemp -d build/stage.XXXXXX)
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Flit.app"
 mkdir -p "$app/Contents/"{MacOS,Resources}
+mkdir -p "$stage/Flit.iconset"
+swift scripts/icon.swift "$stage/Flit.iconset"
+iconutil -c icns "$stage/Flit.iconset" -o "$app/Contents/Resources/Flit.icns"
 install -m 755 "$bin/Flit" "$app/Contents/MacOS/Flit"
 strip -x "$app/Contents/MacOS/Flit"
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -16,6 +19,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>$bundle_id</string>
+<key>CFBundleIconFile</key><string>Flit.icns</string>
 <key>CFBundleName</key><string>Flit</string>
 <key>CFBundleExecutable</key><string>Flit</string>
 <key>CFBundlePackageType</key><string>APPL</string>

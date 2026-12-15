@@ -119,9 +119,8 @@ final class WindowActions {
       return
     }
     let screens = NSScreen.screens.map {
-      ScreenArea(
-        frame: ScreenArea.flip($0.frame, primaryTop: primary.frame.maxY),
-        visible: ScreenArea.flip($0.visibleFrame, primaryTop: primary.frame.maxY))
+      ScreenArea.fromAppKit(
+        frame: $0.frame, visible: $0.visibleFrame, primaryTop: primary.frame.maxY)
     }
     Task {
       guard let window = await captured.value, !target.isTerminated,

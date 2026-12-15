@@ -65,6 +65,7 @@ enum Fuzzy {
     }
     scored.sort {
       if $0.1 != $1.1 { return $0.1 > $1.1 }
+      if let a = $0.0.sortIndex, let b = $1.0.sortIndex { return a < b }
       let order = $0.0.title.localizedStandardCompare($1.0.title)
       return order == .orderedSame ? $0.0.id < $1.0.id : order == .orderedAscending
     }

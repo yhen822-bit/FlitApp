@@ -629,3 +629,112 @@ extension Launcher {
     Task { await state.clipboard.mutate(action, clip: clip) }
   }
 }
+
+extension Launcher {
+  func measure(_ store: Storage) async throws {
+    let actual = state.catalog.apps
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    try await state.clipboard.start(store, front: front, board: board)
+    state.catalog.apps = (0..<1000).map { i in
+      let name = String(format: "Sample %04d", i)
+      return IndexedApp(
+        id: "org.example.sample\(i)", name: name, version: "1",
+        url: Bundle.main.bundleURL, terms: [name.lowercased()])
+    }
+    func now() -> Double { ProcessInfo.processInfo.systemUptime }
+    var launch: [Double] = []
+    var searchTimes: [Double] = []
+    for i in 0..<110 {
+      let start = now()
+      CarbonRegistry.shared.action?("launcher")
+      precondition(visible && search.currentEditor() != nil)
+      let ready = now()
+      let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: ready,
+        windowNumber: panel.windowNumber, context: nil, characters: "s",
+        charactersIgnoringModifiers: "s",
+        isARepeat: false, keyCode: UInt16(kVK_ANSI_S))!
+      panel.sendEvent(event)
+      precondition(search.stringValue == "s")
+      while searchTask != nil { await Task.yield() }
+      precondition(results.rows.count >= 1000)
+      panel.displayIfNeeded()
+      let done = now()
+      if i >= 10 {
+        launch.append((ready - start) * 1000)
+        searchTimes.append((done - ready) * 1000)
+      }
+      hide()
+      try await Task.sleep(for: .milliseconds(25))
+      if i >= 10 && (i + 1) % 10 == 0 {
+        var info = mach_task_basic_info()
+        var count = mach_msg_type_number_t(
+          MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.size)
+        let status = withUnsafeMutablePointer(to: &info) {
+          $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+            task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+          }
+        }
+        if status == KERN_SUCCESS { print("RSS MiB \(i-9): \(info.resident_size/1_048_576)") }
+      }
+    }
+    print(
+      "100 cycles, open p95 ms: \(launch.sorted()[94]), search p95 ms: \(searchTimes.sorted()[94])")
+    state.catalog.apps = actual
+    try await checkClipboard(board)
+    state.catalog.start()
+    try await Task.sleep(for: .seconds(2))
+    let idle = clock()
+    let idleStart = now()
+    try await Task.sleep(for: .seconds(60))
+    print("Idle CPU %: \(100*Double(clock()-idle)/Double(CLOCKS_PER_SEC)/(now()-idleStart))")
+  }
+}
+
+extension Launcher {
+  func checkClipboard(_ board: NSPasteboard) async throws {
+    for i in 1...3 {
+      if !visible { showHistory() }
+      let sample = "Flit benchmark \(i)"
+      let start = ProcessInfo.processInfo.systemUptime
+      board.clearContents()
+      precondition(board.setString(sample, forType: .string))
+      while results.rows.first?.title != sample && ProcessInfo.processInfo.systemUptime - start < 2
+      {
+        try await Task.sleep(for: .milliseconds(5))
+      }
+      let ms = (ProcessInfo.processInfo.systemUptime - start) * 1000
+      print(
+        "Clipboard \(i): panel=\(visible), history=\(results.history), stored=\(state.clipboard.entries.count), match=\(results.rows.first?.title == sample), ms=\(ms)"
+      )
+      if results.rows.first?.title != sample {
+        print(
+          "Secure input: \(IsSecureEventInputEnabled()), excluded: \(state.clipboard.config.excludes(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)), paused: \(state.clipboard.config.paused)"
+        )
+      }
+    }
+    hide()
+  }
+
+  func renderTest(settingsWindow: NSWindow) async throws {
+    func render(_ view: NSView, name: String) throws {
+      view.layoutSubtreeIfNeeded()
+      guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+        throw HistoryError.removed
+      }
+      view.cacheDisplay(in: view.bounds, to: rep)
+      let path = URL(fileURLWithPath: "build").appending(path: name + ".png")
+      try rep.representation(using: .png, properties: [:])?.write(to: path)
+    }
+    try await Task.sleep(for: .milliseconds(300))
+    try render(settingsWindow.contentView!, name: "settings")
+    settingsWindow.close()
+    toggle()
+    search.stringValue = "left"
+    update()
+    try await Task.sleep(for: .milliseconds(350))
+    try render(backdrop, name: "launcher")
+    hide()
+  }
+}

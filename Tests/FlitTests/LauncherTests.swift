@@ -42,3 +42,15 @@ import Testing
   restored.assign(.launcher, to: "launcher")
   #expect(restored.values["launcher"] == .launcher)
 }
+
+@Test @MainActor func carbonRegistration() {
+  let registry = CarbonRegistry.shared
+  let key = Shortcut(code: 98, modifiers: 0x1B00, label: "F7")
+  let registered = registry.replace("fixture", key)
+  defer { _ = registry.replace("fixture", nil) }
+  #expect(registered)
+  let released = registry.replace("fixture", nil)
+  #expect(released)
+  let again = registry.replace("fixture", key)
+  #expect(again)
+}

@@ -56,8 +56,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     Task {
       do {
         let smoke = CommandLine.arguments.contains("--smoke-test")
+        let inspectUI = CommandLine.arguments.contains("--inspect-ui")
         let root =
-          smoke
+          smoke || inspectUI
           ? FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
           : Storage.directory
         let store = try await Storage.open(at: root)
@@ -65,7 +66,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try await state.catalog.attach(store)
         state.links.changed = state.catalog.changed
         try await state.links.attach(store)
-        if !smoke {
+        if inspectUI {
+          inspectionFolder = root
+          try await state.clipboard.start(store, front: launcher.front, board: .withUniqueName())
+          await state.catalog.refresh()
+          launcher.toggle()
+        } else if !smoke {
           try await state.clipboard.start(store, front: launcher.front)
         }
         if smoke {
@@ -79,8 +85,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "Displays: \(NSScreen.screens.count), Accessibility: \(AXIsProcessTrusted()), Post events: \(CGPreflightPostEventAccess())"
           )
           launcher.checkInput()
+          _ = launcher.windowActions.validateScreens()
+          if let i = CommandLine.arguments.firstIndex(of: "--check-windows"),
+            CommandLine.arguments.indices.contains(i + 1)
+          {
+            try await launcher.windowActions.checkWindows(
+              URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+          }
+          if CommandLine.arguments.contains("--check-history") {
+            let board = NSPasteboard.withUniqueName()
+            try await state.clipboard.start(store, front: launcher.front, board: board)
+            try await launcher.checkClipboard(board)
+            board.releaseGlobally()
+          } else if CommandLine.arguments.contains("--benchmark") {
+            try await launcher.measure(store)
+          }
           settings()
           precondition(settingsWindow?.isVisible == true)
+          if CommandLine.arguments.contains("--render-test") {
+            try await launcher.renderTest(settingsWindow: settingsWindow!)
+          }
           settingsWindow?.close()
           precondition(settingsWindow?.isVisible == false)
           try FileManager.default.removeItem(at: root)
@@ -97,6 +121,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.toolTip = Strings.failed
       }
     }
+  }
+
+  private var inspectionFolder: URL?
+
+  func applicationWillTerminate(_ notification: Notification) {
+    if let inspectionFolder { try? FileManager.default.removeItem(at: inspectionFolder) }
   }
 
   private func installMainMenu() {

@@ -9,7 +9,7 @@ enum WindowCommand: Int, CaseIterable, Sendable {
   var row: ResultRow {
     ResultRow(
       id: id, title: title, subtitle: Strings.windowCommands[rawValue].1,
-      symbol: "macwindow", group: Strings.commands)
+      symbol: "macwindow", group: Strings.commands, windowCommand: self)
   }
 }
 
@@ -19,6 +19,17 @@ struct ScreenArea: Sendable {
 
   static func flip(_ rect: CGRect, primaryTop: CGFloat) -> CGRect {
     CGRect(x: rect.minX, y: primaryTop - rect.maxY, width: rect.width, height: rect.height)
+  }
+
+  static func fromAppKit(frame: CGRect, visible: CGRect, primaryTop: CGFloat) -> Self {
+    // AX clamps the lower edge one point above a bottom Dock, unlike NSWindow.setFrame.
+    var usable = visible
+    if visible.minY > frame.minY && visible.height > 1 {
+      usable.origin.y += 1
+      usable.size.height -= 1
+    }
+    return Self(
+      frame: flip(frame, primaryTop: primaryTop), visible: flip(usable, primaryTop: primaryTop))
   }
 
   static func best(_ screens: [Self], for rect: CGRect) -> Int? {
