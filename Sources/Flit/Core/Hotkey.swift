@@ -1,0 +1,177 @@
+import Carbon.HIToolbox
+import SwiftUI
+
+struct Shortcut: Codable, Equatable, Sendable {
+  let code: UInt32
+  let modifiers: UInt32
+  let label: String
+
+  static let launcher = Shortcut(
+    code: UInt32(kVK_Space), modifiers: UInt32(optionKey), label: "Space")
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.code == rhs.code && lhs.modifiers == rhs.modifiers
+  }
+
+  var title: String {
+    var result = ""
+    for (bit, symbol) in [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")] {
+      if modifiers & UInt32(bit) != 0 { result += symbol }
+    }
+    return result + label
+  }
+
+  static func capture(_ event: NSEvent) -> Self? {
+    var bits: UInt32 = 0
+    for (flag, mask) in [
+      (NSEvent.ModifierFlags.control, controlKey), (.option, optionKey),
+      (.shift, shiftKey), (.command, cmdKey),
+    ] {
+      if event.modifierFlags.contains(flag) { bits |= UInt32(mask) }
+    }
+    guard bits != 0, let key = event.charactersIgnoringModifiers, !key.isEmpty else { return nil }
+    let labels = [
+      kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "⇥", kVK_LeftArrow: "←",
+      kVK_RightArrow: "→", kVK_DownArrow: "↓", kVK_UpArrow: "↑", kVK_Delete: "⌫",
+    ]
+    return Self(
+      code: UInt32(event.keyCode), modifiers: bits,
+      label: labels[Int(event.keyCode)] ?? key.uppercased())
+  }
+}
+
+@MainActor
+final class CarbonRegistry {
+  static let shared = CarbonRegistry()
+  private var handler: EventHandlerRef?
+  private var bindings: [String: (UInt32, EventHotKeyRef)] = [:]
+  private var counter: UInt32 = 0
+  var action: ((String) -> Void)?
+
+  private init() {
+    var spec = EventTypeSpec(
+      eventClass: OSType(kEventClassKeyboard),
+      eventKind: UInt32(kEventHotKeyPressed))
+    InstallEventHandler(
+      GetApplicationEventTarget(),
+      { _, event, _ in
+        var key = EventHotKeyID()
+        let status = GetEventParameter(
+          event, EventParamName(kEventParamDirectObject),
+          EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &key)
+        guard status == noErr, key.signature == 0x466C_6974 else {
+          return OSStatus(eventNotHandledErr)
+        }
+        let id = key.id
+        Task { @MainActor in CarbonRegistry.shared.receive(id) }
+        return noErr
+      }, 1, &spec, nil, &handler)
+  }
+
+  private func receive(_ id: UInt32) {
+    if let name = bindings.first(where: { $0.value.0 == id })?.key { action?(name) }
+  }
+
+  // Acquire the new combination before releasing the last good one.
+  func replace(_ name: String, _ shortcut: Shortcut?) -> Bool {
+    var replacement: EventHotKeyRef?
+    if let shortcut {
+      counter &+= 1
+      let id = EventHotKeyID(signature: 0x466C_6974, id: counter)
+      guard handler != nil,
+        RegisterEventHotKey(
+          shortcut.code, shortcut.modifiers, id,
+          GetApplicationEventTarget(), 0, &replacement) == noErr
+      else { return false }
+    }
+    if let old = bindings.removeValue(forKey: name) { UnregisterEventHotKey(old.1) }
+    if let replacement { bindings[name] = (counter, replacement) }
+    return true
+  }
+}
+
+@MainActor @Observable
+final class Hotkeys {
+  private(set) var values: [String: Shortcut]
+  var recording: String?
+  var error: String?
+  private let preferences: Preferences
+  private let replace: (String, Shortcut?) -> Bool
+  private var monitor: Any?
+
+  init(preferences: Preferences = Preferences(), replace: @escaping (String, Shortcut?) -> Bool) {
+    self.preferences = preferences
+    self.replace = replace
+    values = preferences.read("shortcuts", fallback: ["launcher": .launcher])
+  }
+
+  func start() {
+    for (id, shortcut) in values {
+      if !replace(id, shortcut) { error = Strings.conflict + " " + shortcut.title }
+    }
+  }
+
+  func assign(_ shortcut: Shortcut?, to id: String) {
+    cancel()
+    error = nil
+    guard shortcut != values[id] else { return }
+    guard !values.contains(where: { $0.key != id && $0.value == shortcut }),
+      replace(id, shortcut)
+    else {
+      error = Strings.conflict
+      return
+    }
+    var updated = values
+    updated[id] = shortcut
+    do {
+      try preferences.write(updated, key: "shortcuts")
+      values = updated
+    } catch {
+      _ = replace(id, values[id])
+      self.error = Strings.failed
+    }
+  }
+
+  func cancel() {
+    if let monitor { NSEvent.removeMonitor(monitor) }
+    monitor = nil
+    recording = nil
+  }
+
+  func record(_ name: String) {
+    cancel()
+    recording = name
+    monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      if event.keyCode == kVK_Escape {
+        self?.cancel()
+      } else if let shortcut = Shortcut.capture(event) {
+        self?.assign(shortcut, to: name)
+      } else {
+        NSSound.beep()
+      }
+      return nil
+    }
+  }
+}
+
+struct ShortcutRow: View {
+  let keys: Hotkeys
+  let name: String
+  let title: String
+  let initial: Shortcut?
+
+  var body: some View {
+    LabeledContent(title) {
+      Button(
+        keys.recording == name ? Strings.recording : keys.values[name]?.title ?? Strings.record
+      ) {
+        if keys.recording == name { keys.cancel() } else { keys.record(name) }
+      }
+      Button(Strings.clear) { keys.assign(nil, to: name) }
+      Button(Strings.reset) { keys.assign(initial, to: name) }
+    }
+    .onDisappear { keys.cancel() }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+      keys.cancel()
+    }
+  }
+}

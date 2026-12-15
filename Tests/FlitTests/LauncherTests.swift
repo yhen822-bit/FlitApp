@@ -1,0 +1,44 @@
+import Foundation
+import Testing
+
+@testable import Flit
+
+@Test func keyboardNavigation() {
+  var selection = Selection()
+  let groups = ["a", "a", "b", "b", "c"]
+  selection.move(1, groups: groups, jump: false)
+  #expect(selection.index == 1)
+  selection.move(1, groups: groups, jump: true)
+  #expect(selection.index == 2)
+  selection.move(1, groups: groups, jump: false)
+  selection.move(-1, groups: groups, jump: true)
+  #expect(selection.index == 0)
+  selection.move(-1, groups: groups, jump: false)
+  #expect(selection.index == 0)
+  selection.move(1, groups: [], jump: true)
+  #expect(selection.index == 0)
+}
+
+@Test @MainActor func hotkeyRollback() throws {
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let prefs = Preferences(defaults)
+  let rejected = Shortcut(code: 9, modifiers: 512, label: "V")
+  var attempts = 0
+  let keys = Hotkeys(preferences: prefs) { _, candidate in
+    attempts += 1
+    return candidate != rejected
+  }
+  keys.assign(.launcher, to: "other")
+  #expect(attempts == 0 && keys.error != nil)
+  keys.assign(rejected, to: "launcher")
+  #expect(attempts == 1 && keys.error != nil)
+  #expect(keys.values["launcher"] == .launcher)
+  keys.assign(nil, to: "launcher")
+  #expect(keys.values.isEmpty)
+  let restored = Hotkeys(preferences: prefs) { _, _ in true }
+  #expect(restored.values.isEmpty)
+  restored.assign(.launcher, to: "launcher")
+  #expect(restored.values["launcher"] == .launcher)
+}

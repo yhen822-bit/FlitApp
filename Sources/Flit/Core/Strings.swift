@@ -17,3 +17,20 @@ enum Strings {
   static let ready = "数据库已就绪"
   static let failed = "无法打开本地数据库，已保留原数据。请检查磁盘空间和文件权限。"
 }
+
+extension Strings {
+  static let launcher = "打开启动器"
+  static let search = "搜索应用、快捷链接和命令"
+  static let commands = "命令"
+  static let run = "执行"
+  static let empty = "没有找到匹配项"
+  static let actions = "操作"
+  static let conflict = "快捷键已被占用或无法注册"
+  static let recording = "按下组合键，Esc 取消"
+  static let clear = "清除"
+  static let reset = "恢复默认"
+  static let record = "录制"
+  static let screen = "显示位置"
+  static let screens = ["鼠标所在屏", "前台窗口所在屏", "主屏"]
+  static let shortcuts = "快捷键"
+}

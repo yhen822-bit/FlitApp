@@ -4,14 +4,21 @@ import SwiftUI
 final class AppState {
   var storage: Storage?
   var storageFailed = false
+  let keys = Hotkeys { CarbonRegistry.shared.replace($0, $1) }
 }
 
 struct SettingsView: View {
   let state: AppState
+  @AppStorage("screen") var screen = 0
 
   var body: some View {
     TabView {
       Form {
+        Section(Strings.launcher) {
+          Picker(Strings.screen, selection: $screen) {
+            ForEach(Strings.screens.indices, id: \.self) { Text(Strings.screens[$0]).tag($0) }
+          }
+        }
         Section(Strings.permissions) {
           TimelineView(.periodic(from: .now, by: 2)) { _ in
             VStack(spacing: 12) {
@@ -40,8 +47,12 @@ struct SettingsView: View {
       }
       .formStyle(.grouped)
       .tabItem { Label(Strings.general, systemImage: "gearshape") }
+      Form {
+        ShortcutRow(keys: state.keys, name: "launcher", title: Strings.launcher, initial: .launcher)
+        if let error = state.keys.error { Text(error).foregroundStyle(.red) }
+      }.formStyle(.grouped).tabItem { Label(Strings.shortcuts, systemImage: "keyboard") }
     }
-    .frame(width: 560, height: 410)
+    .frame(width: 560, height: 480)
     .padding()
   }
 

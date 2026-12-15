@@ -16,6 +16,7 @@ enum Flit {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
   let state = AppState()
+  private lazy var launcher = Launcher(state: state)
   private var item: NSStatusItem!
   private var settingsWindow: NSWindow?
   private let logger = Logger(
@@ -25,7 +26,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item.button?.image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Flit")
     item.button?.toolTip = "Flit"
+    launcher.openSettings = { [weak self] in self?.settings() }
+    CarbonRegistry.shared.action = { [weak self] name in
+      guard let self, self.state.keys.recording == nil else { return }
+      if name == "launcher" { self.launcher.toggle() }
+    }
+    if !CommandLine.arguments.contains("--smoke-test") { state.keys.start() }
     let menu = NSMenu()
+    menu.addItem(withTitle: Strings.launcher, action: #selector(toggleLauncher), keyEquivalent: "")
+      .target = self
     menu.addItem(withTitle: Strings.settings, action: #selector(settings), keyEquivalent: ",")
       .target = self
     menu.addItem(.separator())
@@ -45,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
           precondition(NSApp.activationPolicy() == .accessory && settingsWindow == nil)
           precondition(item.button != nil && item.menu != nil)
+          launcher.checkInput()
           settings()
           precondition(settingsWindow?.isVisible == true)
           settingsWindow?.close()
@@ -86,7 +96,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     NSApp.mainMenu = main
   }
 
+  @objc func toggleLauncher() { launcher.toggle() }
+
   @objc func settings() {
+    launcher.hide()
     if settingsWindow == nil {
       let window = NSWindow(
         contentViewController: NSHostingController(rootView: SettingsView(state: state)))
