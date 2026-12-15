@@ -23,7 +23,7 @@ extension WindowActions {
     return areas
   }
 
-  func checkWindows(_ url: URL) async throws {
+  func checkWindows(_ url: URL, launcher: Launcher, store: Storage) async throws {
     let screens = validateScreens()
     guard AXIsProcessTrusted() else {
       print("SKIP: missing Accessibility permission")
@@ -33,6 +33,7 @@ extension WindowActions {
       Bundle(url: url)?.bundleIdentifier == "org.yhen.flit.windowfixture"
     else { return }
     let config = NSWorkspace.OpenConfiguration()
+    config.environment = ["FLIT_TEST_BOARD": Board.current.name.rawValue]
     config.createsNewApplicationInstance = true
     let fixture = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
     defer { fixture.terminate() }
@@ -45,14 +46,31 @@ extension WindowActions {
       print("FAIL: could not capture fixture window")
       return
     }
+    guard try await launcher.checkFixture(fixture, target: target, store: store) else {
+      print("FAIL: fixture activation or clipboard")
+      return
+    }
     var sequence: [WindowCommand] = [
-      .left, .restore, .right, .maximize, .center, .maxWidth, .maxHeight,
+      .left, .restore, .center, .restore, .maxWidth, .restore, .maxHeight, .restore, .right,
+      .maximize,
       .top, .bottom, .topLeft, .topRight, .bottomLeft, .bottomRight, .thirdLeft, .thirdMiddle,
       .thirdRight,
     ]
     if screens.count > 1 { sequence += [.next, .left, .right, .maximize, .previous, .restore] }
+    var expectedRestore: CGRect?
     for (index, command) in sequence.enumerated() {
-      guard !fixture.isTerminated, let captured = await WindowTarget(pid: pid) else { return }
+      guard !fixture.isTerminated, let captured = await WindowTarget(pid: pid),
+        let before = await captured.frame()
+      else { return }
+      guard let source = ScreenArea.best(screens, for: before) else { return }
+      let expected: CGRect?
+      switch command {
+      case .restore: expected = expectedRestore
+      case .next, .previous:
+        let offset = command == .next ? 1 : screens.count - 1
+        expected = screens[source].move(before, to: screens[(source + offset) % screens.count])
+      default: expected = screens[source].target(command, original: before)
+      }
       if let error = await captured.apply(command, screens: screens, options: .init()) {
         print("FAIL: \(command.id) \(error)")
         return
@@ -60,16 +78,162 @@ extension WindowActions {
       guard let frame = await captured.frame(), let i = ScreenArea.best(screens, for: frame) else {
         return
       }
-      if index == 1 && frame != original {
+      if index < 8 && command == .restore && frame != original {
         print("FAIL: restore mismatch")
         return
       }
-      if let expected = screens[i].target(command, original: frame), expected != frame {
-        print("FAIL: geometry mismatch \(frame) vs \(expected)")
+      guard let expected, expected == frame else {
+        print("FAIL: geometry mismatch \(frame) vs \(String(describing:expected))")
         return
       }
+      expectedRestore = command == .restore ? nil : before
       print("Window: \(command.id) display \(i), \(frame)")
     }
+    guard await target.raiseOtherFixtureWindow() else {
+      print("FAIL: raise")
+      return
+    }
+    try await Task.sleep(for: .milliseconds(400))
+    guard let second = await WindowTarget(pid: pid), let before = await second.frame(),
+      await target.apply(.left, screens: screens, options: .init()) == Strings.missingWindow,
+      await second.apply(.right, screens: screens, options: .init()) == nil,
+      await second.apply(.restore, screens: screens, options: .init()) == nil,
+      await second.frame() == before
+    else {
+      print("FAIL: focus or restore")
+      return
+    }
+    print("PASS: stale target rejected, second window restored")
+    guard await second.apply(.fullScreen, screens: screens, options: .init()) == nil else {
+      print("FAIL: enter full screen")
+      return
+    }
+    try await Task.sleep(for: .seconds(2))
+    guard await second.fixtureFullScreen() == true,
+      await second.apply(.left, screens: screens, options: .init()) == Strings.unsupported,
+      await second.apply(.fullScreen, screens: screens, options: .init()) == nil
+    else {
+      print("FAIL: full screen restriction")
+      return
+    }
+    try await Task.sleep(for: .seconds(2))
+    guard await second.fixtureFullScreen() == false else {
+      print("FAIL: exit full screen")
+      return
+    }
+    print("PASS: native full screen round trip and layout rejection")
     print("PASS: external windows on \(screens.count) displays")
+  }
+}
+
+extension WindowTarget {
+  fileprivate func raiseOtherFixtureWindow() -> Bool {
+    var list: CFTypeRef?
+    guard
+      AXUIElementCopyAttributeValue(
+        AXUIElementCreateApplication(pid), kAXWindowsAttribute as CFString, &list) == .success,
+      let windows = list as? [AXUIElement],
+      let other = windows.first(where: { !CFEqual($0, element) })
+    else { return false }
+    return AXUIElementPerformAction(other, kAXRaiseAction as CFString) == .success
+  }
+
+  fileprivate func fixtureFullScreen() -> Bool? {
+    var value: CFTypeRef?
+    AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &value)
+    return value as? Bool
+  }
+
+  fileprivate func received(_ title: String) -> Bool {
+    var value: CFTypeRef?
+    AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &value)
+    return value as? String == title
+  }
+}
+
+extension Launcher {
+  fileprivate func checkFixture(
+    _ fixture: NSRunningApplication, target: WindowTarget, store: Storage
+  ) async throws -> Bool {
+    guard let url = fixture.bundleURL, let id = fixture.bundleIdentifier,
+      CGPreflightPostEventAccess(), Board.current !== NSPasteboard.general
+    else { return false }
+    let app = IndexedApp(id: id, name: "Fixture", version: "1", url: url, terms: [])
+    fixture.hide()
+    try await Task.sleep(for: .milliseconds(400))
+    guard !fixture.isActive else {
+      print("FAIL: deactivate")
+      return false
+    }
+    state.catalog.launch(app, query: "fixture")
+    try await Task.sleep(for: .milliseconds(800))
+    guard fixture.isActive, app.running?.processIdentifier == fixture.processIdentifier else {
+      return false
+    }
+    print("PASS: existing application reactivated")
+    let model = state.clipboard
+    let board = Board.current
+    try await model.start(store, front: front, board: board)
+    for paused in [true, false] {
+      model.config.paused = paused
+      if !paused { model.config.excluded.append(id) }
+      board.clearContents()
+      board.setString("Ignored fixture", forType: .string)
+      try await Task.sleep(for: .milliseconds(700))
+      guard fixture.isActive else {
+        print("FAIL: fixture lost focus")
+        return false
+      }
+      guard model.entries.isEmpty else {
+        print("FAIL: recorded while paused or excluded")
+        return false
+      }
+    }
+    model.config.excluded.removeAll { $0 == id }
+    try await Task.sleep(for: .milliseconds(700))
+    guard model.entries.isEmpty else {
+      print("FAIL: backfill")
+      return false
+    }
+    print("PASS: pause and exclusion without backfill")
+    let string = "Flit fixture"
+    let rich = NSAttributedString(
+      string: string, attributes: [.font: NSFont.boldSystemFont(ofSize: 16)])
+    let data = try rich.data(
+      from: NSRange(location: 0, length: rich.length),
+      documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf])
+    let item = NSPasteboardItem()
+    item.setString(string, forType: .string)
+    item.setData(data, forType: .rtf)
+    board.clearContents()
+    board.writeObjects([item])
+    try await Task.sleep(for: .milliseconds(800))
+    guard let clip = model.entries.first, clip.text == string else {
+      print("FAIL: poll")
+      return false
+    }
+    for action in [ClipAction.paste, .plain] {
+      guard fixture.isActive, await target.stillFocused() else {
+        print("FAIL: target changed")
+        return false
+      }
+      showHistory()
+      guard front.target?.processIdentifier == fixture.processIdentifier else {
+        hide()
+        return false
+      }
+      await model.send(
+        clip, action: action, front: front, dismiss: { self.hide() },
+        active: { self.visible && fixture.isActive })
+      try await Task.sleep(for: .milliseconds(550))
+      guard await target.received(action == .paste ? "Received RTF" : "Received plain"),
+        model.entries.count == 1
+      else {
+        print("FAIL: paste \(action)")
+        return false
+      }
+      print("PASS: fixture received \(action), no self-recording")
+    }
+    return true
   }
 }

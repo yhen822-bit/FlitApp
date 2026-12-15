@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 enum Board {
+  static let current: NSPasteboard = Preferences.testSuite == nil ? .general : .withUniqueName()
   static var ownCount: Int?
   static let blocked = Set([
     "org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType",
@@ -45,7 +46,9 @@ enum Board {
   }
 
   @discardableResult
-  static func write(_ payload: ClipPayload, plain: Bool = false, board: NSPasteboard = .general)
+  static func write(
+    _ payload: ClipPayload, plain: Bool = false, board: NSPasteboard = Board.current
+  )
     -> Int?
   {
     let items = payload.items.map { raw in
@@ -56,7 +59,7 @@ enum Board {
     board.clearContents()
     let ok = plain ? board.setString(payload.text, forType: .string) : board.writeObjects(items)
     let count = board.changeCount
-    if board === NSPasteboard.general { ownCount = count }
+    if board === Board.current { ownCount = count }
     return ok ? count : nil
   }
 
@@ -104,13 +107,14 @@ final class Clipboard {
   var entries: [Clip] = [] { didSet { changed?() } }
   var changed: (() -> Void)?
   var store: Storage?
-  private var monitored: NSPasteboard = .general
+  private var monitored: NSPasteboard = Board.current
   private var lastCount = 0
   private var skip = false
   private var warned = false
   private var nextCleanup = Date.distantPast
 
-  func start(_ storage: Storage, front: Frontmost, board: NSPasteboard = .general) async throws {
+  func start(_ storage: Storage, front: Frontmost, board: NSPasteboard = Board.current) async throws
+  {
     monitored = board
     store = storage
     lastCount = monitored.changeCount
@@ -188,12 +192,16 @@ final class Clipboard {
     }
     guard active() else { return }
     let output = action == .plain ? ClipPayload(items: [], text: clip.text) : payload
-    guard let count = Board.write(output, plain: action == .plain) else {
+    guard let count = Board.write(output, plain: action == .plain, board: monitored) else {
       message = Strings.clipError
       return
     }
     dismiss()
     if action == .copy { return }
+    if monitored !== NSPasteboard.general && app?.bundleIdentifier != "org.yhen.flit.windowfixture"
+    {
+      return
+    }
     guard authorized else {
       if !warned {
         warned = true
@@ -213,7 +221,7 @@ final class Clipboard {
     guard
       check.allows(
         front: NSWorkspace.shared.frontmostApplication?.processIdentifier,
-        current: NSPasteboard.general.changeCount, sameWindow: focused),
+        current: monitored.changeCount, sameWindow: focused),
       !app.isTerminated, !IsSecureEventInputEnabled(),
       let down = CGEvent(
         keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),

@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     if !CommandLine.arguments.contains("--smoke-test") { state.catalog.start() }
     CarbonRegistry.shared.action = { [weak self] name in
-      guard let self, self.state.keys.recording == nil else { return }
+      guard let self, !self.state.keys.consumeRecording(name) else { return }
       if let command = WindowCommand.allCases.first(where: { $0.id == name }) {
         if self.launcher.visible { self.launcher.hide() } else { self.launcher.front.capture() }
         self.launcher.windowActions.run(command, front: self.launcher.front)
@@ -68,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try await state.links.attach(store)
         if inspectUI {
           inspectionFolder = root
-          try await state.clipboard.start(store, front: launcher.front, board: .withUniqueName())
+          try await state.clipboard.start(store, front: launcher.front, board: Board.current)
           await state.catalog.refresh()
           launcher.toggle()
         } else if !smoke {
@@ -90,13 +90,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             CommandLine.arguments.indices.contains(i + 1)
           {
             try await launcher.windowActions.checkWindows(
-              URL(fileURLWithPath: CommandLine.arguments[i + 1]))
+              URL(fileURLWithPath: CommandLine.arguments[i + 1]), launcher: launcher, store: store)
           }
           if CommandLine.arguments.contains("--check-history") {
-            let board = NSPasteboard.withUniqueName()
+            let board = Board.current
             try await state.clipboard.start(store, front: launcher.front, board: board)
             try await launcher.checkClipboard(board)
-            board.releaseGlobally()
           } else if CommandLine.arguments.contains("--benchmark") {
             try await launcher.measure(store)
           }
@@ -109,7 +108,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           precondition(settingsWindow?.isVisible == false)
           try FileManager.default.removeItem(at: root)
           print("PASS: menu, accessory launch, storage, settings")
-          NSApp.terminate(nil)
+          guard let menu = item.menu, let quit = menu.items.last,
+            quit.action == #selector(NSApplication.terminate(_:))
+          else { exit(1) }
+          menu.performActionForItem(at: menu.numberOfItems - 1)
+          try await Task.sleep(for: .seconds(2))
+          exit(1)
         }
         logger.info("Storage initialized")
       } catch {
@@ -126,6 +130,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var inspectionFolder: URL?
 
   func applicationWillTerminate(_ notification: Notification) {
+    if CommandLine.arguments.contains("--smoke-test") { print("PASS: menu quit") }
+    if let suite = Preferences.testSuite {
+      Preferences.current.removePersistentDomain(forName: suite)
+      Board.current.releaseGlobally()
+    }
     if let inspectionFolder { try? FileManager.default.removeItem(at: inspectionFolder) }
   }
 
@@ -157,7 +166,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     launcher.hide()
     if settingsWindow == nil {
       let window = NSWindow(
-        contentViewController: NSHostingController(rootView: SettingsView(state: state)))
+        contentViewController: NSHostingController(
+          rootView: SettingsView(state: state).defaultAppStorage(Preferences.current)))
       window.styleMask = [.titled, .closable, .miniaturizable]
       window.title = Strings.settingsTitle
       window.isReleasedWhenClosed = false

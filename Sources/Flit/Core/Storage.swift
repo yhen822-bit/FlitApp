@@ -126,7 +126,15 @@ actor Storage {
 
 struct Preferences {
   let defaults: UserDefaults
-  init(_ defaults: UserDefaults = .standard) { self.defaults = defaults }
+  static let testSuite: String? =
+    CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--inspect-ui")
+      || ProcessInfo.processInfo.processName.hasSuffix("PackageTests")
+    ? "Flit.Test." + UUID().uuidString : nil
+  static var current: UserDefaults {
+    guard let testSuite else { return .standard }
+    return UserDefaults(suiteName: testSuite)!
+  }
+  init(_ defaults: UserDefaults = Preferences.current) { self.defaults = defaults }
 
   func read<T: Decodable>(_ key: String, fallback: T) -> T {
     guard let data = defaults.data(forKey: key) else { return fallback }

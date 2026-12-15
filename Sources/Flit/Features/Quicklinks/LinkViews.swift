@@ -12,7 +12,7 @@ struct LinkForm: View {
         TextField(Strings.name, text: $item.name)
         TextField(Strings.template, text: $item.link)
         Button(Strings.pasteLink) {
-          if let text = NSPasteboard.general.string(forType: .string) { item.link = text }
+          if let text = Board.current.string(forType: .string) { item.link = text }
         }
         if let template = try? Template(item.link), !template.arguments.isEmpty {
           LabeledContent(
@@ -58,7 +58,7 @@ struct LinkForm: View {
 
 struct LinkSettings: View {
   let state: AppState
-  @AppStorage("fetchIcons") var fetch = false
+  @AppStorage("fetchIcons", store: Preferences.current) var fetch = false
   var body: some View {
     VStack {
       Toggle(Strings.fetchIcons, isOn: $fetch).frame(maxWidth: .infinity, alignment: .leading)
@@ -139,7 +139,7 @@ actor IconLoader {
 
 struct SiteIcon: View {
   let url: URL
-  @AppStorage("fetchIcons") var fetch = false
+  @AppStorage("fetchIcons", store: Preferences.current) var fetch = false
   @State private var icon: NSImage?
   var body: some View {
     Group {

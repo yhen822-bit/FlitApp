@@ -144,6 +144,13 @@ final class Hotkeys {
     recording = nil
   }
 
+  // Registered combinations are delivered by Carbon before the local key monitor.
+  func consumeRecording(_ binding: String) -> Bool {
+    guard let recording else { return false }
+    if let shortcut = values[binding] { assign(shortcut, to: recording) }
+    return true
+  }
+
   func record(_ name: String) {
     cancel()
     recording = name

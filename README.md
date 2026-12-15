@@ -54,14 +54,17 @@ open build/Flit.app
 
 - T9 从旧版升级时保留 Application Support 和偏好，在新版本检查别名、隐藏项、排名、快捷键、链接和历史。切换深浅色、减少动态效果和减少透明度，检查面板、列表与设置。
 - `scripts/check.sh` 依次执行构建、测试、打包、签名及临时库冒烟检查。退出旧版本后执行 `build/Flit.app/Contents/MacOS/Flit --smoke-test --benchmark` 可测 Release 包。测试会短暂重复显示面板，期间不要键入内容。
-- 测量从热键处理入口到编辑器就绪，以及输入事件到结果刷新，预热 10 次后采样 100 次。独立粘贴板测量一次纯文本复制。空闲 CPU 采样 60 秒。物理热键送达和中文组字需另行手测。
+- 测量从热键处理入口到编辑器就绪，以及输入事件到结果刷新，预热 10 次后采样 100 次。独立粘贴板分别测量三次纯文本复制。空闲 CPU 采样 60 秒。物理热键送达和中文组字需另行手测。
 
 ## 双屏集成检查
 
-`scripts/check-windows.sh "$HOME/Applications/Flit.app"` 对安装副本执行检查。脚本编译一个独立、无用户数据的测试应用。Flit 会读取真实屏幕的可用区域，授权后只对该测试应用执行窗口操作，结束后关闭测试应用。未授权会输出 SKIP 并返回非零。使用 ad-hoc 签名时，修改可执行文件后应重新检查权限。
+`scripts/check-windows.sh "$HOME/Applications/Flit.app"` 对安装副本执行检查。脚本编译一个独立、无用户数据的测试应用。Flit 会读取真实屏幕的可用区域，授权后只对该测试应用执行窗口操作。测试会隐藏并再次激活它、向独立粘贴板写入虚构内容、向该应用发送粘贴、切换窗口并进入和退出全屏，结束后关闭测试应用。测试期间请勿切换焦点。未授权会输出 SKIP 并返回非零。使用 ad-hoc 签名时，修改可执行文件后应重新检查权限。
 
 ### 复现检查
 
 - `swift test` 包含一次真实的 25 秒目录轮询，在临时目录创建测试应用条目并验证它在 30 秒内出现。Vision 测试使用进程内绘制的文字样图，分别调用快速和准确模式。
 - `build/Flit.app/Contents/MacOS/Flit --smoke-test --check-history` 通过独立粘贴板进行三次记录，输出耗时和匹配状态。若系统正在进行安全输入或前台应用在排除列表中，过滤逻辑仍会生效。不要在测试期间切换应用。
-- `build/Flit.app/Contents/MacOS/Flit --smoke-test --render-test` 在 build 目录输出启动器和设置内容视图，便于检查排版。系统合成的毛玻璃与标题栏效果需要在实际窗口中查看。
+- `build/Flit.app/Contents/MacOS/Flit --smoke-test --render-test` 在 build 目录输出启动器和设置内容视图，便于检查排版。浅色和深色快照分别使用默认文件名和 -dark 后缀。系统合成的毛玻璃与标题栏效果需要在实际窗口中查看。
+
+
+冒烟和界面检查使用独立偏好、数据库和粘贴板。开发时可运行 `scripts/check-windows.sh build/Flit.app --direct` 检查终端直接启动的构建。直接启动时 macOS 判定的权限可能与从 Finder 打开的应用不同，应单独验收安装副本。

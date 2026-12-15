@@ -17,6 +17,10 @@ PLIST
 codesign -s - -f "$fixture"
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
-open -n -W --stdout "$log" "$app" --args --smoke-test --check-windows "$PWD/$fixture"
+if [[ "${2:-}" == --direct ]]; then
+    "$app/Contents/MacOS/Flit" --smoke-test --check-windows "$PWD/$fixture" > "$log"
+else
+    open -n -W --stdout "$log" "$app" --args --smoke-test --check-windows "$PWD/$fixture"
+fi
 cat "$log"
 grep -q '^PASS: external windows' "$log"

@@ -100,7 +100,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     generation += 1
     let token = generation
     front.capture()
-    let placement = UserDefaults.standard.integer(forKey: "screen")
+    let placement = Preferences.current.integer(forKey: "screen")
     let screens = NSScreen.screens
     let pointer = screens.first { $0.frame.contains(NSEvent.mouseLocation) }
     anchor = ((placement == 2 ? screens.first : pointer) ?? NSScreen.main)?.visibleFrame ?? .zero
@@ -149,6 +149,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     renaming = nil
     search.isEditable = true
     searchTask?.cancel()
+    searchTask = nil
     request += 1
     generation += 1
     panel.orderOut(nil)
@@ -374,6 +375,20 @@ extension Launcher {
         isARepeat: false, keyCode: UInt16(code))!
       panel.sendEvent(event)
     }
+    let editor = search.currentEditor() as! NSTextView
+    editor.setMarkedText(
+      "zhong", selectedRange: NSRange(location: 5, length: 0),
+      replacementRange: NSRange(location: NSNotFound, length: 0))
+    let enter = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+      context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+      isARepeat: false, keyCode: UInt16(kVK_Return))!
+    precondition(editor.hasMarkedText() && !handle(enter) && visible)
+    editor.insertText("中", replacementRange: editor.markedRange())
+    precondition(!editor.hasMarkedText() && search.stringValue == "中")
+    key(kVK_Escape, "\u{1B}")
+    print("PASS: marked text bypass and Chinese commit")
     key(kVK_ANSI_S, "s")
     precondition(search.stringValue == "s", "First character dropped")
     key(kVK_Escape, "\u{1B}")
@@ -634,8 +649,7 @@ extension Launcher {
 extension Launcher {
   func measure(_ store: Storage) async throws {
     let actual = state.catalog.apps
-    let board = NSPasteboard.withUniqueName()
-    defer { board.releaseGlobally() }
+    let board = Board.current
     try await state.clipboard.start(store, front: front, board: board)
     state.catalog.apps = (0..<1000).map { i in
       let name = String(format: "Sample %04d", i)
@@ -729,13 +743,21 @@ extension Launcher {
       try rep.representation(using: .png, properties: [:])?.write(to: path)
     }
     try await Task.sleep(for: .milliseconds(300))
-    try render(settingsWindow.contentView!, name: "settings")
+    for (appearance, suffix) in [(NSAppearance.Name.aqua, ""), (.darkAqua, "-dark")] {
+      settingsWindow.appearance = NSAppearance(named: appearance)
+      try await Task.sleep(for: .milliseconds(250))
+      try render(settingsWindow.contentView!, name: "settings" + suffix)
+    }
     settingsWindow.close()
     toggle()
     search.stringValue = "left"
     update()
     try await Task.sleep(for: .milliseconds(350))
-    try render(backdrop, name: "launcher")
+    for (appearance, suffix) in [(NSAppearance.Name.aqua, ""), (.darkAqua, "-dark")] {
+      panel.appearance = NSAppearance(named: appearance)
+      try await Task.sleep(for: .milliseconds(250))
+      try render(backdrop, name: "launcher" + suffix)
+    }
     hide()
   }
 }

@@ -90,10 +90,19 @@ extension WindowTarget {
         try? await Task.sleep(for: .milliseconds(16))
       }
     }
-    guard write(target, resize: resize), let actual = frame(),
-      abs(actual.width - target.width) <= 2, abs(actual.height - target.height) <= 2,
-      abs(actual.minX - target.minX) <= 2, abs(actual.minY - target.minY) <= 2
-    else {
+    func matchesTarget() -> Bool {
+      guard let actual = frame() else { return false }
+      return abs(actual.width - target.width) <= 2 && abs(actual.height - target.height) <= 2
+        && abs(actual.minX - target.minX) <= 2 && abs(actual.minY - target.minY) <= 2
+    }
+    var applied = write(target, resize: resize) && matchesTarget()
+    if !applied && ScreenArea.best(screens, for: target) != index {
+      // AppKit may clamp the initial size to the source display until the move settles.
+      try? await Task.sleep(for: .milliseconds(80))
+      guard stillFocused() else { return Strings.missingWindow }
+      applied = matchesTarget() || (write(target, resize: resize) && matchesTarget())
+    }
+    guard applied else {
       _ = write(original, resize: resize)
       return Strings.unsupported
     }
@@ -129,7 +138,7 @@ final class WindowActions {
         notify(Strings.missingWindow)
         return
       }
-      let defaults = UserDefaults.standard
+      let defaults = Preferences.current
       let options = WindowOptions(
         edge: CGFloat(defaults.integer(forKey: "edge")),
         gap: CGFloat(defaults.integer(forKey: "gap")),

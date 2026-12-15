@@ -54,3 +54,18 @@ import Testing
   let again = registry.replace("fixture", key)
   #expect(again)
 }
+
+@Test @MainActor func recordingRegisteredKeys() throws {
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let keys = Hotkeys(preferences: Preferences(defaults)) { _, _ in true }
+  #expect(!keys.consumeRecording("launcher"))
+  keys.record("history")
+  #expect(keys.consumeRecording("launcher"))
+  #expect(keys.error != nil && keys.recording == nil)
+  #expect(keys.values["history"] == .history)
+  keys.record("launcher")
+  #expect(keys.consumeRecording("launcher"))
+  #expect(keys.error == nil && keys.recording == nil)
+}

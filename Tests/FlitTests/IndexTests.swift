@@ -39,6 +39,18 @@ import Testing
   try add("Hidden.app/Nested", "nested")
   try fm.createSymbolicLink(at: root.appending(path: "loop"), withDestinationURL: root)
   try fm.createSymbolicLink(at: root.appending(path: "shortcut.app"), withDestinationURL: first)
+  let aliases = root.appending(path: "Aliases", directoryHint: .isDirectory)
+  try fm.createDirectory(at: aliases, withIntermediateDirectories: true)
+  try URL.writeBookmarkData(
+    first.bookmarkData(
+      options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil),
+    to: aliases.appending(path: "Slack Alias"))
+  try URL.writeBookmarkData(
+    aliases.bookmarkData(
+      options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil),
+    to: aliases.appending(path: "Loop"))
+  let fromAlias = await AppIndex().scan(roots: [aliases], running: [])
+  #expect(fromAlias.map(\.id) == ["test.slack"])
   let index = AppIndex()
   let original = await index.scan(roots: [root], running: [])
   #expect(original.map(\.id) == ["test.slack"])
