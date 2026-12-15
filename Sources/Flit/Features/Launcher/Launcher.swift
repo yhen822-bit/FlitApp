@@ -193,7 +193,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       updateHistory(query, restoring: index)
       return
     }
-    let apps = state.catalog.apps
+    let candidates = state.catalog.candidates
     let ranking = state.catalog.ranking
     let commands: [ResultRow] = [.settings, .create, .history] + WindowCommand.allCases.map(\.row)
     if results.actionMode, let target = actionTarget {
@@ -204,11 +204,11 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       results.rows = query.isEmpty ? menu : Fuzzy.search(menu, query: query)
     } else if query.isEmpty {
       results.rows =
-        Array(Fuzzy.search(ranking.rows(apps), query: "", ranking: ranking).prefix(8)) + commands
+        state.catalog.favorites + commands
     } else {
       let links = state.links.rows
       let work = Task.detached(priority: .userInitiated) {
-        Fuzzy.search(ranking.rows(apps) + links + commands, query: query, ranking: ranking)
+        Fuzzy.search(candidates + links + commands, query: query, ranking: ranking)
       }
       searchTask = work
       Task {
@@ -228,8 +228,9 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
   private func layout() {
     let width = min(anchor.width - 20, 680)
-    let groupCount = Set(results.rows.map(\.group)).count
-    let ideal = 112 + 44 * results.rows.count + 24 * groupCount
+    let visibleRows = results.rows.prefix(9)
+    let groupCount = Set(visibleRows.map(\.group)).count
+    let ideal = 112 + 44 * visibleRows.count + 24 * groupCount
     let height = min(
       anchor.height - 20, 480, results.preview == nil ? max(180, CGFloat(ideal)) : 480)
     let top = min(anchor.maxY - 10, anchor.midY + min(270, anchor.height * 0.37))

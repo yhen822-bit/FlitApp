@@ -86,14 +86,17 @@ struct ResultsView: View {
             LazyVStack(spacing: 0) {
               let snapshot = model.rows
               ForEach(snapshot.indices, id: \.self) { i in
-                if i == 0 || snapshot[i].group != snapshot[i - 1].group {
-                  Text(snapshot[i].group).font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12).frame(height: 24)
+                // Keep one structural child per item so SwiftUI can skip off-screen rows.
+                VStack(spacing: 0) {
+                  if i == 0 || snapshot[i].group != snapshot[i - 1].group {
+                    Text(snapshot[i].group).font(.caption.weight(.medium))
+                      .foregroundStyle(.secondary)
+                      .frame(maxWidth: .infinity, alignment: .leading)
+                      .padding(.horizontal, 12).frame(height: 24)
+                  }
+                  row(snapshot[i], selected: model.selection.index == i)
+                    .onTapGesture { model.execute?(i) }
                 }
-                row(snapshot[i], selected: model.selection.index == i)
-                  .id(i).onTapGesture { model.execute?(i) }
               }
             }.padding(8)
           }

@@ -146,12 +146,18 @@ actor AppIndex {
 @MainActor @Observable
 final class AppCatalog {
   private let index = AppIndex()
-  var apps: [IndexedApp] = []
+  private(set) var candidates: [ResultRow] = []
+  private(set) var favorites: [ResultRow] = []
+  var apps: [IndexedApp] = [] { didSet { rebuild() } }
+  private func rebuild() {
+    candidates = ranking.rows(apps)
+    favorites = Array(Fuzzy.search(candidates, query: "", ranking: ranking).prefix(8))
+  }
   var changed: (() -> Void)?
   var extra: [String] = Preferences().read("directories", fallback: [])
   private var refreshTask: Task<Void, Never>?
 
-  var ranking = Ranking()
+  var ranking = Ranking() { didSet { rebuild() } }
   var storage: Storage?
   private var writeTask: Task<Void, Never>?
 

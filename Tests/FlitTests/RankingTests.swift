@@ -50,3 +50,23 @@ import Testing
   let app = ResultRow(id: "app:z", title: "a", subtitle: "", symbol: "", group: Strings.apps)
   #expect(Fuzzy.search([command, app], query: "a").first?.id == app.id)
 }
+
+@Test @MainActor func cachedRowsTrackCatalogChanges() {
+  let catalog = AppCatalog()
+  catalog.apps = (0..<12).map { i in
+    IndexedApp(
+      id: String(i), name: "Test " + String(i), version: "1",
+      url: URL(fileURLWithPath: "/Applications/Test.app"), terms: ["test"])
+  }
+  #expect(catalog.candidates.count == 12)
+  #expect(catalog.favorites.count == 8)
+  catalog.ranking.record("11", query: "test")
+  #expect(catalog.favorites.first?.id == "app:11")
+  _ = catalog.ranking.alias("first", for: "11")
+  #expect(catalog.favorites.first?.alias == "first")
+  catalog.ranking.disabled.insert("11")
+  #expect(!catalog.candidates.contains { $0.id == "app:11" })
+  #expect(!catalog.favorites.contains { $0.id == "app:11" })
+  catalog.apps = []
+  #expect(catalog.favorites.isEmpty && catalog.candidates.isEmpty)
+}
