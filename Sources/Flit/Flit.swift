@@ -28,7 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     item.button?.toolTip = "Flit"
     launcher.openSettings = { [weak self] in self?.settings() }
     state.catalog.changed = { [weak self] in
-      if self?.launcher.visible == true { self?.launcher.update() }
+      guard let self, self.launcher.visible, !self.launcher.results.history else { return }
+      self.launcher.update()
     }
     if !CommandLine.arguments.contains("--smoke-test") { state.catalog.start() }
     CarbonRegistry.shared.action = { [weak self] name in
@@ -96,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let board = Board.current
             try await state.clipboard.start(store, front: launcher.front, board: board)
             try await launcher.checkClipboard(board)
+            try await launcher.checkHistorySelection(board)
           } else if CommandLine.arguments.contains("--benchmark") {
             try await launcher.measure(store)
           }

@@ -101,13 +101,15 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
 actor IconLoader {
   static let shared = IconLoader()
   private var cache: [URL: Data] = [:]
-  private let session: URLSession = {
+  private let session: URLSession
+  init(transport: URLProtocol.Type? = nil) {
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
     config.urlCredentialStorage = nil
     config.timeoutIntervalForRequest = 5
-    return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
-  }()
+    if let transport { config.protocolClasses = [transport] }
+    session = URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
+  }
   static func site(_ link: String) -> URL? {
     guard link.lowercased().hasPrefix("https://"),
       let end = link.dropFirst(8).firstIndex(where: { "/?#".contains($0) })
@@ -118,7 +120,8 @@ actor IconLoader {
     parts.path = "/favicon.ico"
     return parts.url
   }
-  func icon(_ url: URL) async -> Data? {
+  func icon(_ url: URL, enabled: Bool) async -> Data? {
+    guard enabled, !Task.isCancelled, Self.site(url.absoluteString) == url else { return nil }
     if let saved = cache[url] { return saved }
     do {
       let (bytes, response) = try await session.bytes(from: url)
@@ -146,7 +149,7 @@ struct SiteIcon: View {
       if fetch, let icon { Image(nsImage: icon).resizable() } else { Image(systemName: "link") }
     }.frame(width: 24, height: 24).task(id: fetch ? url : nil) {
       icon = nil
-      if fetch, let bytes = await IconLoader.shared.icon(url), !Task.isCancelled {
+      if let bytes = await IconLoader.shared.icon(url, enabled: fetch), !Task.isCancelled {
         icon = NSImage(data: bytes)
       }
     }

@@ -70,3 +70,12 @@ open build/Flit.app
 冒烟和界面检查使用独立偏好、数据库和粘贴板。开发时可运行 `scripts/check-windows.sh build/Flit.app --direct` 检查终端直接启动的构建。直接启动时 macOS 判定的权限可能与从 Finder 打开的应用不同，应单独验收安装副本。
 
 运行 `scripts/check-windows.sh build/Flit.app --launch --check-dialogs` 可验证强制退出取消、未知协议提示和当前授权状态下的粘贴行为。未授权时检查仅复制和一次性提醒，输出权限提示截图位置。将 `--launch` 改为 `--direct` 可检查终端启动时的权限。具备权限时检查切换窗口后取消粘贴。测试不会修改系统授权。
+
+### 交互验收的边界
+
+- `swift test` 临时注册组合键并向 Flit 的 Carbon 事件目标投递事件，逐一验证 19 个窗口命令、启动器和历史的映射以及注销后的行为。物理按键与系统占用情况需要在当前键盘上实测。
+- 网站图标测试通过本地 URLProtocol 拦截请求，检查关闭时无请求、仅请求同源图标、不携带 Cookie、Authorization 或 Referer、缓存命中和失败回退，不向外部站点发包。
+- `--smoke-test --check-history` 额外在预览第二项期间插入新条目，检查刷新后选中和预览的内容仍一致。`--smoke-test --render-test` 额外输出 `launcher-reduced.png` 和 `launcher-reduced-dark.png`，只在测试窗口内模拟减少透明度和动态效果，不修改 macOS 偏好。
+- `scripts/check-windows.sh build/Flit.app --direct` 在测试窗口全屏时检查启动器在当前桌面的可见性、输入焦点和外部进程的前台状态。全屏与不可调整窗口会额外输出提示截图路径。
+
+性能输出中的 input、results、display、close 分别计量输入事件处理、等待搜索结果、刷新显示和关闭面板。每一阶段单独计算 P95，不能相加得到总搜索 P95。关闭耗时未计入搜索指标。即使进程正常退出，也需要对照 SPEC.md 检查耗时、空闲 CPU、匹配状态及内存趋势。

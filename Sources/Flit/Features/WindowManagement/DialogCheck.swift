@@ -111,18 +111,24 @@ extension Launcher {
         ? "PASS: changed window cancelled paste" : "PASS: two copies, one permission warning")
     if !AXIsProcessTrusted() {
       windowActions.run(.left, front: front)
-      try await Task.sleep(for: .milliseconds(400))
-      guard let panel = windowActions.hud, panel.isVisible, let view = panel.contentView,
-        let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
-      else {
-        print("FAIL: HUD")
-        return
-      }
-      view.cacheDisplay(in: view.bounds, to: rep)
-      let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".png")
-      try rep.representation(using: .png, properties: [:])?.write(to: path)
-      print("Permission HUD: \(path.path)")
+      try await windowActions.checkHUD("Permission")
     }
     print("PASS: dialog checks")
+  }
+}
+
+extension WindowActions {
+  func checkHUD(_ kind: String) async throws {
+    try await Task.sleep(for: .milliseconds(400))
+    guard let panel = hud, panel.isVisible, panel.isOnActiveSpace, let view = panel.contentView,
+      let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+    else {
+      print("FAIL: HUD")
+      throw HistoryError.removed
+    }
+    view.cacheDisplay(in: view.bounds, to: rep)
+    let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".png")
+    try rep.representation(using: .png, properties: [:])?.write(to: path)
+    print("\(kind) HUD: \(path.path)")
   }
 }

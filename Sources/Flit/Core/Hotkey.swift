@@ -69,6 +69,11 @@ final class CarbonRegistry {
       }, 1, &spec, nil, &handler)
   }
 
+  func identifier(for name: String) -> EventHotKeyID? {
+    guard let binding = bindings[name] else { return nil }
+    return EventHotKeyID(signature: 0x466C_6974, id: binding.0)
+  }
+
   private func receive(_ id: UInt32) {
     if let name = bindings.first(where: { $0.value.0 == id })?.key { action?(name) }
   }

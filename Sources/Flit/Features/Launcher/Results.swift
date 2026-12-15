@@ -101,7 +101,9 @@ struct ResultsView: View {
             }.padding(8)
           }
           .onChange(of: model.selection.index) { _, index in proxy.scrollTo(index) }
-          .onChange(of: model.rows.first?.id) { _, _ in proxy.scrollTo(0, anchor: .top) }
+          .onChange(of: model.rows.first?.id) { _, _ in
+            proxy.scrollTo(model.selection.index, anchor: .top)
+          }
         }
       }
       Divider()

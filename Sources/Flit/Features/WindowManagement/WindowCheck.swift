@@ -117,6 +117,25 @@ extension WindowActions {
       return
     }
     try await Task.sleep(for: .seconds(2))
+    guard await second.fixtureFullScreen() == true, fixture.isActive else {
+      print("FAIL: full screen focus")
+      return
+    }
+    launcher.toggle()
+    try await Task.sleep(for: .milliseconds(350))
+    guard let panel = launcher.search.window, panel.isOnActiveSpace, panel.isKeyWindow,
+      panel.isVisible, panel.screen?.visibleFrame.contains(panel.frame) == true,
+      launcher.front.target?.processIdentifier == fixture.processIdentifier, fixture.isActive,
+      launcher.search.currentEditor() != nil
+    else {
+      print("FAIL: full screen launcher focus or placement")
+      launcher.hide()
+      return
+    }
+    launcher.hide()
+    print("PASS: panel on active Space kept fixture active during native full screen")
+    run(.left, front: launcher.front)
+    try await checkHUD("Full screen")
     guard await second.fixtureFullScreen() == true,
       await second.apply(.left, screens: screens, options: .init()) == Strings.unsupported,
       await second.apply(.fullScreen, screens: screens, options: .init()) == nil
@@ -137,6 +156,13 @@ extension WindowActions {
       print("FAIL: fixed size")
       return
     }
+    guard fixture.isActive else { return }
+    launcher.front.capture()
+    guard launcher.front.target?.processIdentifier == fixture.processIdentifier else { return }
+    let previous = hud
+    run(.maximize, front: launcher.front)
+    try await checkHUD("Fixed size")
+    guard hud !== previous, await second.frame() == fixed else { return }
     print("PASS: nonresizable fixture rejected without changes")
     print("PASS: external windows on \(screens.count) displays")
   }

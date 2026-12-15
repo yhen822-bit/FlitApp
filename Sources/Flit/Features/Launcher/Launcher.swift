@@ -28,6 +28,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless],
     backing: .buffered, defer: false)
   private let backdrop = NSVisualEffectView()
+  private let solidBackground = NSBox()
   private let magnifier = NSImageView()
   private lazy var list = NSHostingView(rootView: ResultsView(model: results))
   private var anchor: CGRect = .zero
@@ -45,6 +46,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     panel.isOpaque = false
     panel.backgroundColor = .clear
     panel.hasShadow = true
+    // The content layer owns the fade and scale. Avoid a second AppKit transition.
+    panel.animationBehavior = .none
     panel.hidesOnDeactivate = false
     panel.level = .floating
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -59,6 +62,16 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     backdrop.layer?.borderWidth = 1
     backdrop.layer?.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
     panel.contentView = backdrop
+    solidBackground.boxType = .custom
+    solidBackground.borderWidth = 0
+    solidBackground.fillColor = .windowBackgroundColor
+    solidBackground.frame = backdrop.bounds
+    solidBackground.autoresizingMask = [.width, .height]
+    backdrop.addSubview(solidBackground)
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self, selector: #selector(displayOptionsChanged),
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    displayOptionsChanged()
     search.isBordered = false
     search.drawsBackground = false
     search.focusRingType = .none
@@ -82,7 +95,13 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       guard let self, self.visible, self.results.history, !self.results.actionMode,
         self.renaming == nil
       else { return }
-      self.update(restoring: self.results.selection.index)
+      let selected = self.results.preview?.id ?? self.results.current?.id
+      if let preview = self.results.preview,
+        !self.state.clipboard.entries.contains(where: { $0.id == preview.id })
+      {
+        self.results.preview = nil
+      }
+      self.update(restoring: self.results.selection.index, keeping: selected)
     }
     panel.initialFirstResponder = search
     panel.handle = { [weak self] in self?.handle($0) ?? false }
@@ -120,7 +139,25 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     update()
     panel.makeKeyAndOrderFront(nil)
     panel.makeFirstResponder(search)
-    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+    applyDisplayOptions(
+      reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+      opening: true)
+  }
+
+  @objc private func displayOptionsChanged() {
+    applyDisplayOptions(
+      reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+      reduceTransparency: NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency,
+      opening: false)
+  }
+
+  private func applyDisplayOptions(reduceMotion: Bool, reduceTransparency: Bool, opening: Bool) {
+    solidBackground.isHidden = !reduceTransparency
+    if reduceMotion {
+      backdrop.layer?.removeAnimation(forKey: "show")
+      backdrop.layer?.removeAnimation(forKey: "scale")
+    } else if opening {
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.fromValue = 0.3
       fade.toValue = 1
@@ -152,6 +189,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     searchTask = nil
     request += 1
     generation += 1
+    backdrop.layer?.removeAnimation(forKey: "show")
+    backdrop.layer?.removeAnimation(forKey: "scale")
     panel.orderOut(nil)
   }
 
@@ -181,7 +220,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     return state.catalog.apps.first { "app:" + $0.id == row.id }
   }
 
-  func update(restoring index: Int = 0) {
+  func update(restoring index: Int = 0, keeping id: String? = nil) {
     guard parameters == nil, renaming == nil else { return }
     let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     request += 1
@@ -189,9 +228,12 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     searchTask?.cancel()
     searchTask = nil
     pendingEnter = false
-    results.selection.index = 0
+    if id == nil {
+      results.selection.index = 0
+      results.preview = nil
+    }
     if results.history {
-      updateHistory(query, restoring: index)
+      updateHistory(query, restoring: index, keeping: id)
       return
     }
     let candidates = state.catalog.candidates
@@ -340,6 +382,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       results.selection.move(
         event.keyCode == kVK_UpArrow ? -1 : 1,
         groups: results.rows.map(\.group), jump: command)
+      if results.preview != nil { results.preview = selectedClip() }
     case kVK_Return, kVK_ANSI_KeypadEnter: execute(results.selection.index)
     case kVK_ANSI_K where command: actions()
     case kVK_ANSI_Comma where command:
@@ -510,7 +553,7 @@ extension Launcher {
     return state.clipboard.entries.first { $0.id == id }
   }
 
-  private func updateHistory(_ query: String, restoring index: Int) {
+  private func updateHistory(_ query: String, restoring index: Int, keeping id: String?) {
     let model = state.clipboard
     results.message = model.message ?? (model.config.paused ? Strings.pause : nil)
     if results.actionMode, let clip = selectedClip() {
@@ -548,9 +591,10 @@ extension Launcher {
         guard token == request else { return }
         searchTask = nil
         results.rows = rows
-        results.selection.index = min(index, max(0, rows.count - 1))
+        let kept = id.flatMap { selected in rows.firstIndex { $0.id == selected } }
+        results.selection.index = kept ?? min(index, max(0, rows.count - 1))
         layout()
-        if pendingEnter { execute(results.selection.index) }
+        if pendingEnter && (id == nil || kept != nil) { execute(results.selection.index) }
       }
       return
     }
@@ -660,6 +704,10 @@ extension Launcher {
     func now() -> Double { ProcessInfo.processInfo.systemUptime }
     var launch: [Double] = []
     var searchTimes: [Double] = []
+    var inputTimes: [Double] = []
+    var resultTimes: [Double] = []
+    var displayTimes: [Double] = []
+    var closeTimes: [Double] = []
     for i in 0..<110 {
       let start = now()
       CarbonRegistry.shared.action?("launcher")
@@ -671,16 +719,22 @@ extension Launcher {
         charactersIgnoringModifiers: "s",
         isARepeat: false, keyCode: UInt16(kVK_ANSI_S))!
       panel.sendEvent(event)
+      let sent = now()
       precondition(search.stringValue == "s")
       while searchTask != nil { await Task.yield() }
       precondition(results.rows.count >= 1000)
+      let matched = now()
       panel.displayIfNeeded()
       let done = now()
       if i >= 10 {
         launch.append((ready - start) * 1000)
         searchTimes.append((done - ready) * 1000)
+        inputTimes.append((sent - ready) * 1000)
+        resultTimes.append((matched - sent) * 1000)
+        displayTimes.append((done - matched) * 1000)
       }
       hide()
+      if i >= 10 { closeTimes.append((now() - done) * 1000) }
       try await Task.sleep(for: .milliseconds(25))
       if i >= 10 && (i + 1) % 10 == 0 {
         var info = mach_task_basic_info()
@@ -696,6 +750,9 @@ extension Launcher {
     }
     print(
       "100 cycles, open p95 ms: \(launch.sorted()[94]), search p95 ms: \(searchTimes.sorted()[94])")
+    print(
+      "P95 ms: input \(inputTimes.sorted()[94]), results \(resultTimes.sorted()[94]), display \(displayTimes.sorted()[94]), close \(closeTimes.sorted()[94])"
+    )
     state.catalog.apps = actual
     try await checkClipboard(board)
     state.catalog.start()
@@ -732,6 +789,29 @@ extension Launcher {
     hide()
   }
 
+  func checkHistorySelection(_ board: NSPasteboard) async throws {
+    showHistory()
+    defer { hide() }
+    try await Task.sleep(for: .milliseconds(200))
+    guard results.rows.count == 3 else { throw HistoryError.removed }
+    results.selection.index = 1
+    let selected = results.current?.id
+    let key = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: .command,
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+      context: nil, characters: "y", charactersIgnoringModifiers: "y", isARepeat: false,
+      keyCode: UInt16(kVK_ANSI_Y))!
+    guard handle(key), results.preview?.id == selected else { throw HistoryError.removed }
+    board.clearContents()
+    board.setString("New fixture", forType: .string)
+    try await Task.sleep(for: .milliseconds(800))
+    guard results.rows.count == 4, results.selection.index == 2,
+      results.current?.id == selected, results.preview?.id == selected,
+      handle(key), results.preview == nil, results.current?.id == selected
+    else { throw HistoryError.removed }
+    print("PASS: selection and preview follow clip identity on refresh")
+  }
+
   func renderTest(settingsWindow: NSWindow) async throws {
     func render(_ view: NSView, name: String) throws {
       view.layoutSubtreeIfNeeded()
@@ -757,6 +837,15 @@ extension Launcher {
       panel.appearance = NSAppearance(named: appearance)
       try await Task.sleep(for: .milliseconds(250))
       try render(backdrop, name: "launcher" + suffix)
+      applyDisplayOptions(reduceMotion: true, reduceTransparency: true, opening: true)
+      guard !solidBackground.isHidden, solidBackground.frame == backdrop.bounds,
+        backdrop.layer?.animation(forKey: "show") == nil,
+        backdrop.layer?.animation(forKey: "scale") == nil
+      else { throw HistoryError.removed }
+      try await Task.sleep(for: .milliseconds(100))
+      try render(backdrop, name: "launcher-reduced" + suffix)
+      displayOptionsChanged()
+      print("PASS: reduced transparency and motion" + suffix)
     }
     hide()
   }
