@@ -23,6 +23,10 @@ if [[ "${3:-}" == --check-dialogs ]]; then
     args+=(--check-dialogs)
     expected="PASS: dialog checks"
 fi
+if [[ "${3:-}" == --check-hotkeys || "${3:-}" == --manual-hotkeys ]]; then
+    args+=("$3")
+    expected="PASS: all window hotkeys"
+fi
 if [[ "${2:-}" == --direct ]]; then
     "$app/Contents/MacOS/Flit" "${args[@]}" > "$log"
 else

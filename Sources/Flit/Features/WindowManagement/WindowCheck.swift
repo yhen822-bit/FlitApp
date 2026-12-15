@@ -38,6 +38,8 @@ extension WindowActions {
     config.environment = [
       "FLIT_TEST_BOARD": Board.current.name.rawValue, "FLIT_TEST_ROOT": store.root.path,
     ]
+    let manual = CommandLine.arguments.contains("--manual-hotkeys")
+    if manual { config.environment["FLIT_MANUAL_KEYS"] = "1" }
     config.createsNewApplicationInstance = true
     let fixture = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
     defer { fixture.terminate() }
@@ -45,6 +47,12 @@ extension WindowActions {
       fixture.processIdentifier != ProcessInfo.processInfo.processIdentifier
     else { return }
     try await Task.sleep(for: .milliseconds(800))
+    restrictedTo = fixture.processIdentifier
+    defer { restrictedTo = nil }
+    if manual || CommandLine.arguments.contains("--check-hotkeys") {
+      try await launcher.checkWindowHotkeys(fixture: fixture, screens: screens, manual: manual)
+      return
+    }
     if dialogs {
       try await launcher.checkDialogs(fixture: fixture, store: store)
       return
@@ -180,7 +188,7 @@ extension WindowTarget {
     return AXUIElementPerformAction(other, kAXRaiseAction as CFString) == .success
   }
 
-  fileprivate func fixtureFullScreen() -> Bool? {
+  func fixtureFullScreen() -> Bool? {
     var value: CFTypeRef?
     AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &value)
     return value as? Bool

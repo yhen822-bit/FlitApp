@@ -61,7 +61,8 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     NSApp.activate()
     Task {
-      try? await Task.sleep(for: .seconds(45))
+      let manual = ProcessInfo.processInfo.environment["FLIT_MANUAL_KEYS"] == "1"
+      try? await Task.sleep(for: .seconds(manual ? 360 : 45))
       NSApp.terminate(nil)
     }
   }

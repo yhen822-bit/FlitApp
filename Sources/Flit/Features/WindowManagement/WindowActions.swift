@@ -113,6 +113,7 @@ extension WindowTarget {
 
 @MainActor
 final class WindowActions {
+  var restrictedTo: pid_t?
   private(set) var hud: NSPanel?
   private var dismiss: Task<Void, Never>?
 
@@ -121,7 +122,9 @@ final class WindowActions {
       notify(Strings.needAccess, access: true)
       return
     }
-    guard let target = front.target, let captured = front.window,
+    guard let target = front.target,
+      restrictedTo == nil || restrictedTo == target.processIdentifier,
+      let captured = front.window,
       let primary = NSScreen.screens.first
     else {
       notify(Strings.missingWindow)
@@ -150,7 +153,7 @@ final class WindowActions {
     }
   }
 
-  func notify(_ message: String, access: Bool = false) {
+  func notify(_ message: String, access: Bool = false, shortcut: Bool = false) {
     dismiss?.cancel()
     hud?.orderOut(nil)
     let panel = NSPanel(
@@ -164,7 +167,7 @@ final class WindowActions {
     let view = NSHostingView(
       rootView:
         HStack {
-          Image(systemName: "exclamationmark.circle")
+          Image(systemName: shortcut ? "keyboard" : "exclamationmark.circle")
           Text(message)
           if access {
             Button(Strings.systemSettings) {
@@ -184,7 +187,7 @@ final class WindowActions {
     panel.orderFrontRegardless()
     hud = panel
     dismiss = Task {
-      try? await Task.sleep(for: .seconds(access ? 6 : 3))
+      try? await Task.sleep(for: .seconds(shortcut ? 15 : (access ? 6 : 3)))
       if !Task.isCancelled { panel.orderOut(nil) }
     }
   }

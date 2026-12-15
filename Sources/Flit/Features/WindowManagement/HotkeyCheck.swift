@@ -1,0 +1,175 @@
+import AppKit
+import Carbon.HIToolbox
+
+extension Launcher {
+  // Automated runs target this application's event queue only. Manual runs wait for
+  // Carbon to deliver a registered combination from the user's keyboard.
+  private func trigger(
+    _ name: String, shortcut: Shortcut, fixture: NSRunningApplication,
+    prompt: String?
+  ) async throws -> Bool {
+    let registry = CarbonRegistry.shared
+    guard fixture.isActive, let normal = registry.action else { return false }
+    var received = false
+    registry.action = { binding in
+      guard binding == name, !received, fixture.isActive else { return }
+      received = true
+      normal(binding)
+    }
+    defer {
+      state.keys.assign(nil, to: name)
+      registry.action = normal
+    }
+    state.keys.assign(shortcut, to: name)
+    guard state.keys.error == nil, var identifier = registry.identifier(for: name) else {
+      print("FAIL: register \(name)")
+      return false
+    }
+    if let prompt {
+      windowActions.notify(prompt, shortcut: true)
+    } else {
+      var event: EventRef?
+      guard
+        CreateEvent(
+          nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed),
+          GetCurrentEventTime(), EventAttributes(kEventAttributeNone), &event) == noErr,
+        let event
+      else { return false }
+      defer { ReleaseEvent(event) }
+      guard
+        SetEventParameter(
+          event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+          MemoryLayout<EventHotKeyID>.size, &identifier) == noErr,
+        SendEventToEventTarget(event, GetApplicationEventTarget()) == noErr
+      else { return false }
+    }
+    let deadline = ContinuousClock.now + .seconds(prompt == nil ? 2 : 15)
+    while !received && fixture.isActive && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    if prompt != nil { windowActions.hud?.orderOut(nil) }
+    return received
+  }
+
+  func checkWindowHotkeys(fixture: NSRunningApplication, screens: [ScreenArea], manual: Bool)
+    async throws
+  {
+    guard Preferences.testSuite != nil, screens.count >= 2,
+      let target = await WindowTarget(pid: fixture.processIdentifier)
+    else {
+      print("SKIP: two screens and an accessible test window required")
+      return
+    }
+    let shortcut = Shortcut(
+      code: UInt32(kVK_ANSI_K), modifiers: UInt32(controlKey | optionKey | shiftKey | cmdKey),
+      label: "K")
+    let sequence: [WindowCommand] = [
+      .left, .restore, .center, .maxHeight, .maxWidth, .top, .bottom, .right,
+      .topLeft, .topRight, .bottomLeft, .bottomRight, .thirdLeft, .thirdMiddle, .thirdRight,
+      .maximize,
+      .next, .left, .right, .previous, .fullScreen, .fullScreen,
+    ]
+    guard Set(sequence) == Set(WindowCommand.allCases) else { return }
+    let defaults = Preferences.current
+    defaults.set(1, forKey: "screen")
+    defaults.set(8, forKey: "edge")
+    defaults.set(12, forKey: "gap")
+    defaults.set(true, forKey: "animate")
+    var previous: CGRect?
+    var full = false
+    for (i, command) in sequence.enumerated() {
+      guard fixture.isActive, await target.stillFocused(), let before = await target.frame(),
+        let source = ScreenArea.best(screens, for: before)
+      else {
+        print("FAIL: fixture lost focus")
+        return
+      }
+      let expected: CGRect?
+      switch command {
+      case .restore: expected = previous
+      case .previous, .next:
+        let offset = command == .next ? 1 : screens.count - 1
+        expected = screens[source].move(
+          before, to: screens[(source + offset) % screens.count], edge: 8)
+      case .fullScreen:
+        expected = nil
+        full.toggle()
+      default: expected = screens[source].target(command, original: before, edge: 8, gap: 12)
+      }
+      let prompt = "\(i+1)/\(sequence.count)   \(shortcut.title)   \(command.title)"
+      guard
+        try await trigger(
+          command.id, shortcut: shortcut, fixture: fixture, prompt: manual ? prompt : nil)
+      else {
+        print("FAIL: missing hotkey \(command.id)")
+        return
+      }
+      if command == .fullScreen {
+        try await Task.sleep(for: .seconds(2))
+        guard await target.fixtureFullScreen() == full else {
+          print("FAIL: full screen hotkey")
+          return
+        }
+      } else {
+        guard let expected, expected != before else {
+          print("FAIL: ineffective test \(command.id)")
+          return
+        }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while await target.frame() != expected && ContinuousClock.now < deadline {
+          try await Task.sleep(for: .milliseconds(25))
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        guard let actual = await target.frame(), actual == expected else {
+          print(
+            "FAIL: \(command.id) expected \(expected), actual \(String(describing:await target.frame()))"
+          )
+          return
+        }
+        previous = before
+      }
+      guard fixture.isActive, front.target?.processIdentifier == fixture.processIdentifier,
+        CarbonRegistry.shared.identifier(for: command.id) == nil
+      else { return }
+      guard !visible else {
+        print("FAIL: panel did not dismiss")
+        return
+      }
+      print("PASS: hotkey \(command.id)")
+      if !manual && (command == .left || full) {
+        guard let bounds = await target.frame(), let index = ScreenArea.best(screens, for: bounds),
+          try await checkPanelHotkeys(fixture: fixture, shortcut: shortcut, screen: screens[index])
+        else {
+          print("FAIL: panel hotkeys or placement")
+          return
+        }
+        print("PASS: launcher and history hotkeys on display \(index), fullscreen=\(full)")
+      }
+    }
+    print("PASS: all window hotkeys (\(manual ? "manual" : "process-local events"))")
+  }
+
+  private func checkPanelHotkeys(
+    fixture: NSRunningApplication, shortcut: Shortcut, screen: ScreenArea
+  ) async throws -> Bool {
+    guard let primary = NSScreen.screens.first else { return false }
+    for name in ["launcher", "history"] {
+      guard try await trigger(name, shortcut: shortcut, fixture: fixture, prompt: nil) else {
+        return false
+      }
+      try await Task.sleep(for: .milliseconds(350))
+      guard let panel = search.window, panel.isVisible, panel.isKeyWindow, panel.isOnActiveSpace,
+        let display = panel.screen, display.visibleFrame.contains(panel.frame),
+        ScreenArea.flip(display.frame, primaryTop: primary.frame.maxY) == screen.frame,
+        abs(panel.frame.midX - display.visibleFrame.midX) <= 1,
+        results.history == (name == "history"), search.currentEditor() != nil,
+        fixture.isActive, front.target?.processIdentifier == fixture.processIdentifier
+      else {
+        hide()
+        return false
+      }
+    }
+    // The next window hotkey must act on the captured window and dismiss the panel.
+    return true
+  }
+}
