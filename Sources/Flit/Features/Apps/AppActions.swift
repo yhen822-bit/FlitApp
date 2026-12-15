@@ -75,9 +75,7 @@ extension AppCatalog {
     case .reveal: NSWorkspace.shared.activateFileViewerSelecting([app.url])
     case .contents: NSWorkspace.shared.open(app.url.appending(path: "Contents"))
     case .copyPath, .copyID:
-      let board = NSPasteboard.general
-      board.clearContents()
-      board.setString(action == .copyPath ? app.url.path : app.id, forType: .string)
+      Board.copy(action == .copyPath ? app.url.path : app.id)
     case .alias: editAlias(app)
     case .hide: app.running?.hide()
     case .quit: app.running?.terminate()

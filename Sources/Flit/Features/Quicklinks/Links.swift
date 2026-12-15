@@ -94,8 +94,7 @@ final class Links {
         commit(items.filter { $0.id != item.id })
       }
     case .copyName, .copyURL:
-      NSPasteboard.general.clearContents()
-      NSPasteboard.general.setString(action == .copyName ? item.name : item.link, forType: .string)
+      Board.copy(action == .copyName ? item.name : item.link)
     case .toggle:
       var next = items
       if let i = next.firstIndex(of: item) {

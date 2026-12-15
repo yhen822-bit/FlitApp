@@ -1,0 +1,209 @@
+import CryptoKit
+import Foundation
+
+enum ClipKind: String, Codable, CaseIterable, Sendable {
+  case text, link, email, files, image
+  var title: String { Strings.clipKinds[Self.allCases.firstIndex(of: self)!] }
+  var symbol: String {
+    switch self {
+    case .text: "text.alignleft"
+    case .link: "link"
+    case .email: "envelope"
+    case .files: "doc.on.doc"
+    case .image: "photo"
+    }
+  }
+}
+
+struct Clip: Codable, Identifiable, Sendable, Equatable {
+  let id: String
+  var date: Date
+  var text: String
+  var kind: ClipKind
+  var bytes: Int
+  var pinned = false
+  var name = ""
+  var truncated = false
+  var ocr = ""
+  var paths: [String] = []
+
+  static func classify(_ text: String) -> ClipKind {
+    let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if value.range(of: #"^[^\s@]+@[^\s@]+\.[^\s@]+$"#, options: .regularExpression) != nil {
+      return .email
+    }
+    if let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+      url.host != nil, !value.contains(where: \.isWhitespace)
+    {
+      return .link
+    }
+    return .text
+  }
+
+  static func sorted(_ clips: [Clip]) -> [Clip] {
+    clips.sorted { a, b in
+      if a.pinned != b.pinned { return a.pinned }
+      return a.date == b.date ? a.id < b.id : a.date > b.date
+    }
+  }
+}
+
+struct ClipConfig: Codable, Sendable {
+  var paused = false
+  var excluded = [
+    "com.apple.Passwords", "com.apple.keychainaccess", "com.agilebits.onepassword7",
+    "com.1password.1password", "com.bitwarden.desktop", "com.bitwarden.desktop.mas",
+  ]
+  var days = 7
+  var capacityMB = 1024
+  var recognize = false
+  var accurate = false
+
+  func excludes(_ bundle: String?) -> Bool {
+    guard let bundle else { return true }
+    return excluded.contains { $0.caseInsensitiveCompare(bundle) == .orderedSame }
+  }
+
+  func trimmed(_ entries: [Clip], now: Date) -> [Clip] {
+    let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: now) ?? now
+    var result = Clip.sorted(entries.filter { $0.pinned || days == 0 || $0.date >= cutoff })
+    var bytes = result.reduce(0) { $0 + $1.bytes }
+    while bytes > capacityMB * 1024 * 1024, let last = result.last, !last.pinned {
+      bytes -= result.removeLast().bytes
+    }
+    return result
+  }
+}
+
+struct ClipPayload: Codable, Sendable {
+  var items: [[String: Data]]
+  var text: String
+  var truncated = false
+
+  func fingerprint() -> String {
+    var hash = SHA256()
+    func add(_ data: Data) {
+      var count = UInt64(data.count).bigEndian
+      withUnsafeBytes(of: &count) { hash.update(bufferPointer: $0) }
+      hash.update(data: data)
+    }
+    for item in items {
+      for key in item.keys.sorted() {
+        add(Data(key.utf8))
+        add(item[key]!)
+      }
+      add(Data())
+    }
+    return hash.finalize().map { String(format: "%02x", $0) }.joined()
+  }
+}
+
+enum HistoryError: Error { case full, removed }
+
+extension Storage {
+  private var attachments: URL { root.appending(path: "Attachments") }
+
+  private func folder(_ id: String) throws -> URL {
+    guard id.count == 64, id.allSatisfy(\.isHexDigit) else { throw HistoryError.removed }
+    return attachments.appending(path: id)
+  }
+
+  func history() throws -> [Clip] {
+    Clip.sorted(Array(try load(Clip.self, scope: "clips").values))
+  }
+
+  func prune(_ config: ClipConfig, now: Date = .now) throws -> [Clip] {
+    let current = try history()
+    let kept = config.trimmed(current, now: now)
+    let valid = Set(kept.map(\.id))
+    try erase(current.filter { !valid.contains($0.id) }.map(\.id))
+    if let folders = try? FileManager.default.contentsOfDirectory(
+      at: attachments, includingPropertiesForKeys: nil)
+    {
+      for url in folders where !valid.contains(url.lastPathComponent) {
+        if let path = try? folder(url.lastPathComponent) {
+          try FileManager.default.removeItem(at: path)
+        }
+      }
+    }
+    return kept
+  }
+
+  func erase(_ ids: [String]) throws {
+    guard !ids.isEmpty else { return }
+    try save([String: Clip](), scope: "clips", deleting: ids)
+    for id in ids {
+      let url = try folder(id)
+      if FileManager.default.fileExists(atPath: url.path) {
+        try FileManager.default.removeItem(at: url)
+      }
+    }
+  }
+
+  func payload(_ id: String) throws -> ClipPayload {
+    let url = try folder(id).appending(path: "content.plist")
+    return try PropertyListDecoder().decode(ClipPayload.self, from: Data(contentsOf: url))
+  }
+
+  func insert(_ payload: ClipPayload, config: ClipConfig, now: Date = .now) throws -> [Clip] {
+    let id = payload.fingerprint()
+    let current = try history()
+    let previous = current.first { $0.id == id }
+    let bytes = try PropertyListEncoder().encode(payload)
+    var clip =
+      previous
+      ?? Clip(
+        id: id, date: now, text: payload.text, kind: Clip.classify(payload.text), bytes: bytes.count
+      )
+    clip.date = now
+    clip.truncated = payload.truncated
+    let next = config.trimmed(current.filter { $0.id != id } + [clip], now: now)
+    let keep = Set(next.map(\.id))
+    guard keep.contains(id) else { throw HistoryError.full }
+    let directory = try folder(id)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try bytes.write(to: directory.appending(path: "content.plist"), options: .atomic)
+    let evicted = current.filter { !keep.contains($0.id) }.map(\.id)
+    try save([id: clip], scope: "clips", deleting: evicted)
+    for old in evicted {
+      let folder = try folder(old)
+      if FileManager.default.fileExists(atPath: folder.path) {
+        try FileManager.default.removeItem(at: folder)
+      }
+    }
+    return next
+  }
+
+  func change(_ id: String, name: String? = nil, pin: Bool? = nil) throws {
+    guard var clip = try history().first(where: { $0.id == id }) else { throw HistoryError.removed }
+    if let name { clip.name = name }
+    if let pin { clip.pinned = pin }
+    try save([id: clip], scope: "clips")
+  }
+}
+
+enum ClipAction: String, CaseIterable {
+  case paste, copy, plain, rename, pin, delete, clear
+  func row(for clip: Clip) -> ResultRow {
+    let title: String
+    let shortcut: String
+    switch self {
+    case .paste: (title, shortcut) = (Strings.paste, "↵")
+    case .copy: (title, shortcut) = (Strings.copy, "⌘↵")
+    case .plain: (title, shortcut) = (Strings.plain, "")
+    case .rename: (title, shortcut) = (Strings.rename, "⌘E")
+    case .pin: (title, shortcut) = (clip.pinned ? Strings.unpin : Strings.pin, "⌘.")
+    case .delete: (title, shortcut) = (Strings.delete, "⌘X")
+    case .clear: (title, shortcut) = (Strings.deleteAll, "⇧⌘X")
+    }
+    return ResultRow(
+      id: rawValue, title: title, subtitle: shortcut, symbol: "chevron.right",
+      group: Strings.actions)
+  }
+}
+
+extension ResultRow {
+  static let history = ResultRow(
+    id: "history", title: Strings.clipboard, subtitle: "Clipboard History",
+    symbol: "clipboard", group: Strings.commands)
+}

@@ -36,9 +36,9 @@ import Testing
   #expect(attempts == 1 && keys.error != nil)
   #expect(keys.values["launcher"] == .launcher)
   keys.assign(nil, to: "launcher")
-  #expect(keys.values.isEmpty)
+  #expect(keys.values["launcher"] == nil && keys.values["history"] == .history)
   let restored = Hotkeys(preferences: prefs) { _, _ in true }
-  #expect(restored.values.isEmpty)
+  #expect(restored.values["launcher"] == nil && restored.values["history"] == .history)
   restored.assign(.launcher, to: "launcher")
   #expect(restored.values["launcher"] == .launcher)
 }

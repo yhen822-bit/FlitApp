@@ -73,12 +73,24 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     backdrop.addSubview(search)
     list.sizingOptions = []
     backdrop.addSubview(list)
+    results.filterChanged = { [weak self] kind in
+      self?.results.filter = kind
+      self?.update()
+    }
+    state.clipboard.changed = { [weak self] in
+      guard let self, self.visible, self.results.history, !self.results.actionMode,
+        self.renaming == nil
+      else { return }
+      self.update(restoring: self.results.selection.index)
+    }
     panel.initialFirstResponder = search
     panel.handle = { [weak self] in self?.handle($0) ?? false }
     results.execute = { [weak self] in self?.execute($0) }
     results.actions = { [weak self] in self?.actions() }
   }
 
+  private var renaming: Clip?
+  private var confirming = false
   func toggle() {
     if visible {
       hide()
@@ -130,6 +142,10 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
   func hide() {
     parameters = nil
+    results.history = false
+    results.preview = nil
+    results.filter = nil
+    renaming = nil
     search.isEditable = true
     searchTask?.cancel()
     request += 1
@@ -141,7 +157,9 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     let token = generation
     Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(150))
-      guard let self, self.generation == token, !self.panel.isKeyWindow, self.visible else {
+      guard let self, !self.confirming, self.generation == token, !self.panel.isKeyWindow,
+        self.visible
+      else {
         return
       }
       self.hide()
@@ -162,7 +180,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   func update(restoring index: Int = 0) {
-    guard parameters == nil else { return }
+    guard parameters == nil, renaming == nil else { return }
     let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     request += 1
     let token = request
@@ -170,9 +188,13 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     searchTask = nil
     pendingEnter = false
     results.selection.index = 0
+    if results.history {
+      updateHistory(query, restoring: index)
+      return
+    }
     let apps = state.catalog.apps
     let ranking = state.catalog.ranking
-    let commands: [ResultRow] = [.settings, .create]
+    let commands: [ResultRow] = [.settings, .create, .history]
     if results.actionMode, let target = actionTarget {
       let menu =
         application(target)?.actions ?? link(target).map { item in
@@ -207,7 +229,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     let width = min(anchor.width - 20, 680)
     let groupCount = Set(results.rows.map(\.group)).count
     let ideal = 112 + 44 * results.rows.count + 24 * groupCount
-    let height = min(anchor.height - 20, 480, max(180, CGFloat(ideal)))
+    let height = min(
+      anchor.height - 20, 480, results.preview == nil ? max(180, CGFloat(ideal)) : 480)
     let top = min(anchor.maxY - 10, anchor.midY + min(270, anchor.height * 0.37))
     let y = max(anchor.minY + 10, top - height)
     panel.setFrame(
@@ -247,9 +270,18 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       NSSound.beep()
       return
     }
+    results.selection.index = index
     let row = results.rows[index]
     let target = results.actionMode ? actionTarget ?? row : row
-    if target.id == "create" {
+    if results.history {
+      if let clip = selectedClip(),
+        let action = results.actionMode ? ClipAction(rawValue: row.id) : .paste
+      {
+        clipAction(action, clip)
+      }
+    } else if target.id == "history" {
+      showHistory()
+    } else if target.id == "create" {
       hide()
       state.links.edit(apps: state.catalog.apps)
     } else if let item = link(target) {
@@ -295,6 +327,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   func handle(_ event: NSEvent) -> Bool {
     if (search.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
     if let session = parameters { return handleParameter(event, session) }
+    if results.history && historyKey(event) { return true }
     let command = event.modifierFlags.contains(.command)
     switch Int(event.keyCode) {
     case kVK_UpArrow, kVK_DownArrow:
@@ -312,7 +345,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         update()
       } else if results.actionMode {
         results.actionMode = false
-        search.placeholderString = Strings.search
+        search.placeholderString = results.history ? Strings.clipboard : Strings.search
         search.stringValue = previousQuery
         update(restoring: previousIndex)
       } else {
@@ -432,5 +465,151 @@ extension Launcher {
     default: return !session.argument.options.isEmpty && !event.modifierFlags.contains(.command)
     }
     return true
+  }
+}
+
+extension Launcher {
+  func showHistory() {
+    if visible && results.history {
+      hide()
+      return
+    }
+    if !visible { toggle() }
+    parameters = nil
+    results.history = true
+    results.actionMode = false
+    search.placeholderString = Strings.clipboard
+    search.stringValue = ""
+    update()
+    panel.makeFirstResponder(search)
+  }
+
+  private func selectedClip() -> Clip? {
+    let id = results.actionMode ? actionTarget?.id : results.current?.id
+    return state.clipboard.entries.first { $0.id == id }
+  }
+
+  private func updateHistory(_ query: String, restoring index: Int) {
+    let model = state.clipboard
+    results.message = model.message ?? (model.config.paused ? Strings.pause : nil)
+    if results.actionMode, let clip = selectedClip() {
+      let menu = ClipAction.allCases.map { $0.row(for: clip) }
+      results.rows = query.isEmpty ? menu : Fuzzy.search(menu, query: query)
+    } else {
+      let filter = results.filter
+      let entries = model.entries
+      let recognize = model.config.recognize
+      let work = Task.detached(priority: .userInitiated) {
+        entries.compactMap { clip -> ResultRow? in
+          guard !Task.isCancelled, filter == nil || filter == clip.kind else { return nil }
+          guard
+            query.isEmpty || clip.name.localizedCaseInsensitiveContains(query)
+              || clip.text.localizedCaseInsensitiveContains(query)
+              || (recognize && clip.ocr.localizedCaseInsensitiveContains(query))
+          else { return nil }
+          return ResultRow(
+            id: clip.id, title: clip.name.isEmpty ? String(clip.text.prefix(160)) : clip.name,
+            subtitle: clip.truncated ? Strings.truncated : clip.kind.title,
+            symbol: clip.kind.symbol,
+            group: clip.pinned ? Strings.pin : Strings.recent)
+        }
+      }
+      let token = request
+      searchTask = work
+      Task {
+        let rows = await work.value
+        guard token == request else { return }
+        searchTask = nil
+        results.rows = rows
+        results.selection.index = min(index, max(0, rows.count - 1))
+        layout()
+        if pendingEnter { execute(results.selection.index) }
+      }
+      return
+    }
+    layout()
+  }
+
+  private func historyKey(_ event: NSEvent) -> Bool {
+    let code = Int(event.keyCode)
+    if let clip = renaming {
+      if code == kVK_Escape || code == kVK_Return {
+        let name = search.stringValue
+        renaming = nil
+        search.stringValue = previousQuery
+        search.placeholderString = Strings.clipboard
+        if code == kVK_Return {
+          Task { await state.clipboard.mutate(.rename, clip: clip, name: name) }
+        }
+        update(restoring: previousIndex)
+        return true
+      }
+      return false
+    }
+    if results.preview != nil && (code == kVK_Escape || code == kVK_ANSI_Y) {
+      results.preview = nil
+      layout()
+      return true
+    }
+    guard !results.actionMode, event.modifierFlags.contains(.command) else { return false }
+    if code == kVK_ANSI_F {
+      let all: [ClipKind?] = [nil] + ClipKind.allCases.map { Optional($0) }
+      results.filter = all[((all.firstIndex(of: results.filter) ?? 0) + 1) % all.count]
+      update()
+      return true
+    }
+    if searchTask != nil && code == kVK_Return {
+      NSSound.beep()
+      return true
+    }
+    guard let clip = selectedClip(), searchTask == nil else { return false }
+    switch code {
+    case kVK_Return: clipAction(.copy, clip)
+    case kVK_ANSI_E: clipAction(.rename, clip)
+    case kVK_ANSI_Period: clipAction(.pin, clip)
+    case kVK_ANSI_X: clipAction(event.modifierFlags.contains(.shift) ? .clear : .delete, clip)
+    case kVK_ANSI_Y:
+      results.preview = clip
+      layout()
+    default: return false
+    }
+    return true
+  }
+
+  private func clipAction(_ action: ClipAction, _ clip: Clip) {
+    let token = generation
+    if [.paste, .plain, .copy].contains(action) {
+      Task {
+        await state.clipboard.send(
+          clip, action: action, front: front, dismiss: { self.hide() },
+          active: { self.visible && self.generation == token && self.panel.isKeyWindow })
+      }
+      return
+    }
+    if results.actionMode {
+      results.actionMode = false
+      search.stringValue = previousQuery
+      search.placeholderString = Strings.clipboard
+      update(restoring: previousIndex)
+    } else {
+      previousQuery = search.stringValue
+      previousIndex = results.selection.index
+    }
+    if action == .rename {
+      renaming = clip
+      search.placeholderString = Strings.rename
+      search.stringValue = clip.name
+      search.selectText(nil)
+      return
+    }
+    if action == .clear {
+      confirming = true
+      let approved = Dialog.confirm(Strings.deleteAll, detail: Strings.deleteWarning)
+      confirming = false
+      panel.makeKeyAndOrderFront(nil)
+      panel.makeFirstResponder(search)
+      if !approved { return }
+    }
+    Task { await state.clipboard.mutate(action, clip: clip) }
   }
 }

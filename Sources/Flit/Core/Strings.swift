@@ -81,3 +81,31 @@ extension Strings {
   static let arguments = "参数"
   static let pick = "选择…"
 }
+
+extension Strings {
+  static let clipboard = "剪贴板历史"
+  static let clips = "剪贴板"
+  static let clipKinds = ["文本", "链接", "邮件", "文件", "图片"]
+  static let pin = "置顶"
+  static let unpin = "取消置顶"
+  static let recent = "最近复制"
+  static let pause = "暂停记录"
+  static let excluded = "排除的应用"
+  static let addApp = "添加应用…"
+  static let retention = "保留时长"
+  static let periods = ["1 天", "1 周", "1 个月", "3 个月", "不限"]
+  static let capacity = "容量上限"
+  static let clipFull = "历史容量不足，请取消部分置顶或提高容量上限。"
+  static let paste = "粘贴"
+  static let copy = "拷贝"
+  static let plain = "粘贴为纯文本"
+  static let rename = "重命名"
+  static let deleteAll = "删除全部"
+  static let deleteWarning = "将永久删除本机所有剪贴板历史，包括置顶条目。"
+  static let cancelledPaste = "目标或剪贴板已改变，已取消自动粘贴。"
+  static let copiedOnly = "已拷贝。请在系统设置中授予辅助功能权限以自动粘贴。"
+  static let preview = "快速预览"
+  static let all = "全部类型"
+  static let truncated = "仅摘要"
+  static let clipError = "无法读取或保存剪贴板历史。"
+}

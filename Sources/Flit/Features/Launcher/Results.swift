@@ -44,6 +44,11 @@ final class Results {
   var rows: [ResultRow] = []
   var selection = Selection()
   var actionMode = false
+  var history = false
+  var filter: ClipKind?
+  var filterChanged: ((ClipKind?) -> Void)?
+  var preview: Clip?
+  var message: String?
   var execute: ((Int) -> Void)?
   var actions: (() -> Void)?
   var current: ResultRow? {
@@ -57,7 +62,12 @@ struct ResultsView: View {
   var body: some View {
     VStack(spacing: 0) {
       Divider()
-      if model.rows.isEmpty {
+      if let clip = model.preview {
+        ScrollView {
+          Text(clip.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+        }
+      } else if model.rows.isEmpty {
         Text(Strings.empty).foregroundStyle(.secondary).frame(
           maxWidth: .infinity, maxHeight: .infinity)
       } else {
@@ -83,7 +93,17 @@ struct ResultsView: View {
       Divider()
       HStack(spacing: 8) {
         Image(systemName: "bolt.fill").foregroundStyle(Color.accentColor)
-        Text("Flit").fontWeight(.medium)
+        if model.history {
+          Menu(model.filter?.title ?? Strings.all) {
+            Button(Strings.all) { model.filterChanged?(nil) }
+            ForEach(ClipKind.allCases, id: \.self) { kind in
+              Button(kind.title) { model.filterChanged?(kind) }
+            }
+          }.fixedSize()
+          if let message = model.message { Text(message).foregroundStyle(.orange).lineLimit(1) }
+        } else {
+          Text("Flit").fontWeight(.medium)
+        }
         Spacer()
         if !model.actionMode {
           Button {
@@ -94,7 +114,7 @@ struct ResultsView: View {
           .buttonStyle(.plain)
           Divider().frame(height: 13)
         }
-        Text(Strings.run + "  ↵")
+        Text((model.history && !model.actionMode ? Strings.paste : Strings.run) + "  ↵")
       }.font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 18).frame(
         height: 36)
     }
@@ -109,7 +129,7 @@ struct ResultsView: View {
       } else {
         Image(systemName: item.symbol).font(.system(size: 19)).frame(width: 28)
       }
-      Text(item.title).font(.system(size: 14, weight: .medium))
+      Text(item.title).font(.system(size: 14, weight: .medium)).lineLimit(model.history ? 2 : 1)
       Spacer()
       Text(item.subtitle).foregroundStyle(.secondary).font(.callout)
     }.lineLimit(1).padding(.horizontal, 12).frame(height: 44)

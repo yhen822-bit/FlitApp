@@ -6,6 +6,7 @@ final class AppState {
   var storageFailed = false
   let catalog = AppCatalog()
   let links = Links()
+  let clipboard = Clipboard()
   let keys = Hotkeys { CarbonRegistry.shared.replace($0, $1) }
 }
 
@@ -49,12 +50,16 @@ struct SettingsView: View {
       }
       .formStyle(.grouped)
       .tabItem { Label(Strings.general, systemImage: "gearshape") }
+      ClipboardSettings(model: state.clipboard).tabItem {
+        Label(Strings.clips, systemImage: "clipboard")
+      }
       LinkSettings(state: state).tabItem { Label(Strings.links, systemImage: "link") }
       AppSettings(catalog: state.catalog).tabItem {
         Label(Strings.apps, systemImage: "square.grid.2x2")
       }
       Form {
         ShortcutRow(keys: state.keys, name: "launcher", title: Strings.launcher, initial: .launcher)
+        ShortcutRow(keys: state.keys, name: "history", title: Strings.clipboard, initial: .history)
         if let error = state.keys.error { Text(error).foregroundStyle(.red) }
       }.formStyle(.grouped).tabItem { Label(Strings.shortcuts, systemImage: "keyboard") }
     }

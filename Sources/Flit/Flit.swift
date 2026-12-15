@@ -33,11 +33,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if !CommandLine.arguments.contains("--smoke-test") { state.catalog.start() }
     CarbonRegistry.shared.action = { [weak self] name in
       guard let self, self.state.keys.recording == nil else { return }
+      if name == "history" { self.launcher.showHistory() }
       if name == "launcher" { self.launcher.toggle() }
     }
     if !CommandLine.arguments.contains("--smoke-test") { state.keys.start() }
     let menu = NSMenu()
     menu.addItem(withTitle: Strings.launcher, action: #selector(toggleLauncher), keyEquivalent: "")
+      .target = self
+    menu.addItem(withTitle: Strings.clipboard, action: #selector(history), keyEquivalent: "")
       .target = self
     menu.addItem(withTitle: Strings.settings, action: #selector(settings), keyEquivalent: ",")
       .target = self
@@ -58,6 +61,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try await state.catalog.attach(store)
         state.links.changed = state.catalog.changed
         try await state.links.attach(store)
+        if !smoke {
+          try await state.clipboard.start(store, front: launcher.front)
+        }
         if smoke {
 
           precondition(NSApp.activationPolicy() == .accessory && settingsWindow == nil)
@@ -109,6 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   @objc func toggleLauncher() { launcher.toggle() }
 
+  @objc func history() { launcher.showHistory() }
   @objc func settings() {
     launcher.hide()
     if settingsWindow == nil {

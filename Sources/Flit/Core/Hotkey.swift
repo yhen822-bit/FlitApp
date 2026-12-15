@@ -6,6 +6,8 @@ struct Shortcut: Codable, Equatable, Sendable {
   let modifiers: UInt32
   let label: String
 
+  static let history = Shortcut(
+    code: UInt32(kVK_ANSI_V), modifiers: UInt32(optionKey | shiftKey), label: "V")
   static let launcher = Shortcut(
     code: UInt32(kVK_Space), modifiers: UInt32(optionKey), label: "Space")
   static func == (lhs: Self, rhs: Self) -> Bool {
@@ -102,6 +104,11 @@ final class Hotkeys {
     self.preferences = preferences
     self.replace = replace
     values = preferences.read("shortcuts", fallback: ["launcher": .launcher])
+    if !preferences.read("historyShortcutInstalled", fallback: false) {
+      if !values.values.contains(.history) { values["history"] = .history }
+      try? preferences.write(values, key: "shortcuts")
+      try? preferences.write(true, key: "historyShortcutInstalled")
+    }
   }
 
   func start() {
