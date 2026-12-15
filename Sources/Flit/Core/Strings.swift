@@ -127,8 +127,17 @@ extension Strings {
   static let unsupported = "当前窗口不支持此调整"
   static let noUndo = "没有可恢复的调整"
   static let needAccess = "请先授予辅助功能权限"
+  static let edge = "屏幕边缘间距"
+  static let gap = "窗口间距"
+  static let animate = "短动画"
+  static let noDisplay = "未检测到其他显示器"
   static let windowCommands = [
     ("左半屏", "Left Half"), ("右半屏", "Right Half"), ("上半屏", "Top Half"), ("下半屏", "Bottom Half"),
     ("最大化", "Maximize"), ("居中", "Center"), ("恢复", "Restore"),
+    ("最大高度", "Maximize Height"), ("最大宽度", "Maximize Width"),
+    ("左三分之一", "Left Third"), ("中三分之一", "Center Third"), ("右三分之一", "Right Third"),
+    ("左上四分之一", "Top Left Quarter"), ("右上四分之一", "Top Right Quarter"),
+    ("左下四分之一", "Bottom Left Quarter"), ("右下四分之一", "Bottom Right Quarter"),
+    ("切换全屏", "Toggle Full Screen"), ("移到上一个显示器", "Previous Display"), ("移到下一个显示器", "Next Display"),
   ]
 }

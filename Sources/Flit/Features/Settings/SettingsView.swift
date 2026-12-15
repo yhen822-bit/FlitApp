@@ -12,6 +12,9 @@ final class AppState {
 
 struct SettingsView: View {
   let state: AppState
+  @AppStorage("edge") var edge = 0
+  @AppStorage("gap") var gap = 0
+  @AppStorage("animate") var animate = false
   @AppStorage("screen") var screen = 0
 
   var body: some View {
@@ -21,6 +24,11 @@ struct SettingsView: View {
           Picker(Strings.screen, selection: $screen) {
             ForEach(Strings.screens.indices, id: \.self) { Text(Strings.screens[$0]).tag($0) }
           }
+        }
+        Section(Strings.window) {
+          Stepper(Strings.edge + " · " + String(edge) + " pt", value: $edge, in: 0...60)
+          Stepper(Strings.gap + " · " + String(gap) + " pt", value: $gap, in: 0...60)
+          Toggle(Strings.animate, isOn: $animate)
         }
         Section(Strings.permissions) {
           TimelineView(.periodic(from: .now, by: 2)) { _ in
@@ -60,6 +68,11 @@ struct SettingsView: View {
       Form {
         ShortcutRow(keys: state.keys, name: "launcher", title: Strings.launcher, initial: .launcher)
         ShortcutRow(keys: state.keys, name: "history", title: Strings.clipboard, initial: .history)
+        Section(Strings.window) {
+          ForEach(WindowCommand.allCases, id: \.id) { command in
+            ShortcutRow(keys: state.keys, name: command.id, title: command.title, initial: nil)
+          }
+        }
         if let error = state.keys.error { Text(error).foregroundStyle(.red) }
       }.formStyle(.grouped).tabItem { Label(Strings.shortcuts, systemImage: "keyboard") }
     }

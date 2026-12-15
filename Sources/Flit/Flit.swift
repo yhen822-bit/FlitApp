@@ -33,6 +33,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if !CommandLine.arguments.contains("--smoke-test") { state.catalog.start() }
     CarbonRegistry.shared.action = { [weak self] name in
       guard let self, self.state.keys.recording == nil else { return }
+      if let command = WindowCommand.allCases.first(where: { $0.id == name }) {
+        if self.launcher.visible { self.launcher.hide() } else { self.launcher.front.capture() }
+        self.launcher.windowActions.run(command, front: self.launcher.front)
+      }
       if name == "history" { self.launcher.showHistory() }
       if name == "launcher" { self.launcher.toggle() }
     }
@@ -71,6 +75,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           await state.catalog.refresh()
           precondition(!state.catalog.apps.isEmpty, "No system apps found")
           print("PASS: indexed \(state.catalog.apps.count) applications")
+          print(
+            "Displays: \(NSScreen.screens.count), Accessibility: \(AXIsProcessTrusted()), Post events: \(CGPreflightPostEventAccess())"
+          )
           launcher.checkInput()
           settings()
           precondition(settingsWindow?.isVisible == true)

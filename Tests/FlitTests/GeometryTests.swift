@@ -40,3 +40,34 @@ import Testing
   let result = Fuzzy.search(WindowCommand.allCases.map(\.row), query: "left half")
   #expect(result.first?.id == WindowCommand.left.id)
 }
+
+@Test func multipleDisplays() throws {
+  let left = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+  let above = CGRect(x: 0, y: 1080, width: 1280, height: 800)
+  let screens = [left, above].map { bounds -> ScreenArea in
+    let ax = ScreenArea.flip(bounds, primaryTop: 1080)
+    return ScreenArea(frame: ax, visible: ax)
+  }
+  #expect(screens[1].frame.minY == -800)
+  #expect(ScreenArea.flip(screens[1].frame, primaryTop: 1080) == above)
+  let original = CGRect(x: -1920, y: 0, width: 960, height: 540)
+  #expect(ScreenArea.best(screens, for: original) == 0)
+  let moved = screens[0].move(original, to: screens[1])
+  #expect(moved == CGRect(x: 0, y: -800, width: 640, height: 360))
+  let back = screens[1].move(moved, to: screens[0])
+  #expect(back.origin == original.origin && back.size == moved.size)
+  let thirds = try [WindowCommand.thirdLeft, .thirdMiddle, .thirdRight].map { cmd in
+    try #require(screens[1].target(cmd, original: moved, edge: 8, gap: 4))
+  }
+  #expect(thirds[0].maxX + 4 == thirds[1].minX)
+  #expect(thirds[1].maxX + 4 == thirds[2].minX)
+  #expect(thirds[2].maxX == 1272)
+  let quarters = try [WindowCommand.topLeft, .topRight, .bottomLeft, .bottomRight].map { cmd in
+    try #require(screens[0].target(cmd, original: original))
+  }
+  #expect(quarters[0] == original)
+  #expect(quarters[3].origin == CGPoint(x: -960, y: 540))
+  #expect(screens[0].target(.maxWidth, original: original)?.height == original.height)
+  #expect(screens[0].target(.maxHeight, original: original)?.width == original.width)
+  #expect(Set(WindowCommand.allCases.map(\.id)).count == Strings.windowCommands.count)
+}

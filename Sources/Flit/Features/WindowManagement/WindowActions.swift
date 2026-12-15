@@ -35,20 +35,40 @@ extension WindowTarget {
     }
   }
 
-  func apply(_ command: WindowCommand, screens: [ScreenArea]) -> String? {
+  private static var active = Set<AXUIElement>()
+  func apply(_ command: WindowCommand, screens: [ScreenArea], options: WindowOptions) async
+    -> String?
+  {
+    guard Self.active.insert(element).inserted else { return Strings.unsupported }
+    defer { Self.active.remove(element) }
     Self.prune()
     guard stillFocused(), let original = frame(),
       let index = ScreenArea.best(screens, for: original)
     else { return Strings.missingWindow }
     var value: CFTypeRef?
     AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &value)
+    if command == .fullScreen {
+      guard writable("AXFullScreen"), let current = value as? Bool else {
+        return Strings.unsupported
+      }
+      return AXUIElementSetAttributeValue(
+        element, "AXFullScreen" as CFString,
+        current ? kCFBooleanFalse : kCFBooleanTrue) == .success ? nil : Strings.unsupported
+    }
     if value as? Bool == true { return Strings.unsupported }
     let target: CGRect
     if command == .restore {
       guard let saved = Self.undo.frames[element] else { return Strings.noUndo }
       target = saved
+    } else if command == .next || command == .previous {
+      guard screens.count > 1 else { return Strings.noDisplay }
+      let other = (index + (command == .next ? 1 : screens.count - 1)) % screens.count
+      target = screens[index].move(original, to: screens[other], edge: options.edge)
     } else {
-      guard let rect = screens[index].target(command, original: original) else {
+      guard
+        let rect = screens[index].target(
+          command, original: original, edge: options.edge, gap: options.gap)
+      else {
         return Strings.unsupported
       }
       target = rect
@@ -58,6 +78,18 @@ extension WindowTarget {
       return Strings.unsupported
     }
     if original == target { return nil }
+    if options.animate && command != .next && command != .previous {
+      for step in 1...5 {
+        let progress = 1 - pow(1 - CGFloat(step) / 6, 2)
+        func interpolate(_ a: CGFloat, _ b: CGFloat) -> CGFloat { round(a + (b - a) * progress) }
+        let intermediate = CGRect(
+          x: interpolate(original.minX, target.minX), y: interpolate(original.minY, target.minY),
+          width: interpolate(original.width, target.width),
+          height: interpolate(original.height, target.height))
+        if !write(intermediate, resize: resize) { break }
+        try? await Task.sleep(for: .milliseconds(16))
+      }
+    }
     guard write(target, resize: resize), let actual = frame(),
       abs(actual.width - target.width) <= 2, abs(actual.height - target.height) <= 2,
       abs(actual.minX - target.minX) <= 2, abs(actual.minY - target.minY) <= 2
@@ -98,7 +130,15 @@ final class WindowActions {
         notify(Strings.missingWindow)
         return
       }
-      if let problem = await window.apply(command, screens: screens) { notify(problem) }
+      let defaults = UserDefaults.standard
+      let options = WindowOptions(
+        edge: CGFloat(defaults.integer(forKey: "edge")),
+        gap: CGFloat(defaults.integer(forKey: "gap")),
+        animate: defaults.bool(forKey: "animate")
+          && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+      if let problem = await window.apply(command, screens: screens, options: options) {
+        notify(problem)
+      }
     }
   }
 
