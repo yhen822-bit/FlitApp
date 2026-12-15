@@ -69,3 +69,29 @@ import Testing
   #expect(keys.consumeRecording("launcher"))
   #expect(keys.error == nil && keys.recording == nil)
 }
+
+@Test @MainActor func retryUnavailableShortcuts() throws {
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  var occupied = true
+  var attempts: [String] = []
+  let keys = Hotkeys(preferences: Preferences(defaults)) { name, shortcut in
+    attempts.append(name)
+    return shortcut == nil || !occupied
+  }
+  keys.start()
+  #expect(keys.unavailable == ["launcher", "history"])
+  attempts.removeAll()
+  keys.assign(.launcher, to: "launcher")
+  #expect(keys.message(for: "launcher") == Strings.conflict)
+  occupied = false
+  keys.assign(.launcher, to: "launcher")
+  #expect(keys.message(for: "launcher") == nil)
+  #expect(keys.message(for: "history") == Strings.conflict)
+  keys.assign(.launcher, to: "launcher")
+  #expect(attempts == ["launcher", "launcher"])
+  keys.assign(nil, to: "history")
+  #expect(keys.error == nil && keys.unavailable.isEmpty)
+  #expect(keys.values == ["launcher": .launcher])
+}

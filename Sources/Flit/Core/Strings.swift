@@ -25,6 +25,7 @@ extension Strings {
   static let run = "执行"
   static let empty = "没有找到匹配项"
   static let actions = "操作"
+  static let retry = "重试"
   static let conflict = "快捷键已被占用或无法注册"
   static let recording = "按下组合键，Esc 取消"
   static let clear = "清除"

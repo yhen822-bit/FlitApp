@@ -78,7 +78,6 @@ struct SettingsView: View {
             ShortcutRow(keys: state.keys, name: command.id, title: command.title, initial: nil)
           }
         }
-        if let error = state.keys.error { Text(error).foregroundStyle(.red) }
       }.formStyle(.grouped).tabItem { Label(Strings.shortcuts, systemImage: "keyboard") }
     }
     .frame(width: 560, height: 480)

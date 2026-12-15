@@ -100,7 +100,15 @@ final class CarbonRegistry {
 final class Hotkeys {
   private(set) var values: [String: Shortcut]
   var recording: String?
-  var error: String?
+  private(set) var unavailable: Set<String> = []
+  private var lastFailure: (id: String, message: String)?
+  var error: String? { lastFailure?.message ?? (unavailable.isEmpty ? nil : Strings.conflict) }
+
+  func message(for id: String) -> String? {
+    if let lastFailure, lastFailure.id == id { return lastFailure.message }
+    return unavailable.contains(id) ? Strings.conflict : nil
+  }
+
   private let preferences: Preferences
   private let replace: (String, Shortcut?) -> Bool
   private var monitor: Any?
@@ -118,18 +126,21 @@ final class Hotkeys {
 
   func start() {
     for (id, shortcut) in values {
-      if !replace(id, shortcut) { error = Strings.conflict + " " + shortcut.title }
+      if !replace(id, shortcut) { unavailable.insert(id) }
     }
   }
 
   func assign(_ shortcut: Shortcut?, to id: String) {
     cancel()
-    error = nil
-    guard shortcut != values[id] else { return }
+    lastFailure = nil
+    if shortcut == values[id] {
+      if unavailable.contains(id), replace(id, shortcut) { unavailable.remove(id) }
+      return
+    }
     guard !values.contains(where: { $0.key != id && $0.value == shortcut }),
       replace(id, shortcut)
     else {
-      error = Strings.conflict
+      lastFailure = (id, Strings.conflict)
       return
     }
     var updated = values
@@ -137,9 +148,15 @@ final class Hotkeys {
     do {
       try preferences.write(updated, key: "shortcuts")
       values = updated
+      unavailable.remove(id)
     } catch {
-      _ = replace(id, values[id])
-      self.error = Strings.failed
+      if !replace(id, values[id]) {
+        _ = replace(id, nil)
+        unavailable.insert(id)
+      } else {
+        unavailable.remove(id)
+      }
+      lastFailure = (id, Strings.failed)
     }
   }
 
@@ -179,14 +196,24 @@ struct ShortcutRow: View {
   let initial: Shortcut?
 
   var body: some View {
-    LabeledContent(title) {
-      Button(
-        keys.recording == name ? Strings.recording : keys.values[name]?.title ?? Strings.record
-      ) {
-        if keys.recording == name { keys.cancel() } else { keys.record(name) }
+    VStack(alignment: .leading) {
+      LabeledContent(title) {
+        Button(
+          keys.recording == name ? Strings.recording : keys.values[name]?.title ?? Strings.record
+        ) {
+          if keys.recording == name { keys.cancel() } else { keys.record(name) }
+        }
+        Button(Strings.clear) { keys.assign(nil, to: name) }
+        Button(Strings.reset) { keys.assign(initial, to: name) }
       }
-      Button(Strings.clear) { keys.assign(nil, to: name) }
-      Button(Strings.reset) { keys.assign(initial, to: name) }
+      if let message = keys.message(for: name) {
+        HStack {
+          Text(message).foregroundStyle(.red)
+          if keys.unavailable.contains(name) {
+            Button(Strings.retry) { keys.assign(keys.values[name], to: name) }
+          }
+        }
+      }
     }
     .onDisappear { keys.cancel() }
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in

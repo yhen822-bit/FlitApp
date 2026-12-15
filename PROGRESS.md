@@ -175,3 +175,9 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 首次 swift build 退出 1，OpenConfiguration.environment 为非可选字典，移除多余可选链后编译退出 0。调试版进程内事件回归通过。scripts/check.sh 退出 0，swift build、swift test（36/36，25.266 秒）、scripts/build-app.sh、签名、启动和退出均通过。Release 的 --direct --check-hotkeys 与原 --direct 双屏完整回归都退出 0。
 - T1 在两块屏幕和原生全屏分别用 Carbon 进程内事件打开启动器和历史，检查面板在前台应用所在屏幕的可用区内、水平居中、编辑器就绪，前台进程未改变。后续窗口命令正确关闭面板，仍然作用于原窗口。
 - 用户确认就绪后运行 scripts/check-windows.sh build/Flit.app --direct --manual-hotkeys，退出 0。本轮未投递模拟事件，用户逐步实按 ⌃⌥⇧⌘K，日志包含 22 条窗口操作 PASS，去重后 19 个命令。两屏左右半屏、跨屏、恢复及全屏进出均严格通过，输出 PASS: all window hotkeys (manual)，结束后两个进程均已退出。M8 已验证。
+
+### M9 启动时快捷键冲突恢复（2026-12-16）
+
+- T1 发现启动时注册失败后重新录入相同组合键会跳过注册，且多个错误相互覆盖。按命令记录不可用状态，在对应设置行显示提示和重试按钮。重试已保存的组合键无需改写偏好，已生效的组合键保持原注册。保存失败并且旧键无法重新注册时撤销新键并允许重试。
+- 新增独立偏好与模拟注册服务测试，覆盖两个冲突、占用期间重试、释放后恢复、重复录入与独立清除。scripts/check.sh 退出 0，swift build、swift test（37/37，25.268 秒）、scripts/build-app.sh、签名和冒烟均退出 0。实测两块显示器，索引 65 个应用，组字、首字符、两次 Esc、设置和菜单退出自动检查通过。
+- 重新压缩并解包，codesign --verify --strict、cmp、plutil 和 lipo 均退出 0，确认 org.yhen.flit、arm64。未覆盖已安装版本。T1 物理输入与 T9 系统辅助显示仍需现场结果。
