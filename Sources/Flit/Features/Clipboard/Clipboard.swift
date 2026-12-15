@@ -22,7 +22,10 @@ enum Board {
       if let text = item.string(forType: .string) ?? item.string(forType: .URL) {
         strings.append(text)
       }
-      for type in [NSPasteboard.PasteboardType.string, .URL] where item.types.contains(type) {
+      for type in [
+        NSPasteboard.PasteboardType.string, .URL, .fileURL, .rtf, .html, .png, .tiff,
+        .init("public.jpeg"), .init("public.heic"),
+      ] where item.types.contains(type) {
         guard let bytes = item.data(forType: type) else { continue }
         total += bytes.count
         if total <= limit { values[type.rawValue] = bytes }
@@ -81,8 +84,13 @@ struct PasteCheck {
 
 @MainActor @Observable
 final class Clipboard {
+  var ocrTask: Task<Void, Never>?
   var config = Preferences().read("clipboard", fallback: ClipConfig()) {
     didSet {
+      if config.recognize != oldValue.recognize {
+        scheduleOCR()
+        changed?()
+      }
       if config.paused != oldValue.paused { lastCount = NSPasteboard.general.changeCount }
       do { try Preferences().write(config, key: "clipboard") } catch {
         message = Strings.saveFailed
@@ -109,6 +117,7 @@ final class Clipboard {
       if self.config.excludes(app.bundleIdentifier) { self.skip = true }
     }
     entries = try await storage.prune(config)
+    scheduleOCR()
     nextCleanup = Date().addingTimeInterval(86400)
     Task { [weak self] in
       while !Task.isCancelled, let self {
@@ -144,6 +153,7 @@ final class Clipboard {
     else { return }
     do {
       entries = try await store.insert(payload, config: config)
+      scheduleOCR()
       message = nil
     } catch HistoryError.full { message = Strings.clipFull } catch { message = Strings.clipError }
   }
@@ -175,7 +185,8 @@ final class Clipboard {
       return
     }
     guard active() else { return }
-    guard let count = Board.write(payload, plain: action == .plain) else {
+    let output = action == .plain ? ClipPayload(items: [], text: clip.text) : payload
+    guard let count = Board.write(output, plain: action == .plain) else {
       message = Strings.clipError
       return
     }
@@ -229,6 +240,11 @@ struct ClipboardSettings: View {
       }
       Picker(Strings.capacity, selection: $model.config.capacityMB) {
         ForEach([128, 256, 512, 1024, 2048, 4096], id: \.self) { Text("\($0) MB").tag($0) }
+      }
+      Toggle(Strings.recognize, isOn: $model.config.recognize)
+      Picker(Strings.recognition, selection: $model.config.accurate) {
+        Text(Strings.fast).tag(false)
+        Text(Strings.accurate).tag(true)
       }
       Section(Strings.excluded) {
         ForEach(model.config.excluded, id: \.self) { id in

@@ -109,3 +109,14 @@ extension Strings {
   static let truncated = "仅摘要"
   static let clipError = "无法读取或保存剪贴板历史。"
 }
+
+extension Strings {
+  static let recognize = "自动识别图片文字"
+  static let accurate = "准确"
+  static let fast = "快速"
+  static let recognition = "识别模式"
+  static let saveImage = "存储为…"
+  static let copyPNG = "拷贝为 PNG"
+  static let copyText = "拷贝图中文字"
+  static let noText = "未识别到文字"
+}

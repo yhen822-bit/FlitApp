@@ -476,6 +476,7 @@ extension Launcher {
     }
     if !visible { toggle() }
     parameters = nil
+    results.storage = state.storage
     results.history = true
     results.actionMode = false
     search.placeholderString = Strings.clipboard
@@ -493,7 +494,7 @@ extension Launcher {
     let model = state.clipboard
     results.message = model.message ?? (model.config.paused ? Strings.pause : nil)
     if results.actionMode, let clip = selectedClip() {
-      let menu = ClipAction.allCases.map { $0.row(for: clip) }
+      let menu = ClipAction.available(clip).map { $0.row(for: clip) }
       results.rows = query.isEmpty ? menu : Fuzzy.search(menu, query: query)
     } else {
       let filter = results.filter
@@ -507,11 +508,17 @@ extension Launcher {
               || clip.text.localizedCaseInsensitiveContains(query)
               || (recognize && clip.ocr.localizedCaseInsensitiveContains(query))
           else { return nil }
-          return ResultRow(
+          var row = ResultRow(
             id: clip.id, title: clip.name.isEmpty ? String(clip.text.prefix(160)) : clip.name,
             subtitle: clip.truncated ? Strings.truncated : clip.kind.title,
             symbol: clip.kind.symbol,
             group: clip.pinned ? Strings.pin : Strings.recent)
+          row.clipImage = clip.kind == .image
+          row.iconPath = clip.paths.first
+          if clip.kind == .files {
+            row.subtitle = String(clip.paths.count) + " · " + clip.kind.title
+          }
+          return row
         }
       }
       let token = request
@@ -578,6 +585,11 @@ extension Launcher {
 
   private func clipAction(_ action: ClipAction, _ clip: Clip) {
     let token = generation
+    if [.openFiles, .reveal, .saveImage, .copyPNG, .copyText].contains(action) {
+      hide()
+      state.clipboard.media(action, clip: clip)
+      return
+    }
     if [.paste, .plain, .copy].contains(action) {
       Task {
         await state.clipboard.send(

@@ -25,6 +25,7 @@ struct Clip: Codable, Identifiable, Sendable, Equatable {
   var name = ""
   var truncated = false
   var ocr = ""
+  var scanned: Bool?
   var paths: [String] = []
 
   static func classify(_ text: String) -> ClipKind {
@@ -103,7 +104,7 @@ enum HistoryError: Error { case full, removed }
 extension Storage {
   private var attachments: URL { root.appending(path: "Attachments") }
 
-  private func folder(_ id: String) throws -> URL {
+  func folder(_ id: String) throws -> URL {
     guard id.count == 64, id.allSatisfy(\.isHexDigit) else { throw HistoryError.removed }
     return attachments.appending(path: id)
   }
@@ -155,6 +156,17 @@ extension Storage {
       ?? Clip(
         id: id, date: now, text: payload.text, kind: Clip.classify(payload.text), bytes: bytes.count
       )
+    clip.paths = payload.files
+    if !clip.paths.isEmpty {
+      clip.kind = .files
+      clip.text = clip.paths.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(
+        separator: " · ")
+    } else if payload.imageData != nil {
+      clip.kind = .image
+      clip.text = Strings.clipKinds[4]
+    } else if clip.text.isEmpty {
+      clip.text = payload.plainText()
+    }
     clip.date = now
     clip.truncated = payload.truncated
     let next = config.trimmed(current.filter { $0.id != id } + [clip], now: now)
@@ -184,10 +196,27 @@ extension Storage {
 
 enum ClipAction: String, CaseIterable {
   case paste, copy, plain, rename, pin, delete, clear
+  case openFiles, reveal, saveImage, copyPNG, copyText
+
+  static func available(_ clip: Clip) -> [ClipAction] {
+    var actions: [ClipAction] = [.paste, .copy]
+    switch clip.kind {
+    case .files: actions += [.openFiles, .reveal]
+    case .image: actions += [.saveImage, .copyPNG, .copyText]
+    default: actions.append(.plain)
+    }
+    return actions + [.rename, .pin, .delete, .clear]
+  }
+
   func row(for clip: Clip) -> ResultRow {
     let title: String
     let shortcut: String
     switch self {
+    case .openFiles: (title, shortcut) = (AppAction.open.title, "")
+    case .reveal: (title, shortcut) = (AppAction.reveal.title, "")
+    case .saveImage: (title, shortcut) = (Strings.saveImage, "")
+    case .copyPNG: (title, shortcut) = (Strings.copyPNG, "")
+    case .copyText: (title, shortcut) = (Strings.copyText, "")
     case .paste: (title, shortcut) = (Strings.paste, "↵")
     case .copy: (title, shortcut) = (Strings.copy, "⌘↵")
     case .plain: (title, shortcut) = (Strings.plain, "")

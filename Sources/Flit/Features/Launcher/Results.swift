@@ -10,6 +10,7 @@ struct ResultRow: Identifiable, Sendable {
   var iconPath: String?
   var alias: String?
   var site: URL?
+  var clipImage = false
   static let settings = ResultRow(
     id: "settings", title: Strings.settings, subtitle: "Settings",
     symbol: "gearshape", group: Strings.commands)
@@ -48,6 +49,7 @@ final class Results {
   var filter: ClipKind?
   var filterChanged: ((ClipKind?) -> Void)?
   var preview: Clip?
+  var storage: Storage?
   var message: String?
   var execute: ((Int) -> Void)?
   var actions: (() -> Void)?
@@ -63,9 +65,15 @@ struct ResultsView: View {
     VStack(spacing: 0) {
       Divider()
       if let clip = model.preview {
-        ScrollView {
-          Text(clip.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-            .padding()
+        if let store = model.storage, clip.kind == .image {
+          ClipImage(store: store, id: clip.id, large: true).padding()
+        } else {
+          ScrollView {
+            Text(clip.paths.isEmpty ? clip.text : clip.paths.joined(separator: "\n")).textSelection(
+              .enabled
+            ).frame(maxWidth: .infinity, alignment: .leading)
+              .padding()
+          }
         }
       } else if model.rows.isEmpty {
         Text(Strings.empty).foregroundStyle(.secondary).frame(
@@ -122,7 +130,9 @@ struct ResultsView: View {
 
   private func row(_ item: ResultRow, selected: Bool) -> some View {
     HStack(spacing: 12) {
-      if let url = item.site {
+      if item.clipImage, let store = model.storage {
+        ClipImage(store: store, id: item.id, large: false).frame(width: 32, height: 32)
+      } else if let url = item.site {
         SiteIcon(url: url)
       } else if let path = item.iconPath {
         Image(nsImage: AppIcons.icon(path)).resizable().frame(width: 28, height: 28)
