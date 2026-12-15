@@ -1,0 +1,108 @@
+import SwiftUI
+import os
+
+@main
+@MainActor
+enum Flit {
+  static func main() {
+    let application = NSApplication.shared
+    let delegate = AppDelegate()
+    application.delegate = delegate
+    application.setActivationPolicy(.accessory)
+    withExtendedLifetime(delegate) { application.run() }
+  }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+  let state = AppState()
+  private var item: NSStatusItem!
+  private var settingsWindow: NSWindow?
+  private let logger = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "Flit", category: "Application")
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    item.button?.image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Flit")
+    item.button?.toolTip = "Flit"
+    let menu = NSMenu()
+    menu.addItem(withTitle: Strings.settings, action: #selector(settings), keyEquivalent: ",")
+      .target = self
+    menu.addItem(.separator())
+    menu.addItem(
+      withTitle: Strings.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    item.menu = menu
+    installMainMenu()
+    Task {
+      do {
+        let smoke = CommandLine.arguments.contains("--smoke-test")
+        let root =
+          smoke
+          ? FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+          : Storage.directory
+        state.storage = try await Storage.open(at: root)
+        if smoke {
+
+          precondition(NSApp.activationPolicy() == .accessory && settingsWindow == nil)
+          precondition(item.button != nil && item.menu != nil)
+          settings()
+          precondition(settingsWindow?.isVisible == true)
+          settingsWindow?.close()
+          precondition(settingsWindow?.isVisible == false)
+          try FileManager.default.removeItem(at: root)
+          print("PASS: menu, accessory launch, storage, settings")
+          NSApp.terminate(nil)
+        }
+        logger.info("Storage initialized")
+      } catch {
+        if CommandLine.arguments.contains("--smoke-test") { exit(1) }
+        logger.error("Storage initialization failed")
+        state.storageFailed = true
+        item.button?.image = NSImage(
+          systemSymbolName: "exclamationmark.triangle", accessibilityDescription: Strings.failed)
+        item.button?.toolTip = Strings.failed
+      }
+    }
+  }
+
+  private func installMainMenu() {
+    let main = NSMenu()
+    let app = NSMenu()
+    main.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = app
+    app.addItem(withTitle: Strings.settings, action: #selector(settings), keyEquivalent: ",")
+      .target = self
+    app.addItem(
+      withTitle: Strings.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    let edit = NSMenu()
+    edit.title = Strings.edit
+    main.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = edit
+    for (key, action) in [
+      ("a", "selectAll:"), ("c", "copy:"), ("v", "paste:"), ("x", "cut:"), ("z", "undo:"),
+    ] {
+      edit.addItem(
+        withTitle: Strings.editActions[key] ?? action, action: NSSelectorFromString(action),
+        keyEquivalent: key)
+    }
+    NSApp.mainMenu = main
+  }
+
+  @objc func settings() {
+    if settingsWindow == nil {
+      let window = NSWindow(
+        contentViewController: NSHostingController(rootView: SettingsView(state: state)))
+      window.styleMask = [.titled, .closable, .miniaturizable]
+      window.title = Strings.settingsTitle
+      window.isReleasedWhenClosed = false
+      window.center()
+      settingsWindow = window
+    }
+    NSApp.activate()
+    settingsWindow?.makeKeyAndOrderFront(nil)
+  }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+  {
+    if !flag { settings() }
+    return false
+  }
+}
