@@ -21,6 +21,7 @@ private final class SearchPanel: NSPanel {
 final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   let state: AppState
   let front = Frontmost()
+  let windowActions = WindowActions()
   let results = Results()
   let search = NSTextField()
   private let panel = SearchPanel(
@@ -194,7 +195,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
     let apps = state.catalog.apps
     let ranking = state.catalog.ranking
-    let commands: [ResultRow] = [.settings, .create, .history]
+    let commands: [ResultRow] = [.settings, .create, .history] + WindowCommand.allCases.map(\.row)
     if results.actionMode, let target = actionTarget {
       let menu =
         application(target)?.actions ?? link(target).map { item in
@@ -279,6 +280,9 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       {
         clipAction(action, clip)
       }
+    } else if let command = WindowCommand.allCases.first(where: { $0.id == target.id }) {
+      hide()
+      windowActions.run(command, front: front)
     } else if target.id == "history" {
       showHistory()
     } else if target.id == "create" {

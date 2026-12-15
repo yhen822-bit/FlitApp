@@ -26,11 +26,13 @@ final class Frontmost {
     window = nil
     guard let app = target, !app.isTerminated else { return }
     let pid = app.processIdentifier
-    window = Task.detached(priority: .userInitiated) { WindowTarget(pid: pid) }
+    window = Task.detached(priority: .userInitiated) { await WindowTarget(pid: pid) }
   }
 }
 
-actor WindowTarget {
+@globalActor actor AXWorker { static let shared = AXWorker() }
+
+@AXWorker final class WindowTarget {
   let pid: pid_t
   let element: AXUIElement
 

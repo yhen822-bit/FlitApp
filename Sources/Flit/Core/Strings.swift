@@ -120,3 +120,15 @@ extension Strings {
   static let copyText = "拷贝图中文字"
   static let noText = "未识别到文字"
 }
+
+extension Strings {
+  static let window = "窗口管理"
+  static let missingWindow = "没有可操作的窗口"
+  static let unsupported = "当前窗口不支持此调整"
+  static let noUndo = "没有可恢复的调整"
+  static let needAccess = "请先授予辅助功能权限"
+  static let windowCommands = [
+    ("左半屏", "Left Half"), ("右半屏", "Right Half"), ("上半屏", "Top Half"), ("下半屏", "Bottom Half"),
+    ("最大化", "Maximize"), ("居中", "Center"), ("恢复", "Restore"),
+  ]
+}
