@@ -49,6 +49,11 @@ enum Dialog {
 }
 
 extension AppCatalog {
+  func setEnabled(_ active: Bool, for id: String) {
+    if active { ranking.disabled.remove(id) } else { ranking.disabled.insert(id) }
+    persist()
+  }
+
   func editAlias(_ app: IndexedApp) {
     let alert = NSAlert()
     alert.messageText = Strings.alias
@@ -112,12 +117,7 @@ struct AppSettings: View {
             isOn: Binding(
               get: { !catalog.ranking.disabled.contains(app.id) },
               set: { active in
-                if active {
-                  catalog.ranking.disabled.remove(app.id)
-                } else {
-                  catalog.ranking.disabled.insert(app.id)
-                }
-                catalog.persist()
+                catalog.setEnabled(active, for: app.id)
               })
           ).toggleStyle(.checkbox).labelsHidden()
           Image(nsImage: AppIcons.icon(app.url.path)).resizable().frame(width: 24, height: 24)

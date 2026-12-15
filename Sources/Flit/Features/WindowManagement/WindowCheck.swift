@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 extension WindowActions {
   @MainActor
@@ -33,7 +34,9 @@ extension WindowActions {
       Bundle(url: url)?.bundleIdentifier == "org.yhen.flit.windowfixture"
     else { return }
     let config = NSWorkspace.OpenConfiguration()
-    config.environment = ["FLIT_TEST_BOARD": Board.current.name.rawValue]
+    config.environment = [
+      "FLIT_TEST_BOARD": Board.current.name.rawValue, "FLIT_TEST_ROOT": store.root.path,
+    ]
     config.createsNewApplicationInstance = true
     let fixture = try await NSWorkspace.shared.openApplication(at: url, configuration: config)
     defer { fixture.terminate() }
@@ -122,6 +125,14 @@ extension WindowActions {
       return
     }
     print("PASS: native full screen round trip and layout rejection")
+    guard await second.received("Fixed size"), let fixed = await second.frame(),
+      await second.apply(.maximize, screens: screens, options: .init()) == Strings.unsupported,
+      await second.frame() == fixed
+    else {
+      print("FAIL: fixed size")
+      return
+    }
+    print("PASS: nonresizable fixture rejected without changes")
     print("PASS: external windows on \(screens.count) displays")
   }
 }
@@ -171,6 +182,53 @@ extension Launcher {
       return false
     }
     print("PASS: existing application reactivated")
+    guard
+      NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)?.standardizedFileURL
+        == url.standardizedFileURL
+    else {
+      print("FAIL: fixture handler")
+      return false
+    }
+    var itemLink = Quicklink()
+    itemLink.name = "Fixture Local File"
+    itemLink.link =
+      store.root.path
+      + #"/{argument name="stem" default="One"} {argument name="number" default="1"}.txt"#
+    itemLink.openWith = id
+    state.links.items = [itemLink]
+    toggle()
+    search.stringValue = itemLink.name
+    update()
+    try await Task.sleep(for: .milliseconds(250))
+    guard results.current?.id == "link:" + itemLink.id else {
+      print("FAIL: link search")
+      return false
+    }
+    func sendKey(_ code: Int, shift: Bool = false) -> Bool {
+      guard let window = search.window else { return false }
+      return handle(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+          context: nil,
+          characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(code))!
+      )
+    }
+    guard sendKey(kVK_Return), search.stringValue == "One",
+      sendKey(kVK_Tab), search.stringValue == "1", sendKey(kVK_Tab, shift: true),
+      search.stringValue == "One", sendKey(kVK_Return)
+    else {
+      print("FAIL: parameter navigation")
+      return false
+    }
+    try await Task.sleep(for: .milliseconds(800))
+    guard await target.received("Opened local file") else {
+      print(
+        "FAIL: open with, mismatched path: \(await target.received("URL mismatch")), focused: \(await target.stillFocused()), running: \(NSRunningApplication.runningApplications(withBundleIdentifier:id).count)"
+      )
+      return false
+    }
+    print("PASS: Tab, reverse Tab and local path in specified application")
     let model = state.clipboard
     let board = Board.current
     try await model.start(store, front: front, board: board)
@@ -233,6 +291,92 @@ extension Launcher {
         return false
       }
       print("PASS: fixture received \(action), no self-recording")
+    }
+    for kind in [ClipKind.image, .files] {
+      let root = store.root
+      guard fixture.isActive, await target.stillFocused() else {
+        print("FAIL: lost fixture")
+        return false
+      }
+      board.clearContents()
+      if kind == .image {
+        let data = try await Task.detached {
+          try Data(contentsOf: root.appending(path: "Sample.png"))
+        }.value
+        board.setData(data, forType: .png)
+      } else {
+        let items = ["One 1.txt", "第二份.txt"].map { name in
+          let item = NSPasteboardItem()
+          item.setString(root.appending(path: name).absoluteString, forType: .fileURL)
+          return item
+        }
+        board.writeObjects(items)
+      }
+      try await Task.sleep(for: .milliseconds(800))
+      guard let entry = model.entries.first, entry.kind == kind else {
+        print("FAIL: media capture")
+        return false
+      }
+      showHistory()
+      defer { if visible { hide() } }
+      try await Task.sleep(for: .milliseconds(200))
+      guard front.target?.processIdentifier == fixture.processIdentifier,
+        results.current?.id == entry.id
+      else {
+        print("FAIL: media selection")
+        return false
+      }
+      let preview = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: search.window!.windowNumber,
+        context: nil,
+        characters: "y", charactersIgnoringModifiers: "y", isARepeat: false,
+        keyCode: UInt16(kVK_ANSI_Y))!
+      guard handle(preview), results.preview?.id == entry.id else {
+        print("FAIL: preview")
+        return false
+      }
+      try await Task.sleep(for: .milliseconds(300))
+      guard handle(preview), results.preview == nil else { return false }
+      if kind == .image {
+        guard model.ocrTask == nil, entry.scanned != true, entry.ocr.isEmpty else {
+          print("FAIL: unexpected OCR")
+          return false
+        }
+        search.stringValue = "SAMPLE"
+        update()
+        try await Task.sleep(for: .milliseconds(200))
+        guard results.rows.isEmpty else { return false }
+        model.config.recognize = true
+        await model.ocrTask?.value
+        try await Task.sleep(for: .milliseconds(250))
+        guard results.current?.id == entry.id else {
+          print("FAIL: OCR search")
+          return false
+        }
+        model.config.recognize = false
+        try await Task.sleep(for: .milliseconds(200))
+        guard results.rows.isEmpty else {
+          print("FAIL: OCR opt-out")
+          return false
+        }
+        print("PASS: disabled OCR, Vision search and opt-out")
+        search.stringValue = ""
+        update()
+        try await Task.sleep(for: .milliseconds(200))
+      }
+      guard results.current?.id == entry.id, fixture.isActive, await target.stillFocused() else {
+        return false
+      }
+      await model.send(
+        entry, action: .paste, front: front, dismiss: { self.hide() },
+        active: { self.visible && fixture.isActive })
+      try await Task.sleep(for: .milliseconds(550))
+      guard await target.received(kind == .image ? "Received image" : "Received files") else {
+        print("FAIL: media paste")
+        return false
+      }
+      print("PASS: preview and restore \(kind)")
     }
     return true
   }

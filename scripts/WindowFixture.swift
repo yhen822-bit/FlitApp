@@ -2,7 +2,7 @@ import AppKit
 
 // Disposable windows for exercising Flit's public accessibility operations.
 @main @MainActor
-final class Fixture: NSObject, NSApplicationDelegate {
+final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
   private var windows: [NSWindow] = []
   static func main() {
     let app = NSApplication.shared
@@ -28,6 +28,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
       window.title = "Flit Window Test \(i+1)"
       window.collectionBehavior = [.fullScreenPrimary]
       window.isReleasedWhenClosed = false
+      window.delegate = self
       let text = NSTextView(frame: NSRect(origin: .zero, size: rect.size))
       text.string = "Flit"
       text.isEditable = true
@@ -37,11 +38,47 @@ final class Fixture: NSObject, NSApplicationDelegate {
       window.makeFirstResponder(text)
       windows.append(window)
     }
+    if let root = ProcessInfo.processInfo.environment["FLIT_TEST_ROOT"] {
+      let folder = URL(fileURLWithPath: root)
+      let image = NSImage(size: NSSize(width: 900, height: 200), flipped: false) { rect in
+        NSColor.white.setFill()
+        rect.fill()
+        NSString(string: "SAMPLE TEXT").draw(
+          at: NSPoint(x: 80, y: 55),
+          withAttributes: [
+            .font: NSFont.systemFont(ofSize: 90, weight: .medium), .foregroundColor: NSColor.black,
+          ])
+        return true
+      }
+      if let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+        let png = rep.representation(using: .png, properties: [:])
+      {
+        try? png.write(to: folder.appending(path: "Sample.png"))
+      }
+      for name in ["One 1.txt", "第二份.txt"] {
+        try? Data("Fixture".utf8).write(to: folder.appending(path: name))
+      }
+    }
     NSApp.activate()
     Task {
       try? await Task.sleep(for: .seconds(45))
       NSApp.terminate(nil)
     }
+  }
+
+  func windowDidExitFullScreen(_ notification: Notification) {
+    guard let window = notification.object as? NSWindow else { return }
+    window.styleMask.remove(.resizable)
+    window.title = "Fixed size"
+  }
+  func application(_ application: NSApplication, open urls: [URL]) {
+    guard let receiver = NSApp.keyWindow ?? NSApp.mainWindow ?? windows.last else { return }
+    receiver.title = "URL mismatch"
+    guard let root = ProcessInfo.processInfo.environment["FLIT_TEST_ROOT"], urls.count == 1,
+      urls.first?.resolvingSymlinksInPath().path
+        == URL(fileURLWithPath: root).appending(path: "One 1.txt").resolvingSymlinksInPath().path
+    else { return }
+    receiver.title = "Opened local file"
   }
 
   @objc func receivePaste() {
@@ -50,6 +87,23 @@ final class Fixture: NSObject, NSApplicationDelegate {
       let text = window.contentView as? NSTextView
     else { return }
     let board = NSPasteboard(name: .init(name))
+    if let root = ProcessInfo.processInfo.environment["FLIT_TEST_ROOT"] {
+      let folder = URL(fileURLWithPath: root)
+      if let data = board.data(forType: .png),
+        let expected = try? Data(contentsOf: folder.appending(path: "Sample.png")),
+        data == expected, NSImage(data: data) != nil
+      {
+        window.title = "Received image"
+        return
+      }
+      let files = board.pasteboardItems?.compactMap {
+        $0.string(forType: .fileURL).flatMap { URL(string: $0)?.path }
+      }
+      if files == ["One 1.txt", "第二份.txt"].map({ folder.appending(path: $0).path }) {
+        window.title = "Received files"
+        return
+      }
+    }
     guard board.string(forType: .string) == "Flit fixture" else { return }
     if let data = board.data(forType: .rtf),
       let rich = NSAttributedString(rtf: data, documentAttributes: nil),

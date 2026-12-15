@@ -59,3 +59,32 @@ import Testing
   try await model.attach(Storage.open(at: root))
   #expect(model.items.isEmpty)
 }
+
+@Test @MainActor func disabledCatalogPersists() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let catalog = AppCatalog()
+  let app = IndexedApp(
+    id: "test.fixture", name: "Fixture", version: "1", url: root, terms: ["fixture"])
+  let storage = try await Storage.open(at: root)
+  try await catalog.attach(storage)
+  catalog.apps = [app]
+  for active in [false, true] {
+    catalog.setEnabled(active, for: app.id)
+    #expect(catalog.candidates.isEmpty == !active)
+    let deadline = ContinuousClock.now + .seconds(2)
+    while ContinuousClock.now < deadline {
+      if let ranking = try await storage.load(Ranking.self, scope: "apps")["ranking"],
+        ranking.disabled.contains(app.id) == !active
+      {
+        break
+      }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    let restored = AppCatalog()
+    try await restored.attach(Storage.open(at: root))
+    restored.apps = [app]
+    #expect(restored.candidates.isEmpty == !active)
+    #expect(restored.favorites.isEmpty == !active)
+  }
+}
