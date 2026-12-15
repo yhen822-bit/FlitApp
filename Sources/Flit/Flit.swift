@@ -27,6 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     item.button?.image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Flit")
     item.button?.toolTip = "Flit"
     launcher.openSettings = { [weak self] in self?.settings() }
+    state.catalog.changed = { [weak self] in
+      if self?.launcher.visible == true { self?.launcher.update() }
+    }
+    if !CommandLine.arguments.contains("--smoke-test") { state.catalog.start() }
     CarbonRegistry.shared.action = { [weak self] name in
       guard let self, self.state.keys.recording == nil else { return }
       if name == "launcher" { self.launcher.toggle() }
@@ -54,6 +58,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
           precondition(NSApp.activationPolicy() == .accessory && settingsWindow == nil)
           precondition(item.button != nil && item.menu != nil)
+          await state.catalog.refresh()
+          precondition(!state.catalog.apps.isEmpty, "No system apps found")
+          print("PASS: indexed \(state.catalog.apps.count) applications")
           launcher.checkInput()
           settings()
           precondition(settingsWindow?.isVisible == true)

@@ -34,3 +34,8 @@ extension Strings {
   static let screens = ["鼠标所在屏", "前台窗口所在屏", "主屏"]
   static let shortcuts = "快捷键"
 }
+
+extension Strings {
+  static let apps = "应用"
+  static let openFailed = "无法打开应用"
+}

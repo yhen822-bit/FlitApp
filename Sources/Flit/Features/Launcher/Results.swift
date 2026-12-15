@@ -100,7 +100,11 @@ struct ResultsView: View {
 
   private func row(_ item: ResultRow, selected: Bool) -> some View {
     HStack(spacing: 12) {
-      Image(systemName: item.symbol).font(.system(size: 19)).frame(width: 28)
+      if let path = item.iconPath {
+        Image(nsImage: AppIcons.icon(path)).resizable().frame(width: 28, height: 28)
+      } else {
+        Image(systemName: item.symbol).font(.system(size: 19)).frame(width: 28)
+      }
       Text(item.title).font(.system(size: 14, weight: .medium))
       Spacer()
       Text(item.subtitle).foregroundStyle(.secondary).font(.callout)

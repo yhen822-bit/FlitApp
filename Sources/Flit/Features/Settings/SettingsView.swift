@@ -4,6 +4,7 @@ import SwiftUI
 final class AppState {
   var storage: Storage?
   var storageFailed = false
+  let catalog = AppCatalog()
   let keys = Hotkeys { CarbonRegistry.shared.replace($0, $1) }
 }
 

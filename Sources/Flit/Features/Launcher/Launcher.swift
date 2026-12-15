@@ -121,7 +121,14 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
   }
 
+  private var searchTask: Task<[ResultRow], Never>?
+  private var request = 0
+  private var pendingEnter = false
+  private var actionTarget: ResultRow?
+
   func hide() {
+    searchTask?.cancel()
+    request += 1
     generation += 1
     panel.orderOut(nil)
   }
@@ -141,12 +148,32 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
   func update() {
     let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    let items: [ResultRow] = [.settings]
-    results.rows = items.filter {
-      query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)
-        || $0.subtitle.localizedCaseInsensitiveContains(query)
-    }
+    request += 1
+    let token = request
+    searchTask?.cancel()
+    searchTask = nil
+    pendingEnter = false
     results.selection.index = 0
+    let apps = state.catalog.apps
+    if results.actionMode, let target = actionTarget {
+      results.rows = Fuzzy.search([target], query: query)
+    } else if query.isEmpty {
+      results.rows = apps.prefix(8).map(\.row) + [.settings]
+    } else {
+      let work = Task.detached(priority: .userInitiated) {
+        Fuzzy.search(apps.map(\.row) + [.settings], query: query)
+      }
+      searchTask = work
+      Task {
+        let rows = await work.value
+        guard token == request else { return }
+        searchTask = nil
+        results.rows = rows
+        layout()
+        if pendingEnter { execute(0) }
+      }
+      return
+    }
     layout()
   }
 
@@ -167,6 +194,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
   private func actions() {
     guard results.current != nil, !results.actionMode else { return }
+    guard searchTask == nil else { return }
+    actionTarget = results.current
     previousQuery = search.stringValue
     previousIndex = results.selection.index
     results.actionMode = true
@@ -177,11 +206,21 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   private func execute(_ index: Int) {
+    if searchTask != nil {
+      pendingEnter = true
+      return
+    }
     guard results.rows.indices.contains(index) else {
       NSSound.beep()
       return
     }
-    if results.rows[index].id == "settings" {
+    let row = results.rows[index]
+    if row.id.hasPrefix("app:"),
+      let app = state.catalog.apps.first(where: { "app:" + $0.id == row.id })
+    {
+      hide()
+      state.catalog.launch(app)
+    } else if row.id == "settings" {
       hide()
       openSettings?()
     }
