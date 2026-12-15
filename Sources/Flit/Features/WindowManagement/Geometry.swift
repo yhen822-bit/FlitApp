@@ -4,6 +4,8 @@ enum WindowCommand: Int, CaseIterable, Sendable {
   case left, right, top, bottom, maximize, center, restore
   case maxHeight, maxWidth, thirdLeft, thirdMiddle, thirdRight
   case topLeft, topRight, bottomLeft, bottomRight, fullScreen, previous, next
+  case sixthTL, sixthTC, sixthTR, sixthBL, sixthBC, sixthBR
+  case reasonable, moveExact, resizeExact, minimizeAll
   var id: String { "window." + String(describing: self) }
   var title: String { Strings.windowCommands[rawValue].0 }
   var row: ResultRow {
@@ -84,7 +86,21 @@ struct ScreenArea: Sendable {
         y: top ? region.minY : region.minY + height + gap,
         width: left ? width : region.width - width - gap,
         height: top ? height : region.height - height - gap)
-    case .restore, .fullScreen, .previous, .next: return nil
+    case .sixthTL, .sixthTC, .sixthTR, .sixthBL, .sixthBC, .sixthBR:
+      let index = command.rawValue - WindowCommand.sixthTL.rawValue
+      let column: WindowCommand = [.thirdLeft, .thirdMiddle, .thirdRight][index % 3]
+      guard let horizontal = target(column, original: original, edge: edge, gap: gap),
+        let vertical = target(index < 3 ? .top : .bottom, original: original, edge: edge, gap: gap)
+      else { return nil }
+      return CGRect(
+        x: horizontal.minX, y: vertical.minY, width: horizontal.width, height: vertical.height)
+    case .reasonable:
+      let width = min(1025, round(region.width * 0.6))
+      let height = min(900, round(region.height * 0.6))
+      return CGRect(
+        x: round(region.midX - width / 2), y: round(region.midY - height / 2), width: width,
+        height: height)
+    case .restore, .fullScreen, .previous, .next, .moveExact, .resizeExact, .minimizeAll: return nil
     }
   }
 }

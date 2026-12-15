@@ -1,12 +1,12 @@
 import SwiftUI
 
 enum AppAction: Int, CaseIterable {
-  case open, reveal, contents, copyID, copyPath, alias, hide, quit, force
+  case open, reveal, contents, copyID, copyPath, alias, hide, quit, force, uninstall
   var title: String { Strings.appActions[rawValue] }
   var row: ResultRow {
     let icons = [
       "arrow.up.right", "folder", "shippingbox", "doc.on.doc", "link", "tag",
-      "eye.slash", "power", "exclamationmark.triangle",
+      "eye.slash", "power", "exclamationmark.triangle", "trash",
     ]
     return ResultRow(
       id: String(rawValue), title: title, subtitle: String(describing: self),
@@ -23,7 +23,10 @@ extension IndexedApp {
 
   @MainActor var actions: [ResultRow] {
     let active = running != nil
-    return AppAction.allCases.filter { active || $0.rawValue < AppAction.hide.rawValue }.map(\.row)
+    return AppAction.allCases.filter {
+      if $0 == .uninstall { return Preferences.testSuite == nil && UninstallPlan.eligible(self) }
+      return active || $0.rawValue < AppAction.hide.rawValue
+    }.map(\.row)
   }
 }
 
@@ -84,6 +87,7 @@ extension AppCatalog {
     case .alias: editAlias(app)
     case .hide: app.running?.hide()
     case .quit: app.running?.terminate()
+    case .uninstall: uninstall([app])
     case .force:
       if let running = app.running,
         Dialog.confirm(action.title, detail: app.name + "\n" + Strings.forceWarning)
@@ -96,11 +100,17 @@ extension AppCatalog {
 
 struct AppSettings: View {
   let catalog: AppCatalog
+  @State private var selection = Set<String>()
   @State private var query = ""
   var body: some View {
     VStack(spacing: 12) {
       HStack {
         TextField(Strings.searchApps, text: $query).textFieldStyle(.roundedBorder)
+        Button(Strings.uninstall) {
+          catalog.uninstall(catalog.apps.filter { selection.contains($0.id) })
+        }.disabled(
+          Preferences.testSuite != nil || selection.isEmpty
+            || catalog.apps.contains { selection.contains($0.id) && !UninstallPlan.eligible($0) })
         Button(Strings.resetRank) {
           catalog.ranking.history.removeAll()
           catalog.persist()
@@ -109,7 +119,7 @@ struct AppSettings: View {
       List(
         catalog.apps.filter {
           query.isEmpty || $0.terms.contains { $0.contains(Fuzzy.normalize(query)) }
-        }
+        }, selection: $selection
       ) { app in
         HStack {
           Toggle(
@@ -124,8 +134,8 @@ struct AppSettings: View {
           Text(app.name).lineLimit(1).help(app.url.path)
           Spacer()
           Button(catalog.ranking.aliases[app.id] ?? Strings.alias) { catalog.editAlias(app) }
-        }.padding(.vertical, 3)
-      }.border(Color.secondary.opacity(0.2))
+        }.padding(.vertical, 3).tag(app.id)
+      }.border(Color.secondary.opacity(0.2)).onChange(of: query) { selection.removeAll() }
       HStack {
         Text(Strings.directories).font(.headline)
         Spacer()

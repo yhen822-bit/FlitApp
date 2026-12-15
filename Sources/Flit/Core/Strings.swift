@@ -1,4 +1,11 @@
 enum Strings {
+  static let useClipboard = "使用剪贴板文本打开"
+  static let clipboardWarning = "剪贴板文本将传给以下链接或应用，可能被网站或浏览器历史记录保存。"
+  static let clipboardUnavailable = "剪贴板已变更、受保护或没有可用文本。"
+  static let compact = "紧凑模式"
+  static let loginItem = "登录时启动 Flit"
+  static let approveLogin = "等待批准，打开系统登录项设置"
+  static let loginFailed = "无法设置登录项，请检查应用安装位置和系统登录项设置。"
   static let edit = "编辑"
   static let editActions = ["a": "全选", "c": "拷贝", "v": "粘贴", "x": "剪切", "z": "撤销"]
   static let settings = "设置…"
@@ -53,8 +60,16 @@ extension Strings {
   static let alias = "设置别名…"
   static let saveFailed = "未能保存更改，请检查本地存储。"
   static let forceWarning = "强制退出可能丢失未保存的更改。"
+  static let uninstall = "卸载…"
+  static let uninstallHint = "请先退出要卸载的应用。下一步将列出完整路径供确认。"
+  static let scanLeftovers = "检查用户资源库中与应用标识符同名的残留"
+  static let review = "查看清单"
+  static let uninstallBlocked = "无法核实应用，或应用仍在运行。请退出应用并重新选择。"
+  static let moveToTrash = "移到废纸篓"
+  static let trashHint = "将移动下列应用。仅勾选的残留会一并移动，可能包含个人数据或其他版本共用的设置。"
+  static let trashFailed = "以下项目未能移到废纸篓"
   static let appActions = [
-    "打开", "在 Finder 中显示", "显示包内容", "拷贝 Bundle ID", "拷贝路径", alias, "隐藏", "退出", "强制退出",
+    "打开", "在 Finder 中显示", "显示包内容", "拷贝 Bundle ID", "拷贝路径", alias, "隐藏", "退出", "强制退出", uninstall,
   ]
 }
 
@@ -86,7 +101,7 @@ extension Strings {
 extension Strings {
   static let clipboard = "剪贴板历史"
   static let clips = "剪贴板"
-  static let clipKinds = ["文本", "链接", "邮件", "文件", "图片"]
+  static let clipKinds = ["文本", "链接", "邮件", "文件", "图片", "颜色"]
   static let pin = "置顶"
   static let unpin = "取消置顶"
   static let recent = "最近复制"
@@ -118,6 +133,8 @@ extension Strings {
   static let recognition = "识别模式"
   static let saveImage = "存储为…"
   static let copyPNG = "拷贝为 PNG"
+  static let copyQR = "识别并拷贝二维码内容"
+  static let noQR = "没有识别到可读取的二维码"
   static let copyText = "拷贝图中文字"
   static let noText = "未识别到文字"
 }
@@ -132,6 +149,10 @@ extension Strings {
   static let gap = "窗口间距"
   static let animate = "短动画"
   static let noDisplay = "未检测到其他显示器"
+  static let positionHint = "主屏左上角为原点，向右和向下为正，单位为点。"
+  static let sizeHint = "输入宽度和高度，单位为点。"
+  static let dimensions = ["宽度", "高度"]
+  static let applyFrame = "应用"
   static let windowCommands = [
     ("左半屏", "Left Half"), ("右半屏", "Right Half"), ("上半屏", "Top Half"), ("下半屏", "Bottom Half"),
     ("最大化", "Maximize"), ("居中", "Center"), ("恢复", "Restore"),
@@ -140,5 +161,9 @@ extension Strings {
     ("左上四分之一", "Top Left Quarter"), ("右上四分之一", "Top Right Quarter"),
     ("左下四分之一", "Bottom Left Quarter"), ("右下四分之一", "Bottom Right Quarter"),
     ("切换全屏", "Toggle Full Screen"), ("移到上一个显示器", "Previous Display"), ("移到下一个显示器", "Next Display"),
+    ("左上六分之一", "Top Left Sixth"), ("中上六分之一", "Top Center Sixth"), ("右上六分之一", "Top Right Sixth"),
+    ("左下六分之一", "Bottom Left Sixth"), ("中下六分之一", "Bottom Center Sixth"), ("右下六分之一", "Bottom Right Sixth"),
+    ("合理尺寸", "Reasonable Size"), ("移动窗口…", "Move Window"), ("调整大小…", "Resize Window"),
+    ("最小化当前显示器所有窗口", "Minimize All Windows"),
   ]
 }

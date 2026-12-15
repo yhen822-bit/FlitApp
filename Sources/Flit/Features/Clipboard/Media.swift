@@ -70,6 +70,13 @@ enum Media {
     return result as Data
   }
 
+  static func qrCodes(_ data: Data) throws -> String {
+    let request = VNDetectBarcodesRequest()
+    request.symbologies = [.qr]
+    try VNImageRequestHandler(data: data, options: [:]).perform([request])
+    return request.results?.compactMap(\.payloadStringValue).joined(separator: "\n") ?? ""
+  }
+
   static func recognize(_ data: Data, accurate: Bool) throws -> String {
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = accurate ? .accurate : .fast
@@ -176,10 +183,12 @@ extension Clipboard {
           throw HistoryError.removed
         }
         let accurate = config.accurate
-        if action == .copyText {
-          let text = try await Task.detached { try Media.recognize(data, accurate: accurate) }.value
+        if action == .copyText || action == .copyQR {
+          let text = try await Task.detached {
+            try action == .copyQR ? Media.qrCodes(data) : Media.recognize(data, accurate: accurate)
+          }.value
           guard !text.isEmpty else {
-            Dialog.message(Strings.noText)
+            Dialog.message(action == .copyQR ? Strings.noQR : Strings.noText)
             return
           }
           Board.copy(text)

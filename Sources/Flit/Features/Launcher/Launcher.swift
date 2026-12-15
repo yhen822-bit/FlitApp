@@ -246,8 +246,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         } ?? [target]
       results.rows = query.isEmpty ? menu : Fuzzy.search(menu, query: query)
     } else if query.isEmpty {
-      results.rows =
-        state.catalog.favorites + commands
+      results.rows = compact ? [] : state.catalog.favorites + commands
     } else {
       let links = state.links.rows
       let work = Task.detached(priority: .userInitiated) {
@@ -269,15 +268,25 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     layout()
   }
 
+  private var compact: Bool {
+    Preferences.current.bool(forKey: "compact") && !results.history && !results.actionMode
+      && parameters == nil && renaming == nil
+      && search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
   private func layout() {
     let width = min(anchor.width - 20, 680)
     let visibleRows = results.rows.prefix(9)
     let groupCount = Set(visibleRows.map(\.group)).count
     let ideal = 112 + 44 * visibleRows.count + 24 * groupCount
-    let height = min(
-      anchor.height - 20, 480, results.preview == nil ? max(180, CGFloat(ideal)) : 480)
+    list.isHidden = compact
+    let height =
+      list.isHidden
+      ? 60
+      : min(
+        anchor.height - 20, 480, results.preview == nil ? max(180, CGFloat(ideal)) : 480)
     let top = min(anchor.maxY - 10, anchor.midY + min(270, anchor.height * 0.37))
-    let y = max(anchor.minY + 10, top - height)
+    let y = round(max(anchor.minY + 10, top - height))
     panel.setFrame(
       NSRect(x: anchor.midX - width / 2, y: y, width: width, height: height).integral, display: true
     )
@@ -407,7 +416,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 }
 
 extension Launcher {
-  func checkInput() {
+  func checkInput() async {
     toggle()
     precondition(visible && search.currentEditor() != nil, "Missing field editor")
     func key(_ code: Int, _ characters: String) {
@@ -439,6 +448,20 @@ extension Launcher {
     key(kVK_Escape, "\u{1B}")
     precondition(!visible, "Second Esc")
     print("PASS: first character and two-stage Escape")
+    let preferences = Preferences.current
+    preferences.set(true, forKey: "compact")
+    defer { preferences.removeObject(forKey: "compact") }
+    toggle()
+    precondition(list.isHidden && results.rows.isEmpty && panel.frame.height == 60)
+    key(kVK_Return, "\r")
+    precondition(visible)
+    key(kVK_ANSI_S, "s")
+    for _ in 0..<100 where list.isHidden { try? await Task.sleep(for: .milliseconds(10)) }
+    precondition(!list.isHidden && panel.frame.height > 60 && !results.rows.isEmpty)
+    key(kVK_Escape, "\u{1B}")
+    precondition(list.isHidden && results.rows.isEmpty)
+    hide()
+    print("PASS: compact launcher collapse, expand and clear")
   }
 }
 
@@ -496,11 +519,30 @@ extension Launcher {
       return
     }
     do {
-      let url = try session.template.url(values: session.values)
-      hide()
+      var text: String?
+      if session.template.usesClipboard {
+        let count = Board.current.changeCount
+        let excluded = state.clipboard.config.excludes(
+          NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+        hide()
+        guard
+          Dialog.confirm(
+            Strings.useClipboard,
+            detail: Strings.clipboardWarning + "\n\n" + session.item.link + "\n"
+              + (session.item.openWith ?? ""))
+        else { return }
+        guard !excluded, let value = Board.linkText(Board.current, expected: count) else {
+          Dialog.message(Strings.clipboardUnavailable)
+          return
+        }
+        text = value
+      }
+      let url = try session.template.url(values: session.values, clipboard: text)
+      if visible { hide() }
       state.links.open(url, with: session.item.openWith, choose: session.choose)
     } catch {
       NSSound.beep()
+      if !visible { Dialog.message(Strings.invalidLink) }
       search.placeholderString = Strings.invalidLink
     }
   }
@@ -576,6 +618,7 @@ extension Launcher {
             subtitle: clip.truncated ? Strings.truncated : clip.kind.title,
             symbol: clip.kind.symbol,
             group: clip.pinned ? Strings.pin : Strings.recent)
+          if clip.kind == .color { row.rgba = Clip.rgba(clip.text) }
           row.clipImage = clip.kind == .image
           row.iconPath = clip.paths.first
           if clip.kind == .files {
@@ -651,7 +694,7 @@ extension Launcher {
 
   private func clipAction(_ action: ClipAction, _ clip: Clip) {
     let token = generation
-    if [.openFiles, .reveal, .saveImage, .copyPNG, .copyText].contains(action) {
+    if [.openFiles, .reveal, .saveImage, .copyPNG, .copyText, .copyQR].contains(action) {
       hide()
       state.clipboard.media(action, clip: clip)
       return

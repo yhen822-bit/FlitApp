@@ -17,6 +17,7 @@ final class AppState {
 
 struct SettingsView: View {
   let state: AppState
+  @AppStorage("compact") var compact = false
   @AppStorage("edge") var edge = 0
   @AppStorage("gap") var gap = 0
   @AppStorage("animate") var animate = false
@@ -26,6 +27,8 @@ struct SettingsView: View {
     TabView {
       Form {
         Section(Strings.launcher) {
+          LoginItemControl()
+          Toggle(Strings.compact, isOn: $compact)
           Picker(Strings.screen, selection: $screen) {
             ForEach(Strings.screens.indices, id: \.self) { Text(Strings.screens[$0]).tag($0) }
           }

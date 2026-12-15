@@ -84,3 +84,18 @@ import Testing
   #expect(builtIn.target(.left, original: .zero) == CGRect(x: 0, y: 33, width: 756, height: 888))
   #expect(builtIn.target(.bottom, original: .zero)?.maxY == 921)
 }
+
+@Test func sixthsAndExactFrames() throws {
+  let bounds = CGRect(x: -3000, y: -2000, width: 3000, height: 2000)
+  let area = ScreenArea(frame: bounds, visible: bounds)
+  let cmds: [WindowCommand] = [.sixthTL, .sixthTC, .sixthTR, .sixthBL, .sixthBC, .sixthBR]
+  let cells = try cmds.map { try #require(area.target($0, original: .zero, edge: 10, gap: 8)) }
+  #expect(cells[0].minX == -2990 && cells[0].minY == -1990)
+  #expect(cells[5].maxX == -10 && cells[5].maxY == -10)
+  for i in 0..<3 { #expect(cells[i].maxY + 8 == cells[i + 3].minY) }
+  for i in [0, 1, 3, 4] { #expect(cells[i].maxX + 8 == cells[i + 1].minX) }
+  #expect(area.target(.reasonable, original: bounds)?.size == CGSize(width: 1025, height: 900))
+  #expect(WindowCommand.moveExact.exactFrame(["-500", "20"], original: bounds)?.minX == -500)
+  #expect(WindowCommand.resizeExact.exactFrame(["0", "40"], original: bounds) == nil)
+  #expect(WindowCommand.resizeExact.exactFrame(["640", "480"], original: bounds)?.width == 640)
+}

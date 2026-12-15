@@ -12,8 +12,10 @@ struct Template: Sendable {
   private enum Part: Sendable {
     case literal(String)
     case argument(Int)
+    case clipboard
   }
 
+  private(set) var usesClipboard = false
   private var parts: [Part] = []
   private(set) var arguments: [Argument] = []
   private let local: Bool
@@ -40,6 +42,13 @@ struct Template: Sendable {
       prefix += literal
       literal = ""
       if !local { try Self.checkPosition(prefix) }
+      if remaining.hasPrefix("{clipboard}") {
+        remaining.removeFirst("{clipboard}".count)
+        usesClipboard = true
+        parts.append(.clipboard)
+        prefix += "x"
+        continue
+      }
       let arg = try Self.parse(&remaining)
       if let existing = arguments.firstIndex(where: { $0.name == arg.name }) {
         guard arg == arguments[existing] || (arg.initial == nil && arg.options.isEmpty) else {
@@ -54,7 +63,7 @@ struct Template: Sendable {
       prefix += "x"
     }
     parts.append(.literal(literal))
-    _ = try url(values: arguments.map { $0.options.first ?? "x" })
+    _ = try url(values: arguments.map { $0.options.first ?? "x" }, clipboard: "x")
   }
 
   private static func checkPosition(_ prefix: String) throws {
@@ -134,23 +143,30 @@ struct Template: Sendable {
     return result
   }
 
-  func url(values: [String]) throws -> URL {
+  func url(values: [String], clipboard: String? = nil) throws -> URL {
     var text = ""
     for part in parts {
+      let value: String
       switch part {
-      case .literal(let value): text += value
+      case .literal(let literal):
+        text += literal
+        continue
+      case .clipboard:
+        guard let clipboard, !clipboard.isEmpty else { throw LinkError.missing }
+        value = clipboard
       case .argument(let i):
         let arg = arguments[i]
         let raw = values.indices.contains(i) ? values[i] : ""
-        guard let value = raw.isEmpty ? arg.initial : raw else { throw LinkError.missing }
+        guard let argument = raw.isEmpty ? arg.initial : raw else { throw LinkError.missing }
+        value = argument
         guard arg.options.isEmpty || arg.options.contains(value) else { throw LinkError.invalid }
-        if local {
-          text += value
-        } else if let encoded = value.addingPercentEncoding(withAllowedCharacters: Self.safe) {
-          text += encoded
-        } else {
-          throw LinkError.invalid
-        }
+      }
+      if local {
+        text += value
+      } else if let encoded = value.addingPercentEncoding(withAllowedCharacters: Self.safe) {
+        text += encoded
+      } else {
+        throw LinkError.invalid
       }
     }
     if local { return URL(fileURLWithPath: (text as NSString).expandingTildeInPath) }

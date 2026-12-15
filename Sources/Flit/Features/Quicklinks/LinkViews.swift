@@ -12,11 +12,19 @@ struct LinkForm: View {
         TextField(Strings.name, text: $item.name)
         TextField(Strings.template, text: $item.link)
         Button(Strings.pasteLink) {
-          if let text = Board.current.string(forType: .string) { item.link = text }
+          if let text = Board.linkText(Board.current, expected: Board.current.changeCount) {
+            item.link = text
+          } else {
+            error = Strings.clipboardUnavailable
+          }
         }
-        if let template = try? Template(item.link), !template.arguments.isEmpty {
+        if let template = try? Template(item.link),
+          !template.arguments.isEmpty || template.usesClipboard
+        {
           LabeledContent(
-            Strings.arguments, value: template.arguments.map(\.name).joined(separator: " · "))
+            Strings.arguments,
+            value: (template.arguments.map(\.name)
+              + (template.usesClipboard ? ["{clipboard}"] : [])).joined(separator: " · "))
         }
         Text(#"https://example.org/?q={argument name="关键词"}"#)
           .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)

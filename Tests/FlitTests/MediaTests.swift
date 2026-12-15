@@ -81,3 +81,57 @@ import Testing
     #expect(result.contains("SAMPLE TEXT"))
   }
 }
+
+@Test @MainActor func colorRoundTripAndProtectedLink() throws {
+  #expect(Clip.rgba("#aBc") == 0xAABB_CCFF)
+  #expect(Clip.rgba("#1234") == 0x1122_3344)
+  #expect(Clip.classify("#XYZ") == .text)
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  #expect(board.writeObjects([NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 0.5)]))
+  let payload = try #require(Board.snapshot(board))
+  #expect(payload.text == "#FF000080")
+  #expect(Clip.classify(payload.text) == .color)
+  #expect(Board.write(payload, board: board) != nil)
+  #expect(NSColor(from: board) != nil)
+  let native = try #require(payload.items.first?[NSPasteboard.PasteboardType.color.rawValue])
+  let mixed = NSPasteboardItem()
+  mixed.setData(native, forType: .color)
+  mixed.setString("original", forType: .string)
+  mixed.setData(Data("fixture".utf8), forType: .rtf)
+  board.clearContents()
+  #expect(board.writeObjects([mixed]))
+  let snapshot = try #require(Board.snapshot(board))
+  #expect(snapshot.text == "#FF000080")
+  #expect(snapshot.items[0][NSPasteboard.PasteboardType.rtf.rawValue] == Data("fixture".utf8))
+  #expect(Board.write(snapshot, board: board) != nil)
+  #expect(board.string(forType: .string) == "original")
+  #expect(Board.snapshot(board, limit: native.count)?.truncated == true)
+  let second = NSPasteboardItem()
+  second.setString("next", forType: .string)
+  let first = NSPasteboardItem()
+  first.setData(native, forType: .color)
+  board.clearContents()
+  #expect(board.writeObjects([first, second]))
+  let multiple = try #require(Board.snapshot(board))
+  #expect(multiple.items.count == 2)
+  #expect(multiple.items.first?[NSPasteboard.PasteboardType.color.rawValue] == native)
+  let count = board.changeCount
+  board.clearContents()
+  let secret = NSPasteboardItem()
+  secret.setString("fixture", forType: .string)
+  secret.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+  board.writeObjects([secret])
+  #expect(Board.linkText(board, expected: count) == nil)
+  #expect(Board.linkText(board, expected: board.changeCount) == nil)
+}
+
+@Test func qrFixture() throws {
+  let generator = try #require(CIFilter(name: "CIQRCodeGenerator"))
+  generator.setValue(Data("flit-qr-fixture".utf8), forKey: "inputMessage")
+  let image = try #require(generator.outputImage).transformed(by: .init(scaleX: 12, y: 12))
+  let png = try #require(
+    CIContext().pngRepresentation(
+      of: image, format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB()))
+  #expect(try Media.qrCodes(png) == "flit-qr-fixture")
+}

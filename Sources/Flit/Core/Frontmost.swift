@@ -58,7 +58,9 @@ final class Frontmost {
     return nil
   }
 
-  func frame() -> CGRect? {
+  func frame() -> CGRect? { Self.frame(of: element) }
+
+  static func frame(of element: AXUIElement) -> CGRect? {
     var point = CGPoint.zero
     var size = CGSize.zero
     var positionValue: CFTypeRef?

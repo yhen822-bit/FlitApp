@@ -86,3 +86,16 @@ import Testing
   let restored = try await reopened.load(Quicklink.self, scope: "links")
   #expect(restored == [original.id: original])
 }
+
+@Test func clipboardPlaceholder() throws {
+  let link = try Template(#"https://example.org/{clipboard}?a={argument name="q"}&b={clipboard}"#)
+  #expect(link.usesClipboard && link.arguments.count == 1)
+  let url = try link.url(values: ["x"], clipboard: "中&/%")
+  #expect(url.absoluteString == "https://example.org/%E4%B8%AD%26%2F%25?a=x&b=%E4%B8%AD%26%2F%25")
+  #expect(throws: LinkError.self) { try link.url(values: ["x"]) }
+  #expect(throws: LinkError.self) { try Template("https://{clipboard}/") }
+  #expect(try !Template("~/{{clipboard}}").usesClipboard)
+  #expect(
+    try Template("~/Documents/{clipboard}").url(values: [], clipboard: "a b").path.hasSuffix("/a b")
+  )
+}

@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 enum ClipKind: String, Codable, CaseIterable, Sendable {
-  case text, link, email, files, image
+  case text, link, email, files, image, color
   var title: String { Strings.clipKinds[Self.allCases.firstIndex(of: self)!] }
   var symbol: String {
     switch self {
@@ -11,6 +11,7 @@ enum ClipKind: String, Codable, CaseIterable, Sendable {
     case .email: "envelope"
     case .files: "doc.on.doc"
     case .image: "photo"
+    case .color: "paintpalette"
     }
   }
 }
@@ -28,8 +29,20 @@ struct Clip: Codable, Identifiable, Sendable, Equatable {
   var scanned: Bool?
   var paths: [String] = []
 
+  static func rgba(_ text: String) -> UInt32? {
+    let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard value.first == "#", [4, 5, 7, 9].contains(value.utf8.count),
+      value.dropFirst().allSatisfy({ $0.isASCII && $0.isHexDigit })
+    else { return nil }
+    var hex = String(value.dropFirst())
+    if hex.count <= 4 { hex = hex.map { String(repeating: String($0), count: 2) }.joined() }
+    if hex.count == 6 { hex += "FF" }
+    return UInt32(hex, radix: 16)
+  }
+
   static func classify(_ text: String) -> ClipKind {
     let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if rgba(value) != nil { return .color }
     if value.range(of: #"^[^\s@]+@[^\s@]+\.[^\s@]+$"#, options: .regularExpression) != nil {
       return .email
     }
@@ -196,13 +209,13 @@ extension Storage {
 
 enum ClipAction: String, CaseIterable {
   case paste, copy, plain, rename, pin, delete, clear
-  case openFiles, reveal, saveImage, copyPNG, copyText
+  case openFiles, reveal, saveImage, copyPNG, copyText, copyQR
 
   static func available(_ clip: Clip) -> [ClipAction] {
     var actions: [ClipAction] = [.paste, .copy]
     switch clip.kind {
     case .files: actions += [.openFiles, .reveal]
-    case .image: actions += [.saveImage, .copyPNG, .copyText]
+    case .image: actions += [.saveImage, .copyPNG, .copyText, .copyQR]
     default: actions.append(.plain)
     }
     return actions + [.rename, .pin, .delete, .clear]
@@ -216,6 +229,7 @@ enum ClipAction: String, CaseIterable {
     case .reveal: (title, shortcut) = (AppAction.reveal.title, "")
     case .saveImage: (title, shortcut) = (Strings.saveImage, "")
     case .copyPNG: (title, shortcut) = (Strings.copyPNG, "")
+    case .copyQR: (title, shortcut) = (Strings.copyQR, "")
     case .copyText: (title, shortcut) = (Strings.copyText, "")
     case .paste: (title, shortcut) = (Strings.paste, "↵")
     case .copy: (title, shortcut) = (Strings.copy, "⌘↵")

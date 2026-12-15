@@ -95,3 +95,34 @@ import Testing
   #expect(keys.error == nil && keys.unavailable.isEmpty)
   #expect(keys.values == ["launcher": .launcher])
 }
+
+@Test @MainActor func loginItemReflectsSystemStatus() {
+  var approved = false
+  var requested = false
+  var denied = false
+  let model = LoginItem(read: {
+    requested ? (approved ? .enabled : .requiresApproval) : .notRegistered
+  }, write: { value in
+    if denied { throw CocoaError(.fileWriteNoPermission) }
+    requested = value
+  })
+  #expect(!model.requested)
+  model.set(true)
+  #expect(model.requested && model.status == .requiresApproval)
+  approved = true
+  model.refresh()
+  #expect(model.status == .enabled)
+  denied = true
+  model.set(false)
+  #expect(model.failed && model.requested)
+  denied = false
+  model.set(false)
+  #expect(!model.failed && !model.requested)
+}
+
+@Test @MainActor func unconfiguredLoginItem() {
+  let model = LoginItem(read: { .notFound }, write: { _ in })
+  #expect(!model.requested && !model.failed)
+  model.set(true)
+  #expect(!model.requested && model.failed)
+}

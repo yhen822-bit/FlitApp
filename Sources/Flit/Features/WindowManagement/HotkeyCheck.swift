@@ -66,10 +66,23 @@ extension Launcher {
     let sequence: [WindowCommand] = [
       .left, .restore, .center, .maxHeight, .maxWidth, .top, .bottom, .right,
       .topLeft, .topRight, .bottomLeft, .bottomRight, .thirdLeft, .thirdMiddle, .thirdRight,
-      .maximize,
-      .next, .left, .right, .previous, .fullScreen, .fullScreen,
+      .sixthTL, .sixthTC, .sixthTR, .sixthBL, .sixthBC, .sixthBR,
+      .reasonable, .moveExact, .resizeExact, .maximize,
+      .next, .left, .right, .previous, .fullScreen, .fullScreen, .minimizeAll,
     ]
     guard Set(sequence) == Set(WindowCommand.allCases) else { return }
+    let input: (WindowCommand, CGRect) -> CGRect = { command, frame in
+      var result = frame
+      if command == .moveExact {
+        result.origin.x += 22
+        result.origin.y += 18
+      } else {
+        result.size = CGSize(width: 604, height: 388)
+      }
+      return result
+    }
+    windowActions.fixtureInput = input
+    defer { windowActions.fixtureInput = nil }
     let defaults = Preferences.current
     defaults.set(1, forKey: "screen")
     defaults.set(8, forKey: "edge")
@@ -86,6 +99,7 @@ extension Launcher {
       }
       let expected: CGRect?
       switch command {
+      case .moveExact, .resizeExact: expected = input(command, before)
       case .restore: expected = previous
       case .previous, .next:
         let offset = command == .next ? 1 : screens.count - 1
@@ -103,6 +117,17 @@ extension Launcher {
       else {
         print("FAIL: missing hotkey \(command.id)")
         return
+      }
+      if command == .minimizeAll {
+        try await Task.sleep(for: .seconds(1))
+        guard await target.fixtureMinimized(),
+          CarbonRegistry.shared.identifier(for: command.id) == nil
+        else {
+          print("FAIL: minimize fixture")
+          return
+        }
+        print("PASS: hotkey \(command.id)")
+        continue
       }
       if command == .fullScreen {
         try await Task.sleep(for: .seconds(2))
@@ -171,5 +196,13 @@ extension Launcher {
     }
     // The next window hotkey must act on the captured window and dismiss the panel.
     return true
+  }
+}
+
+extension WindowTarget {
+  func fixtureMinimized() -> Bool {
+    var value: CFTypeRef?
+    AXUIElementCopyAttributeValue(element, kAXMinimizedAttribute as CFString, &value)
+    return value as? Bool == true
   }
 }

@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           print(
             "Displays: \(NSScreen.screens.count), Accessibility: \(AXIsProcessTrusted()), Post events: \(CGPreflightPostEventAccess())"
           )
-          launcher.checkInput()
+          await launcher.checkInput()
           _ = launcher.windowActions.validateScreens()
           if let i = CommandLine.arguments.firstIndex(of: "--check-windows"),
             CommandLine.arguments.indices.contains(i + 1)

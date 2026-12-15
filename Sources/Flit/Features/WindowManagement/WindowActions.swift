@@ -36,7 +36,9 @@ extension WindowTarget {
   }
 
   private static var active = Set<AXUIElement>()
-  func apply(_ command: WindowCommand, screens: [ScreenArea], options: WindowOptions) async
+  func apply(
+    _ command: WindowCommand, screens: [ScreenArea], options: WindowOptions, exact: CGRect? = nil
+  ) async
     -> String?
   {
     guard Self.active.insert(element).inserted else { return Strings.unsupported }
@@ -57,7 +59,14 @@ extension WindowTarget {
     }
     if value as? Bool == true { return Strings.unsupported }
     let target: CGRect
-    if command == .restore {
+    if command == .moveExact || command == .resizeExact {
+      guard let exact,
+        screens.contains(where: {
+          $0.visible.intersects(CGRect(x: exact.midX - 12, y: exact.minY, width: 24, height: 22))
+        })
+      else { return Strings.unsupported }
+      target = exact
+    } else if command == .restore {
       guard let saved = Self.undo.frames[element] else { return Strings.noUndo }
       target = saved
     } else if command == .next || command == .previous {
@@ -114,6 +123,7 @@ extension WindowTarget {
 @MainActor
 final class WindowActions {
   var restrictedTo: pid_t?
+  var fixtureInput: ((WindowCommand, CGRect) -> CGRect)?
   private(set) var hud: NSPanel?
   private var dismiss: Task<Void, Never>?
 
@@ -141,13 +151,43 @@ final class WindowActions {
         notify(Strings.missingWindow)
         return
       }
+      if command == .minimizeAll {
+        guard await window.stillFocused(), let frame = await window.frame(),
+          let screen = ScreenArea.best(screens, for: frame)
+        else {
+          notify(Strings.missingWindow)
+          return
+        }
+        let pids = NSWorkspace.shared.runningApplications.filter {
+          $0 != .current && !$0.isTerminated
+            && (restrictedTo == nil || $0.processIdentifier == restrictedTo)
+        }.map(\.processIdentifier)
+        let count = await WindowTarget.minimize(pids, screens: screens, index: screen)
+        if count == 0 { notify(Strings.unsupported) }
+        return
+      }
+      var exact: CGRect?
+      if command == .moveExact || command == .resizeExact {
+        guard let before = await window.frame() else {
+          notify(Strings.missingWindow)
+          return
+        }
+        if restrictedTo != nil, let fixtureInput {
+          exact = fixtureInput(command, before)
+        } else {
+          exact = prompt(command, before: before)
+          if NSApp.isActive && !target.isTerminated { target.activate() }
+        }
+        guard exact != nil, !target.isTerminated, target.isActive || NSApp.isActive else { return }
+      }
       let defaults = Preferences.current
       let options = WindowOptions(
         edge: CGFloat(defaults.integer(forKey: "edge")),
         gap: CGFloat(defaults.integer(forKey: "gap")),
         animate: defaults.bool(forKey: "animate")
           && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-      if let problem = await window.apply(command, screens: screens, options: options) {
+      if let problem = await window.apply(command, screens: screens, options: options, exact: exact)
+      {
         notify(problem)
       }
     }

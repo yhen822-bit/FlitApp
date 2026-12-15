@@ -11,6 +11,7 @@ struct ResultRow: Identifiable, Sendable {
   var sortIndex: Int?
   var alias: String?
   var site: URL?
+  var rgba: UInt32?
   var clipImage = false
   var windowCommand: WindowCommand?
   static let settings = ResultRow(
@@ -67,7 +68,10 @@ struct ResultsView: View {
     VStack(spacing: 0) {
       Divider()
       if let clip = model.preview {
-        if let store = model.storage, clip.kind == .image {
+        if clip.kind == .color, let rgba = Clip.rgba(clip.text) {
+          swatch(rgba).padding()
+          Text(clip.text).monospaced().textSelection(.enabled).padding(.bottom)
+        } else if let store = model.storage, clip.kind == .image {
           ClipImage(store: store, id: clip.id, large: true).padding()
         } else {
           ScrollView {
@@ -136,10 +140,21 @@ struct ResultsView: View {
     }
   }
 
+  private func swatch(_ rgba: UInt32) -> some View {
+    func channel(_ shift: Int) -> Double { Double((rgba >> shift) & 255) / 255 }
+    return RoundedRectangle(cornerRadius: 6)
+      .fill(
+        Color(.sRGB, red: channel(24), green: channel(16), blue: channel(8), opacity: channel(0))
+      )
+      .overlay(RoundedRectangle(cornerRadius: 6).stroke(.secondary))
+  }
+
   private func row(_ item: ResultRow, selected: Bool) -> some View {
     HStack(spacing: 12) {
       if let command = item.windowCommand {
         WindowGlyph(command: command).frame(width: 28, height: 22)
+      } else if let rgba = item.rgba {
+        swatch(rgba).frame(width: 28, height: 28)
       } else if item.clipImage, let store = model.storage {
         ClipImage(store: store, id: item.id, large: false).frame(width: 32, height: 32)
       } else if let url = item.site {
@@ -177,6 +192,8 @@ private struct WindowGlyph: View {
   }
   var symbol: String {
     switch command {
+    case .minimizeAll: "minus.rectangle"
+    case .moveExact: "arrow.up.and.down.and.arrow.left.and.right"
     case .previous: "arrow.left.to.line"
     case .next: "arrow.right.to.line"
     case .restore: "arrow.uturn.backward"
