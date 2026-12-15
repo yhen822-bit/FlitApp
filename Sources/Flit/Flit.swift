@@ -198,9 +198,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       let window = NSWindow(
         contentViewController: NSHostingController(
           rootView: SettingsView(state: state).defaultAppStorage(Preferences.current)))
-      window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+      window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+      window.isOpaque = false
+      window.backgroundColor = .clear
       window.titlebarAppearsTransparent = true
-      window.setContentSize(NSSize(width: 812, height: 604))
+      window.setContentSize(NSSize(width: 812, height: 636))
 
       window.title = Strings.settingsTitle
       window.isReleasedWhenClosed = false

@@ -70,6 +70,11 @@ final class Results {
 struct ResultsView: View {
   let model: Results
   @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
+  @Environment(\.colorScheme) private var scheme
+  private var detailInk: Color {
+    if contrast == .increased { return .primary }
+    return .primary.opacity(scheme == .dark ? 0.88 : 0.78)
+  }
   @Environment(\.colorSchemeContrast) private var contrast
   @State private var hovering: Int?
 
@@ -108,7 +113,7 @@ struct ResultsView: View {
                 Text(model.actionMode ? model.targetTitle : snapshot[i].group).font(
                   .system(size: 12, weight: .semibold)
                 )
-                .foregroundStyle(.secondary).lineLimit(1)
+                .foregroundStyle(detailInk).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14).frame(height: PanelMetrics.section)
               }
@@ -134,7 +139,7 @@ struct ResultsView: View {
         Spacer()
         Text(clip.date, style: .date)
         Text(clip.date, style: .time)
-      }.foregroundStyle(.secondary)
+      }.foregroundStyle(detailInk)
       if clip.kind == .color, let rgba = Clip.rgba(clip.text) {
         swatch(rgba)
         Text(clip.text).monospaced().textSelection(.enabled)
@@ -210,7 +215,7 @@ struct ResultsView: View {
           }.foregroundStyle(.primary)
         }.buttonStyle(.plain)
       }
-    }.font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+    }.font(.system(size: 12, weight: .medium)).foregroundStyle(detailInk)
       .padding(.horizontal, 21).frame(height: PanelMetrics.footer - 1)
   }
 
@@ -237,7 +242,7 @@ struct ResultsView: View {
       Image(nsImage: AppIcons.icon(path)).resizable().frame(width: 34, height: 34)
     } else if model.actionMode || model.enteringParameter {
       Image(systemName: item.symbol).font(.system(size: 17, weight: .medium))
-        .foregroundStyle(.secondary)
+        .foregroundStyle(detailInk)
     } else {
       SymbolTile(
         symbol: item.symbol,
@@ -257,14 +262,14 @@ struct ResultsView: View {
       Spacer(minLength: 8)
       if let alias = item.alias, !alias.isEmpty { KeyCap(alias) }
       if let date = item.copiedAt {
-        Text(date, style: .time).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        Text(date, style: .time).font(.caption).foregroundStyle(detailInk).lineLimit(1)
       }
       if model.actionMode && model.history && !item.subtitle.isEmpty {
         KeyCap(item.subtitle)
       } else if !model.actionMode && !item.subtitle.isEmpty
         && (!item.id.hasPrefix("app:") || selected || hovering == index)
       {
-        Text(item.subtitle).foregroundStyle(.secondary).font(.system(size: 12))
+        Text(item.subtitle).foregroundStyle(detailInk).font(.system(size: 12))
           .lineLimit(1).truncationMode(.middle).frame(maxWidth: 190, alignment: .trailing)
       }
       if selected && differentiate { Image(systemName: "checkmark") }
@@ -301,7 +306,7 @@ private struct WindowGlyph: View {
     let area = ScreenArea(frame: bounds, visible: bounds)
     if let fill = area.target(command, original: bounds.insetBy(dx: 5, dy: 4)) {
       ZStack(alignment: .topLeading) {
-        RoundedRectangle(cornerRadius: 4).strokeBorder(.secondary, lineWidth: 1.5)
+        RoundedRectangle(cornerRadius: 4).strokeBorder(.primary.opacity(0.64), lineWidth: 1.5)
         RoundedRectangle(cornerRadius: 2).fill(Color.accentColor)
           .frame(width: fill.width, height: fill.height).offset(x: fill.minX + 2, y: fill.minY + 2)
       }

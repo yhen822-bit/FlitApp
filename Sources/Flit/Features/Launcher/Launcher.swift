@@ -29,21 +29,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     backing: .buffered, defer: false)
   private let backdrop = NSView()
   private let settingsButton = NSButton()
-  private let material: NSView = {
-    if #available(macOS 26, *) {
-      let glass = NSGlassEffectView()
-      glass.style = .regular
-      glass.cornerRadius = PanelMetrics.radius
-      return glass
-    }
-    let effect = NSVisualEffectView()
-    effect.material = .popover
-    effect.blendingMode = .behindWindow
-    effect.state = .active
-    return effect
-  }()
+  private let material = FrostedSurface(.launcher)
   private let solidBackground = NSBox()
-  private let sheen = PanelSheen()
   private let magnifier = NSImageView()
   private lazy var list = NSHostingView(rootView: ResultsView(model: results))
   private var anchor: CGRect = .zero
@@ -75,9 +62,6 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     material.frame = backdrop.bounds
     material.autoresizingMask = [.width, .height]
     backdrop.addSubview(material)
-    sheen.frame = backdrop.bounds
-    sheen.autoresizingMask = [.width, .height]
-    backdrop.addSubview(sheen)
     solidBackground.boxType = .custom
     solidBackground.borderWidth = 0
     solidBackground.fillColor = .windowBackgroundColor
@@ -185,7 +169,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
   private func applyDisplayOptions(reduceMotion: Bool, reduceTransparency: Bool, opening: Bool) {
     material.isHidden = reduceTransparency
-    sheen.isHidden = reduceTransparency
+    material.increasedContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     solidBackground.isHidden = !reduceTransparency
     if reduceMotion {
       backdrop.layer?.removeAnimation(forKey: "show")

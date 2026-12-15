@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 
 @testable import Flit
@@ -139,4 +139,25 @@ import Testing
   #expect(
     PanelMetrics.height(groups: ["a", "b"], preview: false, available: 800) == chrome + 2
       * (PanelMetrics.section + PanelMetrics.row))
+}
+
+@Test @MainActor func glassSurfaces() {
+  for surface in [GlassSurface.launcher, .settings] {
+    let background = FrostedSurface(surface)
+    background.setFrameSize(NSSize(width: 680, height: 420))
+    #expect(background.hitTest(NSPoint(x: 30, y: 30)) == nil)
+    #expect(background.subviews.allSatisfy { $0.frame == background.bounds })
+    if #available(macOS 26, *) {
+      let lens = background.subviews.compactMap { $0 as? NSGlassEffectView }.first
+      #expect(lens?.style == .clear)
+      #expect(lens?.cornerRadius == surface.radius)
+    } else {
+      #expect(
+        background.subviews.contains { ($0 as? NSVisualEffectView)?.blendingMode == .behindWindow })
+    }
+    for dark in [false, true] {
+      let normal = surface.tintOpacity(dark: dark, increasedContrast: false)
+      #expect(normal < surface.tintOpacity(dark: dark, increasedContrast: true))
+    }
+  }
 }

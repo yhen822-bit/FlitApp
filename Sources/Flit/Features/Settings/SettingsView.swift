@@ -62,11 +62,10 @@ struct SettingsView: View {
     }
     .padding(10)
     .background {
-      if !opaque {
-        LinearGradient(
-          colors: [Color.cyan.opacity(0.12), Color.indigo.opacity(0.07), .clear],
-          startPoint: .topLeading, endPoint: .bottomTrailing
-        ).ignoresSafeArea()
+      if opaque {
+        Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
+      } else {
+        SettingsBackdrop().ignoresSafeArea().allowsHitTesting(false)
       }
     }
     .frame(minWidth: 720, idealWidth: 812, minHeight: 480, idealHeight: 604)
@@ -116,7 +115,26 @@ struct SettingsView: View {
         }
       }.font(.caption).foregroundStyle(.secondary).padding(10)
     }.padding(10).frame(width: 191)
-      .flitGlass(radius: 23)
+      .background {
+        let shape = RoundedRectangle(cornerRadius: 23, style: .continuous)
+        if opaque {
+          shape.fill(Color(nsColor: .controlBackgroundColor))
+        } else if #available(macOS 26, *) {
+          shape.fill(.background.opacity(0.12)).glassEffect(.clear, in: shape)
+        } else {
+          shape.fill(.thinMaterial)
+        }
+      }
+      .overlay {
+        if !opaque {
+          RoundedRectangle(cornerRadius: 23).strokeBorder(
+            LinearGradient(
+              colors: [.white.opacity(0.8), .white.opacity(0.12), .white.opacity(0.48)],
+              startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1.2
+          )
+          .allowsHitTesting(false)
+        }
+      }
   }
 
   private var general: some View {
@@ -174,11 +192,12 @@ struct SettingsView: View {
 
   private func permission(_ title: String, _ granted: Bool) -> some View {
     LabeledContent(title) {
-      Label(
-        granted ? Strings.enabled : Strings.disabled,
-        systemImage: granted ? "checkmark.circle.fill" : "minus.circle"
-      )
-      .foregroundStyle(granted ? Color.green : .secondary)
+      Label {
+        Text(granted ? Strings.enabled : Strings.disabled).foregroundStyle(.primary)
+      } icon: {
+        Image(systemName: granted ? "checkmark.circle.fill" : "minus.circle")
+          .foregroundStyle(granted ? Color.green : .secondary)
+      }
     }
   }
 
