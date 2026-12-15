@@ -29,7 +29,10 @@ private func deliver(_ identifier: EventHotKeyID) throws {
   defer { registry.action = previous }
   var delivered: [String] = []
   registry.action = { delivered.append($0) }
-  let bindings = WindowCommand.allCases.map(\.id) + ["launcher", "history"]
+  let bindings =
+    WindowCommand.allCases.map(\.id) + [
+      "launcher", "history", "capture", "app:org.yhen.flit.windowfixture",
+    ]
   let shortcut = Shortcut(
     code: UInt32(kVK_F16),
     modifiers: UInt32(controlKey | optionKey | cmdKey | shiftKey), label: "F16")

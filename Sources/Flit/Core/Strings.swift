@@ -182,3 +182,24 @@ extension Strings {
     ("最小化当前显示器所有窗口", "Minimize All Windows"),
   ]
 }
+
+extension Strings {
+  static let features = "功能"
+  static let startup = "启动"
+  static let appKeyHint = "勾选后可搜索。按快捷键打开或激活应用，再按一次隐藏。"
+  static let missingApp = "未找到应用"
+  static let capture = "截图"
+  static let takeShot = "截取屏幕区域"
+  static let editPNG = "打开 PNG 编辑…"
+  static let captureHint = "拖动选择区域，按空格切换到窗口，按 Esc 取消。截图后可标注、遮挡、拷贝或保存为 PNG。"
+  static let screenAccess = "屏幕与系统录音"
+  static let captureAccess = "请在系统设置中允许 Flit 录制屏幕，然后重新打开 Flit。"
+  static let shotFailed = "无法读取或保存图片"
+  static let screenshotTitle = "Flit 截图"
+  static let tools = ["画笔", "箭头", "矩形", "椭圆", "文字", "马赛克", "遮挡"]
+  static let undoMark = "撤销"
+  static let redoMark = "重做"
+  static let stroke = "粗细"
+  static let ink = "标注颜色"
+  static let typeHere = "输入文字后点击图片放置"
+}

@@ -36,7 +36,17 @@ mkdir -p "$app/Contents/"{MacOS,Resources}
 mkdir -p "$stage/Flit.iconset"
 swift scripts/icon.swift "$stage/Flit.iconset"
 iconutil -c icns "$stage/Flit.iconset" -o "$app/Contents/Resources/Flit.icns"
-install -m 755 "$bin/Flit" "$app/Contents/MacOS/Flit"
+if [[ "${FLIT_UNIVERSAL:-0}" == 1 ]]; then
+  other=x86_64
+  if [[ "$(uname -m)" == x86_64 ]]; then other=arm64; fi
+  args=(--arch "$other" -c release --scratch-path "build/cross-$other")
+  swift build "${args[@]}"
+  cross=$(swift build "${args[@]}" --show-bin-path)
+  lipo -create "$bin/Flit" "$cross/Flit" -output "$app/Contents/MacOS/Flit"
+  chmod 755 "$app/Contents/MacOS/Flit"
+else
+  install -m 755 "$bin/Flit" "$app/Contents/MacOS/Flit"
+fi
 strip -x "$app/Contents/MacOS/Flit"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -47,8 +57,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>Flit</string>
 <key>CFBundleExecutable</key><string>Flit</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>0.2.0</string>
+<key>CFBundleVersion</key><string>6</string>
 <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>

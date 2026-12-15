@@ -206,3 +206,51 @@ extension WindowTarget {
     return value as? Bool == true
   }
 }
+
+extension Launcher {
+  func checkApplicationShortcut(_ url: URL) async throws {
+    let app = IndexedApp(
+      id: "org.yhen.flit.windowfixture", name: "Fixture", version: "1", url: url, terms: [])
+    guard Preferences.testSuite != nil, app.running == nil else { throw HistoryError.removed }
+    state.catalog.apps.append(app)
+    let key = Shortcut(
+      code: UInt32(kVK_F16), modifiers: UInt32(controlKey | optionKey | shiftKey | cmdKey),
+      label: "F16")
+    state.keys.assign(key, to: app.binding)
+    defer {
+      state.keys.assign(nil, to: app.binding)
+      app.running?.terminate()
+    }
+    guard let id = CarbonRegistry.shared.identifier(for: app.binding) else {
+      throw HistoryError.removed
+    }
+    for hide in [false, true, false] {
+      var identifier = id
+      var ref: EventRef?
+      guard
+        CreateEvent(
+          nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed),
+          GetCurrentEventTime(), EventAttributes(kEventAttributeNone), &ref) == noErr,
+        let event = ref
+      else { throw HistoryError.removed }
+      defer { ReleaseEvent(event) }
+      guard
+        SetEventParameter(
+          event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+          MemoryLayout<EventHotKeyID>.size, &identifier) == noErr,
+        SendEventToEventTarget(event, GetApplicationEventTarget()) == noErr
+      else { throw HistoryError.removed }
+      let deadline = ContinuousClock.now + .seconds(5)
+      while ContinuousClock.now < deadline {
+        if let process = app.running, process.isHidden == hide, process.isActive != hide { break }
+        try await Task.sleep(for: .milliseconds(50))
+      }
+      guard let process = app.running, process.isHidden == hide, process.isActive != hide else {
+        print("FAIL: app toggle hidden=\(hide)")
+        throw HistoryError.removed
+      }
+      try await Task.sleep(for: .milliseconds(500))
+    }
+    print("PASS: application shortcut launch, hide and reactivate")
+  }
+}

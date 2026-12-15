@@ -256,7 +256,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
     let candidates = state.catalog.candidates
     let ranking = state.catalog.ranking
-    let commands: [ResultRow] = [.settings, .create, .history] + WindowCommand.allCases.map(\.row)
+    let commands: [ResultRow] =
+      [.settings, .create, .history, .capture] + WindowCommand.allCases.map(\.row)
     if results.actionMode, let target = actionTarget {
       let menu =
         application(target)?.actions ?? link(target).map { item in
@@ -411,7 +412,10 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       let query = results.actionMode ? previousQuery : search.stringValue
       hide()
       state.catalog.perform(action, on: app, query: query)
-    } else if row.id == "settings" {
+    } else if target.id == "capture" {
+      hide()
+      state.shots.start()
+    } else if target.id == "settings" {
       hide()
       openSettings?()
     }
@@ -922,6 +926,53 @@ extension Launcher {
       try await render(settingsWindow.contentView!, name: "settings-" + String(describing: page))
     }
     state.settingsPage = .general
+    let sample = try await Task.detached {
+      let ctx = try ShotImage.bitmap(1280, 720)
+      ctx.setFillColor(CGColor(red: 0.13, green: 0.35, blue: 0.8, alpha: 1))
+      ctx.fill(CGRect(x: 0, y: 0, width: 1280, height: 720))
+      guard let cg = ctx.makeImage() else { throw HistoryError.removed }
+      return try ShotImage(cg)
+    }.value
+    let testWindow = settingsWindow.windowNumber
+    print("Screen access: \(CGPreflightScreenCaptureAccess())")
+    let editor = state.shots.show(sample)
+    try await Task.sleep(for: .milliseconds(350))
+    if CommandLine.arguments.contains("--check-capture") {
+      let events: [NSEvent.EventType] = [
+        .leftMouseDown, .leftMouseDragged, .leftMouseDragged, .leftMouseUp,
+      ]
+      for (index, type) in events.enumerated() {
+        guard
+          let event = NSEvent.mouseEvent(
+            with: type, location: CGPoint(x: 250 + index * 90, y: 220 + index * 40),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: editor.windowNumber,
+            context: nil, eventNumber: index, clickCount: 1, pressure: 1)
+        else { throw HistoryError.removed }
+        editor.sendEvent(event)
+        try await Task.sleep(for: .milliseconds(50))
+      }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    try await render(editor.contentView!, name: "shot-editor")
+    editor.close()
+    if CommandLine.arguments.contains("--check-capture") {
+      guard testWindow > 0,
+        let capture = try await Task.detached(operation: {
+          try Capture.select(testWindow: testWindow)
+        }).value
+      else { throw HistoryError.removed }
+      let data = try await Task.detached {
+        try capture.png([
+          Mark(
+            tool: .arrow, points: [CGPoint(x: 40, y: 30), CGPoint(x: 120, y: 100)],
+            ink: CGColor(red: 1, green: 0, blue: 0, alpha: 1), width: 5)
+        ])
+      }.value
+      try ScreenshotController.copy(data)
+      guard Board.current.data(forType: .png) == data else { throw HistoryError.removed }
+      print("PASS: isolated screenshot, annotate, PNG and copy")
+    }
     state.links.edit(apps: state.catalog.apps)
     try await Task.sleep(for: .milliseconds(350))
     if let editor = NSApp.windows.first(where: { $0.title == Strings.createLink && $0.isVisible }),

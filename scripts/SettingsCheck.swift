@@ -31,8 +31,10 @@ extension AXUIElement {
     return nil
   }
   func press() throws {
-    guard AXUIElementPerformAction(self, kAXPressAction as CFString) == .success else {
-      throw Failure("press")
+    let result = AXUIElementPerformAction(self, kAXPressAction as CFString)
+    if result == .cannotComplete && role == "AXMenuBarItem" { return }
+    guard result == .success else {
+      throw Failure("press \(role) \(label) \(result.rawValue)")
     }
   }
   func waitFor(_ predicate: (AXUIElement) -> Bool) async throws -> AXUIElement {
@@ -84,6 +86,21 @@ enum SettingsCheck {
         throw Failure("Expected a fresh process")
       }
       previousPID = fixture.processIdentifier
+      if pass == 0 {
+        let first = try await app.waitFor { $0.role == "AXWindow" && $0.label == "Flit 设置" }
+        guard let close = first.read(kAXCloseButtonAttribute) else {
+          throw Failure("No close button")
+        }
+        try (close as! AXUIElement).press()
+        try await Task.sleep(for: .milliseconds(350))
+        guard let extras = app.read("AXExtrasMenuBar") else { throw Failure("No status menu") }
+        let status = extras as! AXUIElement
+        let item = try await status.waitFor { $0.role == "AXMenuBarItem" }
+        try item.press()
+        let settings = try await item.waitFor { $0.role == "AXMenuItem" && $0.label == "设置…" }
+        try settings.press()
+        print("PASS: invoked status menu settings through accessibility")
+      }
       let window = try await app.waitFor { $0.role == "AXWindow" && $0.label == "Flit 设置" }
       func tab(_ name: String) async throws {
         let button = try await window.waitFor { $0.role == "AXButton" && $0.label == name }
@@ -93,6 +110,7 @@ enum SettingsCheck {
           window.find({ $0.role == "AXHeading" && $0.label == name }) != nil
         else { throw Failure("Sidebar page not selected") }
       }
+      for name in ["启动器", "剪贴板", "截图", "窗口管理", "通用"] { try await tab(name) }
       try await tab("快捷链接")
       let icon = try await window.waitFor {
         $0.role == "AXCheckBox" && $0.label == "从 HTTPS 站点获取图标"

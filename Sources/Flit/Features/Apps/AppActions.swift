@@ -15,6 +15,8 @@ enum AppAction: Int, CaseIterable {
 }
 
 extension IndexedApp {
+  var binding: String { "app:" + id }
+
   @MainActor var running: NSRunningApplication? {
     NSRunningApplication.runningApplications(withBundleIdentifier: id).first {
       $0.bundleURL?.standardizedFileURL == url && !$0.isTerminated
@@ -52,6 +54,18 @@ enum Dialog {
 }
 
 extension AppCatalog {
+  func toggleApplication(_ binding: String) {
+    guard let app = apps.first(where: { $0.binding == binding }) else {
+      NSSound.beep()
+      return
+    }
+    if let running = app.running, running.isActive && !running.isHidden {
+      if !running.hide() { NSSound.beep() }
+    } else {
+      launch(app, query: "")
+    }
+  }
+
   func setEnabled(_ active: Bool, for id: String) {
     if active { ranking.disabled.remove(id) } else { ranking.disabled.insert(id) }
     persist()
@@ -103,6 +117,7 @@ extension AppCatalog {
 
 struct AppSettings: View {
   let catalog: AppCatalog
+  let keys: Hotkeys
   @State private var selection = Set<String>()
   @State private var query = ""
   var body: some View {
@@ -130,10 +145,18 @@ struct AppSettings: View {
           catalog.persist()
         }
       }
-      Text(Strings.appSelectionHint).font(.callout).foregroundStyle(.secondary)
+      Text(Strings.appKeyHint).font(.callout).foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
       let filtered = catalog.apps.filter {
         query.isEmpty || $0.terms.contains { $0.contains(Fuzzy.normalize(query)) }
+      }
+      let missing = keys.values.keys.filter { name in
+        name.hasPrefix("app:") && !catalog.apps.contains { $0.binding == name }
+      }
+      ForEach(missing.sorted(), id: \.self) { name in
+        ShortcutRow(
+          keys: keys, name: name, title: Strings.missingApp + " · " + name.dropFirst(4),
+          initial: nil)
       }
       List(filtered, selection: $selection) { app in
         HStack {
@@ -148,6 +171,8 @@ struct AppSettings: View {
           Image(nsImage: AppIcons.icon(app.url.path)).resizable().frame(width: 30, height: 30)
           Text(app.name).fontWeight(.medium).lineLimit(1).help(app.url.path)
           Spacer()
+          ShortcutRow(keys: keys, name: app.binding, title: "", initial: nil)
+            .fixedSize().accessibilityLabel(app.name + Strings.shortcuts)
           Button {
             catalog.editAlias(app)
           } label: {

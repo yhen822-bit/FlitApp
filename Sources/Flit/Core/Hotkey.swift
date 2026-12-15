@@ -228,7 +228,7 @@ struct ShortcutRow: View {
         }
       }
     }
-    .onDisappear { keys.cancel() }
+    .onDisappear { if keys.recording == name { keys.cancel() } }
     .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
       keys.cancel()
     }

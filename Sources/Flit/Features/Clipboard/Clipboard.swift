@@ -265,8 +265,12 @@ final class Clipboard {
 
 struct ClipboardSettings: View {
   @Bindable var model: Clipboard
+  let keys: Hotkeys
   var body: some View {
     Form {
+      Section {
+        ShortcutRow(keys: keys, name: "history", title: Strings.clipboard, initial: .history)
+      }
       Section {
         Toggle(Strings.pause, isOn: $model.config.paused)
         if let message = model.message { Text(message).foregroundStyle(.orange) }

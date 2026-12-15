@@ -19,6 +19,10 @@ log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 args=(--smoke-test --check-windows "$PWD/$fixture")
 expected="PASS: external windows"
+if [[ "${3:-}" == --check-app ]]; then
+    args+=(--check-app)
+    expected="PASS: application shortcut"
+fi
 if [[ "${3:-}" == --check-dialogs ]]; then
     args+=(--check-dialogs)
     expected="PASS: dialog checks"

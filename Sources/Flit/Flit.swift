@@ -34,6 +34,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     if !CommandLine.arguments.contains("--smoke-test") { state.catalog.start() }
     CarbonRegistry.shared.action = { [weak self] name in
       guard let self, !self.state.keys.consumeRecording(name) else { return }
+      if name.hasPrefix("app:") {
+        self.launcher.hide()
+        self.state.catalog.toggleApplication(name)
+        return
+      }
+      if name == "capture" {
+        self.capture()
+        return
+      }
       if let command = WindowCommand.allCases.first(where: { $0.id == name }) {
         if self.launcher.visible { self.launcher.hide() } else { self.launcher.front.capture() }
         self.launcher.windowActions.run(command, front: self.launcher.front)
@@ -49,14 +58,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       .target = self
     menu.addItem(withTitle: Strings.clipboard, action: #selector(history), keyEquivalent: "")
       .target = self
-    menu.addItem(withTitle: Strings.settings, action: #selector(settings), keyEquivalent: ",")
+    menu.addItem(withTitle: Strings.capture, action: #selector(capture), keyEquivalent: "")
       .target = self
+    menu.addItem(
+      withTitle: Strings.settings, action: #selector(statusSettings(_:)), keyEquivalent: ","
+    )
+    .target = self
     menu.addItem(.separator())
     menu.addItem(
       withTitle: Strings.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     for (entry, icon) in zip(
-      menu.items, ["magnifyingglass", "clipboard", "gearshape", "", "power"]) where !icon.isEmpty
-    {
+      menu.items, ["magnifyingglass", "clipboard", "viewfinder", "gearshape", "", "power"])
+    where !icon.isEmpty {
       entry.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
     }
     item.menu = menu
@@ -117,6 +130,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try await launcher.checkHistorySelection(board)
           } else if CommandLine.arguments.contains("--benchmark") {
             try await launcher.measure(store)
+          }
+          let statusMenu = item.menu!
+          let index = statusMenu.indexOfItem(
+            withTarget: self, andAction: #selector(statusSettings(_:)))
+          precondition(index >= 0)
+          for _ in 0..<2 {
+            statusMenu.performActionForItem(at: index)
+            try await Task.sleep(for: .milliseconds(350))
+            precondition(
+              settingsWindow?.isVisible == true && settingsWindow?.isMiniaturized == false)
+            settingsWindow?.close()
           }
           settings()
           precondition(settingsWindow?.isVisible == true)
@@ -192,6 +216,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   @objc func toggleLauncher() { launcher.toggle() }
 
   @objc func history() { launcher.showHistory() }
+  @objc func capture() {
+    launcher.hide()
+    state.shots.start()
+  }
+
+  @objc private func statusSettings(_ sender: NSMenuItem) {
+    // Let the status menu finish restoring the previous app before requesting focus.
+    DispatchQueue.main.async { [weak self] in self?.settings() }
+  }
+
   @objc func settings() {
     launcher.hide()
     if settingsWindow == nil {
@@ -199,6 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         contentViewController: NSHostingController(
           rootView: SettingsView(state: state).defaultAppStorage(Preferences.current)))
       window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+      window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
       window.isOpaque = false
       window.backgroundColor = .clear
       window.titlebarAppearsTransparent = true
@@ -210,8 +245,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if Preferences.testSuite == nil { window.setFrameAutosaveName("FlitSettings") }
       settingsWindow = window
     }
+    guard let window = settingsWindow else { return }
+    if window.isMiniaturized { window.deminiaturize(nil) }
+    if !NSScreen.screens.contains(where: {
+      $0.visibleFrame.intersection(window.frame).height > 80
+        && $0.visibleFrame.intersection(window.frame).width > 160
+    }) {
+      window.center()
+    }
+    NSApp.unhide(nil)
     NSApp.activate()
-    settingsWindow?.makeKeyAndOrderFront(nil)
+    window.makeKeyAndOrderFront(nil)
+    window.orderFrontRegardless()
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool

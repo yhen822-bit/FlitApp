@@ -259,3 +259,13 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 新增隔离窗口指针事件测试，验证反光遮罩、坐标与离开后清除。减少动态效果时禁用跟随，减少透明度时仍替换为实色背景。调试版 swift build 和 --smoke-test --render-test 退出 0。调试期间一次采集错过深色启动器，后续复拍已取得深浅色画面。
 - FLIT_TEST_TRASH=1 scripts/check.sh 退出 0。swift build、swift test（48/48，25.362 秒）、scripts/build-app.sh、签名检查和冒烟均通过。Release 采集仅合成自建色块白线与测试窗口，第一次未捕获启动器，单独复拍退出 0。实拍上沿白线折射，内容区细线柔化。build/SettingsCheck 退出 0，重启后偏好验证通过并恢复。
 - 构建号 5 符合旧签名身份要求，覆盖前备份 build/backup.b1oHjt/Flit.zip。安装后与打包解压的可执行文件一致，scripts/check-windows.sh 退出 0，辅助功能和事件权限保留，双屏和原生全屏通过，正常版已重启。实测 macOS 26.7.4。未在 14–15、27 验证，未人工逐项复验辅助显示开关或实际鼠标跟随。复核时将指针沿窗口上沿移动，观察局部反光，开启减少动态效果后应停止跟随。
+
+### Flit 0.2.0 · 功能设置、应用键位与截图（2026-12-16）
+
+- 构建号 6。将「通用」限于登录与公共权限，按启动器、应用、剪贴板、截图、快捷链接、窗口管理划分六页。沿用现有 Carbon 注册、冲突处理、回滚和偏好键，未新增运行依赖。收窄外边缘并去掉重复的亮色内框，侧栏与选中行使用原生玻璃，保留辅助显示降级。
+- 菜单栏设置独立处理，延后到菜单收起后激活，恢复最小化及不可见位置，支持当前桌面。冒烟测试从原先直接调用改为反复执行菜单项。SettingsCheck 实际操作 AX 菜单栏，初次遇到菜单跟踪期间 AXPress 超时，仅在状态项收到 cannotComplete 时继续读取并点击实际菜单，随后重新检查标题与各页。复测通过。应用按 Bundle ID 绑定，已启动且在前台时隐藏整个应用，其他状态使用工作区打开。模拟 Carbon 投递给测试应用，启动、隐藏、恢复通过。
+- 选区使用系统 screencapture，文件放入私有临时目录并清理。编辑器使用 SwiftUI 与 Core Graphics 共用绘制逻辑，支持七种标注、撤销重做、合并导出和重新打开 PNG。系统截图只针对隔离设置窗口执行，自动化没有采集用户桌面。开发采集脚本最初少一个括号，修正后外部鼠标事件未触发撤销。改为给测试编辑器直接投递拖动事件，实拍箭头出现，独立剪贴板与 PNG 检查通过。真实手动框选、取消和新机器授权流程仍需人工复验。
+- 首次 Intel 构建因源码在编译期间发生修改而退出 1。固定源码后独立 x86_64 和 arm64 编译通过。FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=1 scripts/check.sh 首轮退出 0，50/50。最终调试版 swift build、swift test 退出 0（50/50，25.358 秒）。
+- 最终 scripts/build-app.sh 双架构构建、签名与 --smoke-test 均通过。首轮 scripts/build-dmg.sh 因 lipo -verify_arch 参数顺序错误退出 1，先传可执行文件后复测退出 0。hdiutil verify 通过，挂载只读映像，验证 Applications 链接后复制到隔离目录，双架构 codesign --verify --strict --all-architectures、cmp 和启动冒烟均退出 0。Bundle ID org.yhen.flit，最低系统 14.0。Flit-0.2.0-universal.dmg 的 SHA-256 为 fcb1714d3a9e16bed51b2f1cdb752b2a90295d1f50e0650f08b04f1ee86893bd。
+- Release --smoke-test --render-test --check-capture、build/SettingsCheck 和 scripts/check-windows.sh build/Flit.app --launch --check-app 均退出 0。核对浅深色、各功能页、编辑器箭头与撤销状态，应用注册、状态菜单与偏好持久化均通过。硬件为 Apple M2 Pro，macOS 26.7.4，Swift 6.3.3。Intel 仅交叉编译及签名验证，未在其他硬件或 14–15、27 上实测。使用已有本地自签证书，未进行 Developer ID 公证。安装方式及跨机限制见 README。
+- 原安装备份在 build/backup.3GDsvy/Flit.zip，映像内应用覆盖安装后 scripts/check-windows.sh 退出 0。双屏、原生全屏、粘贴及焦点检查通过，辅助功能和事件权限保留，已重新启动正常版。

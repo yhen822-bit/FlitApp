@@ -91,13 +91,13 @@ enum GlassSurface {
   case launcher, settings
   var radius: CGFloat { self == .launcher ? PanelMetrics.radius : 16 }
 
-  var rim: CGFloat { self == .launcher ? 10 : 8 }
+  var rim: CGFloat { self == .launcher ? 5 : 3 }
 
   func tintOpacity(dark: Bool, increasedContrast: Bool) -> CGFloat {
     if increasedContrast { return dark ? 0.66 : 0.62 }
     switch self {
     case .launcher: return dark ? 0.42 : 0.15
-    case .settings: return dark ? 0.42 : 0.21
+    case .settings: return dark ? 0.52 : 0.38
     }
   }
 }
@@ -224,28 +224,14 @@ private final class PanelSheen: NSView {
     let base = dark ? NSColor(srgbRed: 0.025, green: 0.04, blue: 0.09, alpha: 1) : .white
     let radius = surface.radius
     let opacity = surface.tintOpacity(dark: dark, increasedContrast: increasedContrast)
-    let core = bounds.insetBy(dx: surface.rim, dy: surface.rim)
-    let coreRadius = radius - surface.rim
-    let path = NSBezierPath(roundedRect: core, xRadius: coreRadius, yRadius: coreRadius)
-    context.saveGState()
-    context.setShadow(
-      offset: .zero, blur: surface.rim, color: base.withAlphaComponent(0.28).cgColor)
-    context.setAlpha(opacity)
-    base.setFill()
-    path.fill()
-    context.restoreGState()
-    for i in 1...Int(surface.rim) {
-      let inset = CGFloat(i) - 0.5
-      let band = NSBezierPath(
-        roundedRect: bounds.insetBy(dx: inset, dy: inset),
-        xRadius: radius - inset, yRadius: radius - inset)
-      let t = inset / surface.rim
-      NSColor.white.withAlphaComponent(0.38 * pow(1 - t, 3)).setStroke()
-      band.stroke()
-    }
+    // Keep a continuous surface without a second inset outline.
+    NSGradient(colors: [
+      base.withAlphaComponent(opacity + 0.035),
+      base.withAlphaComponent(opacity - 0.035),
+    ])?.draw(in: bounds, angle: -55)
     let light = NSColor.white
     let glint = NSGradient(
-      starting: light.withAlphaComponent(dark ? 0.16 : 0.31),
+      starting: light.withAlphaComponent(dark ? 0.09 : 0.18),
       ending: light.withAlphaComponent(0))
     context.saveGState()
     NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).addClip()
@@ -259,14 +245,14 @@ private final class PanelSheen: NSView {
 
     // Catch light on opposite arcs, fading to a hairline on the straight sides.
     let edge = NSBezierPath(
-      roundedRect: bounds.insetBy(dx: 0.9, dy: 0.9),
-      xRadius: radius - 0.9, yRadius: radius - 0.9)
+      roundedRect: bounds.insetBy(dx: 0.55, dy: 0.55),
+      xRadius: radius - 0.55, yRadius: radius - 0.55)
     context.saveGState()
     context.addPath(edge.cgPath)
-    context.setLineWidth(1.8)
+    context.setLineWidth(1.1)
     context.replacePathWithStrokedPath()
     context.clip()
-    let highlights: [CGFloat] = [1, 0.38, 0.075, 0.20, 0.92]
+    let highlights: [CGFloat] = [1, 0.26, 0.06, 0.15, 0.75]
     NSGradient(colors: highlights.map { NSColor.white.withAlphaComponent($0) })?
       .draw(in: bounds, angle: -38)
     context.restoreGState()
@@ -275,5 +261,20 @@ private final class PanelSheen: NSView {
   override func viewDidChangeEffectiveAppearance() {
     super.viewDidChangeEffectiveAppearance()
     needsDisplay = true
+  }
+}
+
+struct GlassSelection: View {
+  let radius: CGFloat
+  @Environment(\.accessibilityReduceTransparency) private var opaque
+  @Environment(\.colorSchemeContrast) private var contrast
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+    if #available(macOS 26, *), !opaque, contrast != .increased {
+      Color.clear.glassEffect(.regular.tint(Color.accentColor.opacity(0.22)), in: shape)
+    } else {
+      shape.fill(Color.accentColor.opacity(0.23))
+        .overlay(shape.strokeBorder(Color.accentColor.opacity(0.85)))
+    }
   }
 }

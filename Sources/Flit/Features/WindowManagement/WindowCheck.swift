@@ -34,6 +34,10 @@ extension WindowActions {
     guard url.lastPathComponent == "FlitWindowFixture.app",
       Bundle(url: url)?.bundleIdentifier == "org.yhen.flit.windowfixture"
     else { return }
+    if CommandLine.arguments.contains("--check-app") {
+      try await launcher.checkApplicationShortcut(url.standardizedFileURL)
+      return
+    }
     let config = NSWorkspace.OpenConfiguration()
     config.environment = [
       "FLIT_TEST_BOARD": Board.current.name.rawValue, "FLIT_TEST_ROOT": store.root.path,

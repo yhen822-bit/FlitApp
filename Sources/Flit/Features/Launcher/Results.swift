@@ -15,6 +15,9 @@ struct ResultRow: Identifiable, Sendable {
   var clipImage = false
   var copiedAt: Date?
   var windowCommand: WindowCommand?
+  static let capture = ResultRow(
+    id: "capture", title: Strings.takeShot, subtitle: "Screenshot",
+    symbol: "viewfinder", group: Strings.commands, terms: [Strings.capture, "screenshot"])
   static let settings = ResultRow(
     id: "settings", title: Strings.settings, subtitle: "Settings",
     symbol: "gearshape", group: Strings.commands)
@@ -254,7 +257,6 @@ struct ResultsView: View {
   private func row(_ item: ResultRow, index: Int) -> some View {
     let selected = model.selection.index == index
     let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-    let tint = Color.accentColor
     return HStack(spacing: 11) {
       icon(item).frame(width: 34)
       Text(item.title).font(.system(size: 15, weight: selected ? .semibold : .medium))
@@ -276,14 +278,7 @@ struct ResultsView: View {
     }.padding(.horizontal, 13).frame(height: PanelMetrics.row - 2)
       .background {
         if selected {
-          shape.fill(
-            LinearGradient(
-              colors: [
-                tint.opacity(contrast == .increased ? 0.36 : 0.21),
-                tint.opacity(contrast == .increased ? 0.28 : 0.105),
-              ], startPoint: .leading, endPoint: .trailing)
-          )
-          .overlay(shape.strokeBorder(tint.opacity(contrast == .increased ? 0.9 : 0.2)))
+          GlassSelection(radius: 14).allowsHitTesting(false)
         } else if hovering == index {
           shape.fill(.primary.opacity(0.05))
         }
