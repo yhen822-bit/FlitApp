@@ -126,10 +126,17 @@ actor Storage {
 
 struct Preferences {
   let defaults: UserDefaults
+  // Only a UUID can identify a reusable, isolated UI-test session.
+  static let inspectionID: String? = {
+    guard CommandLine.arguments.contains("--inspect-ui"),
+      let value = ProcessInfo.processInfo.environment["FLIT_INSPECTION_ID"]
+    else { return nil }
+    return UUID(uuidString: value)?.uuidString
+  }()
   static let testSuite: String? =
     CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--inspect-ui")
       || ProcessInfo.processInfo.processName.hasSuffix("PackageTests")
-    ? "Flit.Test." + UUID().uuidString : nil
+    ? "Flit.Test." + (inspectionID ?? UUID().uuidString) : nil
   static var current: UserDefaults {
     guard let testSuite else { return .standard }
     return UserDefaults(suiteName: testSuite)!
@@ -143,5 +150,29 @@ struct Preferences {
 
   func write<T: Encodable>(_ value: T, key: String) throws {
     defaults.set(try JSONEncoder().encode(value), forKey: key)
+  }
+}
+
+// Track user-initiated saves from submission through completion, including follow-up
+// writes scheduled by import. Database and file work stays on its original executor.
+@MainActor
+final class PendingWrites {
+  private var tail: Task<Void, Never>?
+  private var revision = 0
+  var isEmpty: Bool { tail == nil }
+
+  func submit(_ operation: @escaping @MainActor () async -> Void) {
+    revision += 1
+    let current = revision
+    let previous = tail
+    tail = Task {
+      await previous?.value
+      await operation()
+      if revision == current { tail = nil }
+    }
+  }
+
+  func finish() async {
+    while let tail { await tail.value }
   }
 }

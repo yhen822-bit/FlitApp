@@ -24,7 +24,7 @@ import Testing
 }
 
 @Test func learningAndReset() {
-  let now = Date()
+  let now = Date(timeIntervalSince1970: 1_700_000_000)
   var rank = Ranking()
   let apps = ["Alpha", "Alpine"].map {
     IndexedApp(

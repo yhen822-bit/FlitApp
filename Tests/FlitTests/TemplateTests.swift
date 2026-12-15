@@ -53,3 +53,36 @@ import Testing
   #expect(IconLoader.site("https://user:pass@example.org") == nil)
   #expect(IconLoader.site("https://{argument name=\"host\"}/x") == nil)
 }
+
+@Test func quicklinkBatchRollback() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  // Abort only after one new record has been written, independent of dictionary order.
+  let schema =
+    Storage.schema + [
+      [
+        """
+        CREATE TRIGGER fail_second_link BEFORE INSERT ON records
+        WHEN NEW.scope='links' AND (SELECT count(*) FROM records WHERE scope='links')=1
+        BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END
+        """
+      ]
+    ]
+  let store = try await Storage.open(at: root, migrations: schema)
+  func item(_ name: String) -> Quicklink {
+    var link = Quicklink()
+    link.name = name
+    link.link = "https://example.invalid"
+    return link
+  }
+  let original = item("Original")
+  try await store.save([original.id: original], scope: "links")
+  let batch = try LinkArchive(items: [item("New"), item("New")]).merging(into: [])
+  let replacement = Dictionary(uniqueKeysWithValues: batch.map { ($0.id, $0) })
+  await #expect(throws: DatabaseError.self) {
+    try await store.save(replacement, scope: "links", deleting: [original.id])
+  }
+  let reopened = try await Storage.open(at: root, migrations: schema)
+  let restored = try await reopened.load(Quicklink.self, scope: "links")
+  #expect(restored == [original.id: original])
+}

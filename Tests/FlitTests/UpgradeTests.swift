@@ -88,3 +88,41 @@ import Testing
     #expect(restored.favorites.isEmpty == !active)
   }
 }
+
+@Test @MainActor func finishIncludesOrderedAndNestedWrites() async {
+  let writes = PendingWrites()
+  var sequence: [Int] = []
+  writes.submit {
+    await Task.yield()
+    sequence.append(1)
+    writes.submit { sequence.append(3) }
+  }
+  writes.submit { sequence.append(2) }
+  #expect(!writes.isEmpty)
+  await writes.finish()
+  #expect(writes.isEmpty)
+  #expect(sequence == [1, 2, 3])
+}
+
+@Test @MainActor func quitWaitsForPendingChanges() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try await Storage.open(at: root)
+  let writes = PendingWrites()
+  let catalog = AppCatalog(writes: writes)
+  let model = Links(writes: writes)
+  try await catalog.attach(store)
+  try await model.attach(store)
+  var link = Quicklink()
+  link.name = "Local"
+  link.link = "~/Documents"
+  catalog.setEnabled(false, for: "fixture.one")
+  model.commit([link])
+  catalog.setEnabled(false, for: "fixture.two")
+  await writes.finish()
+  let reopened = try await Storage.open(at: root)
+  let rank = try await reopened.load(Ranking.self, scope: "apps")["ranking"]
+  #expect(rank?.disabled == Set(["fixture.one", "fixture.two"]))
+  let links = try await reopened.load(Quicklink.self, scope: "links")
+  #expect(links[link.id] == link)
+}

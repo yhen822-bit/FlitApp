@@ -79,3 +79,17 @@ open build/Flit.app
 - `scripts/check-windows.sh build/Flit.app --direct` 在测试窗口全屏时检查启动器在当前桌面的可见性、输入焦点和外部进程的前台状态。全屏与不可调整窗口会额外输出提示截图路径。
 
 性能输出中的 input、results、display、close 分别计量输入事件处理、等待搜索结果、刷新显示和关闭面板。每一阶段单独计算 P95，不能相加得到总搜索 P95。关闭耗时未计入搜索指标。即使进程正常退出，也需要对照 SPEC.md 检查耗时、空闲 CPU、匹配状态及内存趋势。
+
+### 设置重启和默认浏览器
+
+先运行 `scripts/build-app.sh`。以下检查会显示实际窗口，执行期间请勿切换焦点。
+
+```sh
+swiftc -parse-as-library scripts/SettingsCheck.swift -o build/SettingsCheck
+build/SettingsCheck --permissions
+scripts/check-browser.py
+```
+
+- 设置检查需要运行终端具备辅助功能权限。它打开两次独立的 Flit 进程，使用相同的一次性偏好域和临时数据库，检查站点图标开关、禁用应用以及写入暂时受阻时的正常退出。结束后清理测试数据。省略 `--permissions` 可跳过打开系统设置及核对辅助功能窗口标题。脚本不修改授权。
+- 浏览器检查需要 Python 3 标准库。脚本在 127.0.0.1 临时监听，由打包应用创建虚构快捷链接，模拟参数输入和切换，然后调用默认浏览器。检查收到的路径和查询值是否按 UTF-8 正确编码，返回 HTTP 204，关闭监听。不会读取已有标签页或记录请求头。浏览器可能保留本机测试地址的历史记录。
+- 正常退出会等待已提交的设置、快捷链接和手动剪贴板变更完成。强制结束进程或关机中断仍可能丢失尚未提交的数据。

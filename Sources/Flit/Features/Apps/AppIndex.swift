@@ -159,7 +159,8 @@ final class AppCatalog {
 
   var ranking = Ranking() { didSet { rebuild() } }
   var storage: Storage?
-  private var writeTask: Task<Void, Never>?
+  private let writes: PendingWrites
+  init(writes: PendingWrites = PendingWrites()) { self.writes = writes }
 
   func attach(_ store: Storage) async throws {
     ranking = try await store.load(Ranking.self, scope: "apps")["ranking"] ?? Ranking()
@@ -173,9 +174,7 @@ final class AppCatalog {
       Dialog.message(Strings.saveFailed)
       return
     }
-    let previous = writeTask
-    writeTask = Task { [ranking] in
-      await previous?.value
+    writes.submit { [ranking] in
       do { try await storage.save(["ranking": ranking], scope: "apps") } catch {
         Dialog.message(Strings.saveFailed)
       }

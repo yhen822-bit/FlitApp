@@ -610,7 +610,9 @@ extension Launcher {
         search.stringValue = previousQuery
         search.placeholderString = Strings.clipboard
         if code == kVK_Return {
-          Task { await state.clipboard.mutate(.rename, clip: clip, name: name) }
+          state.writes.submit { [state] in
+            await state.clipboard.mutate(.rename, clip: clip, name: name)
+          }
         }
         update(restoring: previousIndex)
         return true
@@ -686,7 +688,7 @@ extension Launcher {
       panel.makeFirstResponder(search)
       if !approved { return }
     }
-    Task { await state.clipboard.mutate(action, clip: clip) }
+    state.writes.submit { [state] in await state.clipboard.mutate(action, clip: clip) }
   }
 }
 
@@ -848,5 +850,43 @@ extension Launcher {
       print("PASS: reduced transparency and motion" + suffix)
     }
     hide()
+  }
+}
+
+extension Launcher {
+  func sendTestKey(_ code: Int, shift: Bool = false) -> Bool {
+    guard let window = search.window else { return false }
+    return handle(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil,
+        characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(code))!
+    )
+  }
+
+  func checkBrowser(port: UInt16) async throws {
+    guard port >= 49152, Preferences.testSuite != nil else { throw LinkError.invalid }
+    var link = Quicklink()
+    link.name = "Flit Browser Fixture"
+    link.link =
+      "http://127.0.0.1:\(port)"
+      + #"/check/{argument name="term"}?q={argument name="term"}&lang={argument name="lang" default="zh" options=["zh","en"]}"#
+    try link.validate()
+    state.links.commit([link])
+    while state.links.busy { try await Task.sleep(for: .milliseconds(10)) }
+    toggle()
+    search.stringValue = link.name
+    update()
+    while searchTask != nil { try await Task.sleep(for: .milliseconds(10)) }
+    guard results.current?.id == "link:" + link.id, sendTestKey(kVK_Return),
+      let editor = search.currentEditor() as? NSTextView
+    else { throw LinkError.invalid }
+    editor.insertText("中文 &/%", replacementRange: editor.selectedRange())
+    guard sendTestKey(kVK_Tab), search.stringValue == "zh", sendTestKey(kVK_DownArrow),
+      search.stringValue == "en", sendTestKey(kVK_Tab, shift: true), search.stringValue == "中文 &/%",
+      sendTestKey(kVK_Return), !visible
+    else { throw LinkError.invalid }
+    print("PASS: submitted browser quicklink")
   }
 }

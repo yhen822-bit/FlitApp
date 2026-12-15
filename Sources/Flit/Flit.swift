@@ -41,7 +41,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if name == "history" { self.launcher.showHistory() }
       if name == "launcher" { self.launcher.toggle() }
     }
-    if !CommandLine.arguments.contains("--smoke-test") { state.keys.start() }
+    if !CommandLine.arguments.contains("--smoke-test"), Preferences.inspectionID == nil {
+      state.keys.start()
+    }
     let menu = NSMenu()
     menu.addItem(withTitle: Strings.launcher, action: #selector(toggleLauncher), keyEquivalent: "")
       .target = self
@@ -58,20 +60,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       do {
         let smoke = CommandLine.arguments.contains("--smoke-test")
         let inspectUI = CommandLine.arguments.contains("--inspect-ui")
-        let root =
-          smoke || inspectUI
-          ? FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-          : Storage.directory
+        let root: URL
+        if let session = Preferences.inspectionID {
+          root = FileManager.default.temporaryDirectory.appending(path: "Flit.Test." + session)
+        } else {
+          root =
+            smoke || inspectUI
+            ? FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            : Storage.directory
+        }
         let store = try await Storage.open(at: root)
         state.storage = store
         try await state.catalog.attach(store)
         state.links.changed = state.catalog.changed
         try await state.links.attach(store)
         if inspectUI {
-          inspectionFolder = root
+          if Preferences.inspectionID == nil { inspectionFolder = root }
           try await state.clipboard.start(store, front: launcher.front, board: Board.current)
           await state.catalog.refresh()
-          launcher.toggle()
+          if Preferences.inspectionID != nil { settings() } else { launcher.toggle() }
         } else if !smoke {
           try await state.clipboard.start(store, front: launcher.front)
         }
@@ -92,6 +99,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           {
             try await launcher.windowActions.checkWindows(
               URL(fileURLWithPath: CommandLine.arguments[i + 1]), launcher: launcher, store: store)
+          }
+          if let index = CommandLine.arguments.firstIndex(of: "--check-browser"),
+            let port = CommandLine.arguments.dropFirst(index + 1).first.flatMap(UInt16.init)
+          {
+            try await launcher.checkBrowser(port: port)
           }
           if CommandLine.arguments.contains("--check-history") {
             let board = Board.current
@@ -131,10 +143,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   private var inspectionFolder: URL?
 
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard !state.writes.isEmpty else { return .terminateNow }
+    Task {
+      await state.writes.finish()
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
+  }
+
   func applicationWillTerminate(_ notification: Notification) {
     if CommandLine.arguments.contains("--smoke-test") { print("PASS: menu quit") }
     if let suite = Preferences.testSuite {
-      Preferences.current.removePersistentDomain(forName: suite)
+      if Preferences.inspectionID == nil {
+        Preferences.current.removePersistentDomain(forName: suite)
+      }
       Board.current.releaseGlobally()
     }
     if let inspectionFolder { try? FileManager.default.removeItem(at: inspectionFolder) }

@@ -25,6 +25,8 @@ enum LinkAction: Int, CaseIterable {
 final class Links {
   var items: [Quicklink] = []
   var changed: (() -> Void)?
+  private let writes: PendingWrites
+  init(writes: PendingWrites = PendingWrites()) { self.writes = writes }
   private var store: Storage?
   private var editor: NSWindow?
   private(set) var busy = false
@@ -53,7 +55,7 @@ final class Links {
     }
     busy = true
     let old = Set(items.map(\.id))
-    Task {
+    writes.submit { [self] in
       defer { busy = false }
       do {
         let values = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) })
@@ -139,7 +141,7 @@ final class Links {
     panel.allowedContentTypes = [.json]
     guard panel.runModal() == .OK, let url = panel.url, !busy else { return }
     busy = true
-    Task {
+    writes.submit { [self] in
       do {
         let next = try await Task.detached { [items] in
           let archive = try JSONDecoder().decode(LinkArchive.self, from: Data(contentsOf: url))
@@ -159,7 +161,7 @@ final class Links {
     panel.nameFieldStringValue = "Flit.json"
     panel.allowedContentTypes = [.json]
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    Task {
+    writes.submit { [items] in
       do {
         try await Task.detached { [items] in
           let encoder = JSONEncoder()

@@ -4,8 +4,13 @@ import SwiftUI
 final class AppState {
   var storage: Storage?
   var storageFailed = false
-  let catalog = AppCatalog()
-  let links = Links()
+  let writes = PendingWrites()
+  let catalog: AppCatalog
+  let links: Links
+  init() {
+    catalog = AppCatalog(writes: writes)
+    links = Links(writes: writes)
+  }
   let clipboard = Clipboard()
   let keys = Hotkeys { CarbonRegistry.shared.replace($0, $1) }
 }

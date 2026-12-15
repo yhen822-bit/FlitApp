@@ -235,19 +235,9 @@ extension Launcher {
       print("FAIL: link search")
       return false
     }
-    func sendKey(_ code: Int, shift: Bool = false) -> Bool {
-      guard let window = search.window else { return false }
-      return handle(
-        NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: shift ? .shift : [],
-          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-          context: nil,
-          characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(code))!
-      )
-    }
-    guard sendKey(kVK_Return), search.stringValue == "One",
-      sendKey(kVK_Tab), search.stringValue == "1", sendKey(kVK_Tab, shift: true),
-      search.stringValue == "One", sendKey(kVK_Return)
+    guard sendTestKey(kVK_Return), search.stringValue == "One",
+      sendTestKey(kVK_Tab), search.stringValue == "1", sendTestKey(kVK_Tab, shift: true),
+      search.stringValue == "One", sendTestKey(kVK_Return)
     else {
       print("FAIL: parameter navigation")
       return false
