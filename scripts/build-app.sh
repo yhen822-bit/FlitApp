@@ -2,6 +2,30 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bundle_id=org.yhen.flit
+identity=${FLIT_SIGN_IDENTITY:-}
+if [[ -z "$identity" ]] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  identity=$(git config --local --get flit.signingIdentity) || {
+    result=$?
+    if [[ $result -ne 1 ]]; then exit "$result"; fi
+  }
+  if [[ -n "$identity" ]]; then
+    if [[ ! "$identity" =~ ^[0-9a-fA-F]{40}$ ]] ||
+      ! security find-identity -v -p codesigning | awk -v id="$identity" \
+        'toupper($2) == toupper(id) { found=1 } END { exit !found }'; then
+      echo "Pinned Flit signing identity unavailable. Check the login keychain and flit.signingIdentity." >&2
+      exit 1
+    fi
+  fi
+fi
+if [[ -z "$identity" ]]; then
+  identity=$(security find-identity -v -p codesigning | awk '
+    /[0-9]+\) / && !/Developer ID Installer/ {
+      if (!first) first=$2
+      if (/Apple Development/) dev=$2
+    }
+    END {print dev ? dev : first}')
+fi
+
 swift build -c release
 bin=$(swift build -c release --show-bin-path)
 mkdir -p build
@@ -24,7 +48,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>Flit</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
@@ -32,8 +56,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
-identity=$(security find-identity -v -p codesigning | awk '/[0-9]+\) / && !/Developer ID Installer/ {if (!first) first=$2; if (/Apple Development/) dev=$2} END {print dev ? dev : first}')
-codesign --force --sign "${FLIT_SIGN_IDENTITY:-${identity:--}}" "$app"
+codesign --force --sign "${identity:--}" "$app"
 codesign --verify --strict --verbose "$app"
 if [[ -e build/Flit.app ]]; then mv build/Flit.app "$stage/old.app"; fi
 mv "$app" build/Flit.app

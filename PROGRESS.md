@@ -223,3 +223,10 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 交付版由用户重新添加并开启辅助功能。重启安装版后 AX 与模拟粘贴均为 true，登录项关闭、数据库就绪。scripts/check-windows.sh "$HOME/Applications/Flit.app" --launch --check-hotkeys 退出 0，进程内 Carbon 32 步、29 个窗口命令、两屏及全屏面板检查通过。
 - scripts/check-windows.sh "$HOME/Applications/Flit.app" 前两轮退出 1。第一轮在 OCR 关闭检查通过后未满足选中项、前台应用、窗口焦点的组合条件。第二轮在显示历史 200 ms 后的目标进程或选中项检查失败。没有足够证据确定原因。未修改程序或放宽断言，同一安装副本随后连续三次退出 0。最后两轮额外采样前台归属，夹具重新激活后持续在前台直至退出。外部应用接收粘贴、纯文本、图像和多文件还原、OCR、全屏及双屏操作均通过。保留上述间歇性检查失败记录，复现时按 README 运行同一命令并保持测试窗口前台。
 - M0–M10 按阶段验收范围已完成。正常模式已从 ~/Applications/Flit.app 启动。没有注销系统验证下次登录，没有对用户真实应用批量卸载，未对 M10 新命令逐个实按或逐个手填精确值，最低版本 macOS 14 未实机测试。P2 两项按规格默认跳过。提交范围不包含应用二进制、用户数据和机器配置。
+
+### 本地签名稳定性（2026-12-16）
+
+- 原安装版使用 ad-hoc，身份规则随 CDHash 改变。登录钥匙串没有有效代码签名身份。首次临时私钥格式导入失败，改用 RSA 格式后成功导入不可导出私钥，清理临时文件。自签证书 Flit Local Code Signing 仅在用户域为代码签名建立信任。仓库本地 Git 配置固定证书指纹。未将私钥、证书或指纹配置写入版本库。
+- bash -n scripts/build-app.sh 退出 0。独立临时仓库绑定无效指纹，打包按预期退出 1 并提示，不降级为 ad-hoc。两轮 scripts/build-app.sh 退出 0，构建号 1 和 2 的 CDHash 不同，身份规则相同，codesign --verify --strict 双向显式要求校验均退出 0。
+- 用户为第一份稳定签名包授权一次。分别在升级前后通过 Launch Services 从 ~/Applications/Flit.app 运行 --smoke-test，两次均输出 Accessibility: true, Post events: true 和 PASS: menu quit。升级过程中未重新授权。scripts/check-windows.sh 对升级安装版退出 0，外部应用接收粘贴、图像和多文件还原、双屏操作均通过。正常版已重启。
+- build/Flit-arm64.zip 已同步，解压后严格签名校验及与安装版可执行文件逐字节比对退出 0。原临时签名安装版备份在 build/backup.ruHSEu/Flit.zip。本次只修改打包和说明，未修改 Swift 源码，未重跑单元测试。系统重置权限、换证、改用其他签名或迁移机器后可能需重新授权。

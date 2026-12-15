@@ -17,7 +17,11 @@ open build/Flit.app
 
 ## 签名与权限
 
-打包优先使用钥匙串中有效的开发签名，可通过 FLIT_SIGN_IDENTITY 指定。没有可用身份时使用 ad-hoc 签名，仅供本机使用。重新构建后可能需要在「系统设置 → 隐私与安全性 → 辅助功能」中重新勾选 Flit。窗口管理和模拟粘贴使用此权限。无需为基础启动功能授权。
+本地长期使用时，请固定同一张代码签名证书，保持 Bundle ID 和安装路径不变。运行 `security find-identity -v -p codesigning` 确认证书可用，再用 `git config --local flit.signingIdentity <40位证书指纹>` 绑定当前仓库。可用 `git config --local --get flit.signingIdentity` 查看绑定。私钥保留在登录钥匙串，指纹配置仅在本地 Git 配置中，重新克隆后需重新绑定原证书。自签证书只用于本机开发。
+
+`scripts/build-app.sh` 优先使用显式指定的 `FLIT_SIGN_IDENTITY`，其次使用仓库绑定的证书。已绑定证书不可用时打包会失败，先检查钥匙串与证书有效期。未绑定时自动选择可用身份，优先 Apple Development，无可用身份才使用 ad-hoc。可用 `codesign -d -r- build/Flit.app` 检查签名身份规则。
+
+首次切换签名、换证或使用 ad-hoc 重新构建时，可能需要在「系统设置 → 隐私与安全性 → 辅助功能」移除旧条目并添加安装版 Flit，然后重启应用。窗口管理和模拟粘贴使用此权限。无需为基础启动功能授权。
 
 ## 验收
 
