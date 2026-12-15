@@ -129,7 +129,7 @@ final class Links {
             [url], withApplicationAt: application, configuration: .init())
         } catch { Dialog.message(Strings.openLinkFailed) }
       }
-    } else if !workspace.open(url) {
+    } else if workspace.urlForApplication(toOpen: url) == nil || !workspace.open(url) {
       Dialog.message(Strings.openLinkFailed)
     }
   }

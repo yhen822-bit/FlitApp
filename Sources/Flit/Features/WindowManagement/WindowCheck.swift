@@ -26,7 +26,8 @@ extension WindowActions {
 
   func checkWindows(_ url: URL, launcher: Launcher, store: Storage) async throws {
     let screens = validateScreens()
-    guard AXIsProcessTrusted() else {
+    let dialogs = CommandLine.arguments.contains("--check-dialogs")
+    guard dialogs || AXIsProcessTrusted() else {
       print("SKIP: missing Accessibility permission")
       return
     }
@@ -44,6 +45,10 @@ extension WindowActions {
       fixture.processIdentifier != ProcessInfo.processInfo.processIdentifier
     else { return }
     try await Task.sleep(for: .milliseconds(800))
+    if dialogs {
+      try await launcher.checkDialogs(fixture: fixture, store: store)
+      return
+    }
     let pid = fixture.processIdentifier
     guard let target = await WindowTarget(pid: pid), let original = await target.frame() else {
       print("FAIL: could not capture fixture window")
@@ -138,7 +143,7 @@ extension WindowActions {
 }
 
 extension WindowTarget {
-  fileprivate func raiseOtherFixtureWindow() -> Bool {
+  func raiseOtherFixtureWindow() -> Bool {
     var list: CFTypeRef?
     guard
       AXUIElementCopyAttributeValue(

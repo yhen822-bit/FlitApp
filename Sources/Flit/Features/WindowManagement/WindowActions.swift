@@ -113,7 +113,7 @@ extension WindowTarget {
 
 @MainActor
 final class WindowActions {
-  private var hud: NSPanel?
+  private(set) var hud: NSPanel?
   private var dismiss: Task<Void, Never>?
 
   func run(_ command: WindowCommand, front: Frontmost) {
