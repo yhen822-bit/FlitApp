@@ -364,3 +364,9 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 仅在 local/compat-issues-1-2 整合 afda409（含 9ef0e26）和 0c4f8c2。只有本文件末尾冲突，保留两侧记录。未改主线或原短码分支。
 - FLIT_UNIVERSAL=0 scripts/check.sh 退出 0，调试构建、测试、Release 打包签名、隔离应用冒烟通过，包含输入和精确短码回车参数流程。默认测试总数包含一个跳过的临时回收站测试。另跑 FLIT_TEST_TRASH=1 swift test --skip-build，退出 0，77 项全部通过（25.327 秒），含滚动控制器像素回归。
 - scripts/build-dmg.sh、hdiutil verify、shasum -a 256 -c、只读挂载、codesign --verify --strict、cmp 和卸载均退出 0。build/compat-1-2/Flit-0.2.5-arm64.dmg 与同名 .sha256 仅用于本地测试，版本沿用现有配置，arm64、最低 14.0、org.yhen.flit，SHA-256 为 39fb008af8a9370e66d16a1ec2de7b6bcd8e672a6c724acfae0e2b32e26b822c。未安装、发布或实屏验收。
+
+## 2026-12-16 · Flit 0.2.6（13）
+
+- 从公开主线 eb86d35 整合滚动截图和快捷链接短码，版本集中在打包脚本。无新依赖。FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 退出 0，swift build、swift test（77/77，25.376 秒）、Release 签名打包、输入、精确短码和菜单设置冒烟通过。
+- scripts/build-dmg.sh、hdiutil verify、SHA-256 校验和 bash scripts/check-update.sh 均退出 0。匿名回环下载、签名拒绝、404、故障恢复、重启及偏好保留通过。仅 arm64，最低 14.0，org.yhen.flit，与旧版签名叶证书一致，自签未公证。Flit-0.2.6-arm64.dmg 的 SHA-256 为 365ade699cf944a74d1cb81202a8fd40dc57d1c353ac879f7dad52a941698351。
+- 锁屏时未采集真实窗口。新旧版本独立运行 --smoke-test --render-test 均在权限预检通过后退出 1，未确认界面渲染检查失败的原因。常规冒烟与合成源控制器测试通过。仍需解锁后在独立测试窗口按 README 检查滚轮路由、系统采集、多屏与真实交互。
