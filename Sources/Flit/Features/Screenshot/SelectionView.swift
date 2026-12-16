@@ -78,6 +78,10 @@ final class SelectionView: NSView {
     }
     super.init(frame: frame)
     state.view = self
+    // Non-key panels on secondary displays also need cursor updates.
+    addTrackingArea(NSTrackingArea(rect: .zero,
+      options: [.activeAlways, .inVisibleRect, .cursorUpdate, .mouseMoved],
+      owner: self, userInfo: nil))
     if editing {
       selection = imageFrame
       showTools()
@@ -90,7 +94,31 @@ final class SelectionView: NSView {
   }
   required init?(coder: NSCoder) { nil }
   override var acceptsFirstResponder: Bool { true }
-  override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+
+  func pointer(at point: CGPoint) -> NSCursor {
+    if let modes, !modes.isHidden, modes.frame.contains(point) {
+      return modes.pointer(at: modes.convert(point, from: self))
+    }
+    if toolbar == nil { return ShotCursor.aim }
+    if let toolbar, toolbar.frame.contains(point) {
+      let hit = toolbar.hitTest(point)
+      return hit is NSTextView || hit is NSTextField ? .iBeam : .arrow
+    }
+    if scrolling || !selection.contains(point) { return .arrow }
+    return state.tool == .text ? .iBeam : .crosshair
+  }
+
+  func refreshPointer(at location: CGPoint) {
+    guard window?.isVisible == true, controller != nil else { return }
+    let point = convert(location, from: nil)
+    guard bounds.contains(point) else { return }
+    let cursor = pointer(at: point)
+    if NSCursor.current !== cursor { cursor.set() }
+  }
+
+  override func cursorUpdate(with event: NSEvent) {
+    refreshPointer(at: event.locationInWindow)
+  }
 
   private func pixels(_ p: CGPoint) -> CGPoint {
     CGPoint(
@@ -114,7 +142,7 @@ final class SelectionView: NSView {
     ctx.saveGState()
     ctx.addRect(bounds)
     if !selection.isEmpty { ctx.addRect(selection) }
-    ctx.setFillColor(CGColor(gray: 0, alpha: 0.48))
+    ctx.setFillColor(CGColor(gray: 0, alpha: 0.26))
     ctx.fillPath(using: .evenOdd)
     ctx.restoreGState()
     if selection.isEmpty {
@@ -197,6 +225,7 @@ final class SelectionView: NSView {
   }
 
   override func mouseMoved(with event: NSEvent) {
+    refreshPointer(at: event.locationInWindow)
     guard windowMode else { return }
     hoverWindow(convert(event.locationInWindow, from: nil))
   }

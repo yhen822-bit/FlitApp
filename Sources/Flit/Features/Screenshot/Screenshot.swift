@@ -46,12 +46,16 @@ private final class CapturePanel: NSPanel {
       return
     }
     super.sendEvent(event)
+    if event.type == .leftMouseUp || event.type == .leftMouseDragged {
+      (contentView as? SelectionView)?.refreshPointer(at: event.locationInWindow)
+    }
   }
 }
 
 @MainActor
 final class ScreenshotController: NSObject {
   private var panels: [CapturePanel] = []
+  private var previousPointer: NSCursor?
   var capturing: Bool { selecting || !panels.isEmpty }
   private var selecting = false
   private var targets: [ScrollTarget] = []
@@ -170,9 +174,10 @@ final class ScreenshotController: NSObject {
   }
 
   func present() {
-    for panel in panels { panel.orderFrontRegardless() }
+    setHidden(false)
     let active = panels.first { $0.frame.contains(NSEvent.mouseLocation) } ?? panels.first
     active?.makeKey()
+    refreshPointer()
     NotificationCenter.default.addObserver(
       self, selector: #selector(finish),
       name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -185,10 +190,24 @@ final class ScreenshotController: NSObject {
     view.window?.makeKey()
   }
 
+  private func refreshPointer() {
+    let point = NSEvent.mouseLocation
+    guard let panel = panels.first(where: { $0.frame.contains(point) && $0.isVisible }),
+      let view = panel.contentView as? SelectionView else { return }
+    view.refreshPointer(at: panel.convertPoint(fromScreen: point))
+  }
+
+  private func releasePointer() {
+    previousPointer?.set()
+    previousPointer = nil
+  }
+
   func setHidden(_ hidden: Bool) {
+    if !hidden, previousPointer == nil { previousPointer = NSCursor.current }
     for panel in panels {
       if hidden { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
     }
+    if hidden { releasePointer() } else { refreshPointer() }
   }
 
   func setScrolling(_ enabled: Bool) {
@@ -284,5 +303,6 @@ final class ScreenshotController: NSObject {
       panel.close()
     }
     panels.removeAll()
+    releasePointer()
   }
 }

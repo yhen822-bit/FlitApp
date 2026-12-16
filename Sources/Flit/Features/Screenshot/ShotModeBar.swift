@@ -94,6 +94,11 @@ final class ShotModeBar: NSView {
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+  func pointer(at point: CGPoint) -> NSCursor {
+    if dragging { return .closedHand }
+    return buttons.contains { $0.frame.contains(point) } ? .pointingHand : .openHand
+  }
+
   override func resetCursorRects() {
     addCursorRect(bounds, cursor: .openHand)
     for button in buttons { addCursorRect(button.frame, cursor: .pointingHand) }

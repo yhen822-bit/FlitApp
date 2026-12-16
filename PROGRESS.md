@@ -402,3 +402,11 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 继续在展示面板前冻结图像，框选开始即隐藏切换栏，区域导出取原图像素，滚动沿用原有采集流程。仅使用合成图与测试面板。验证负坐标副屏、模拟刘海、280 × 180 点小屏、四角限制、2x 像素映射、按钮拖动与回拖、轻微移动点击、手柄、模式同步、重选、Esc 和新会话。未采集桌面，未实测实体多屏、实际鼠标手感、系统缩放切换和屏幕录制。
 - swift build 和专项 swift test --filter 'modeBar|scrollModeIsPerSession' 均退出 0，专项 3 项通过。用 mkdir -p build/mode-preview 后运行 FLIT_MODE_PREVIEW="$PWD/build/mode-preview" swift test --filter modeBarPointerSequence 可重新生成 region.png 与 scroll.png。已查看两张合成背景预览。
 - FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 和 FLIT_TEST_TRASH=1 swift test -c release 均退出 0。swift build、Debug 86/86（25.421 秒）、Release 86/86（25.337 秒）、scripts/build-app.sh 和隔离冒烟通过，含索引、中文输入、快捷链接和菜单设置。file 确认 arm64，codesign --verify --strict 退出 0。未安装、推送或发布。
+
+## 2026-12-16 · 截图准星与遮罩
+
+- 从 709b3bb 继续，保留可拖动模式栏和 f80d5fb 的拼接校验。框选画布使用单个原生 NSCursor，不隐藏鼠标、不在 SelectionView 画布绘制准星。49 × 49 点矢量图的热点为中心 (24.5, 24.5)，黑色 3 点外描边叠白色 1 点内线，每臂从距中心 4 点延伸到 18 点。半透明淡蓝渐变半径 3–24 点，峰值不透明度 38%，中心透明。黑色遮罩不透明度从 48% 改到 26%，选区内仍显示原图，保留 1.5 点蓝色边框。
+- 面板出现时按当前鼠标屏幕坐标定位，非主屏通过 activeAlways 跟踪，拖动时使用原生热点。模式栏区分选项、手柄和拖动，标注区按文字或绘图工具切换。隐藏面板、转入滚动、取消或结束时恢复进入前的 AppKit 指针，重现面板时重新定位。导出仍取 ShotImage，ScreenCaptureKit 继续关闭光标采集。
+- swift build 退出 0。首次 swift test --filter aim 退出 1，深色遮罩断言把源灰度与转换后的设备 RGB 比较，差值约 0.050。改为在同一缓存位图比较选区内外分量，误差要求小于 0.009，复测 2 项均通过。覆盖 1x/2x 热点、透明中心、渐变和双层线，明暗画面的区域与滚动模式、框选中和编辑指针、2x 导出 PNG 逐像素核验。
+- 使用 mkdir -p build/aim-preview 后执行 FLIT_AIM_PREVIEW="$PWD/build/aim-preview" swift test --filter aim 可生成 light-start.png、light-drag.png、dark-start.png、dark-drag.png。已检查这四张预览。仅在测试输出中把原生光标图像合成到离屏视图上。未采集真实桌面，实体多屏切换、实际系统光标显示、移动流畅度与取消后的系统恢复仍需手动核对。
+- FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 和 FLIT_TEST_TRASH=1 swift test -c release 均退出 0。swift build、Debug 88/88（25.465 秒）、Release 88/88（25.440 秒）、scripts/build-app.sh 和隔离冒烟通过。file 确认 arm64，codesign --verify --strict 退出 0。未安装、推送、合并或发布。
