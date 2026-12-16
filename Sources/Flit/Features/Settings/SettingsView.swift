@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 
 @MainActor @Observable
@@ -145,23 +146,27 @@ struct SettingsView: View {
         SectionTitle(text: Strings.startup, symbol: "power")
       }
       Section {
-        TimelineView(.periodic(from: .now, by: 2)) { _ in
-          VStack(spacing: 12) {
-            permission(Strings.accessibility, AXIsProcessTrusted())
-            permission(Strings.postEvents, CGPreflightPostEventAccess())
-          }
+        let access = state.clipboard.permissions
+        VStack(spacing: 12) {
+          permission(Strings.accessibility, access.accessibility)
+          permission(Strings.postEvents, access.postEvents)
         }
-        HStack {
+        .onAppear { access.refresh() }
+        .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
+          access.refresh()
+        }
+        VStack(alignment: .leading, spacing: 8) {
           Text(Strings.permissionHint).font(.callout).foregroundStyle(.secondary)
-          Spacer()
-          Button(Strings.systemSettings) {
-            if let url = URL(
-              string:
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-            {
-              NSWorkspace.shared.open(url)
+          if !access.postEvents {
+            Text(Strings.retryHint).font(.callout).fixedSize(horizontal: false, vertical: true)
+          }
+          HStack {
+            if !access.postEvents && !access.requested {
+              Button(Strings.requestPaste) { access.requestPaste() }
             }
-          }.fixedSize()
+            Button(Strings.recheck) { access.refresh() }
+            Button(Strings.systemSettings) { ControlSettings.open() }
+          }
         }
       } header: {
         SectionTitle(text: Strings.permissions, symbol: "hand.raised")

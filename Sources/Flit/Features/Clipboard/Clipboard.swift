@@ -143,8 +143,15 @@ final class Clipboard {
   private var monitored: NSPasteboard = Board.current
   private var lastCount = 0
   private var skip = false
+  let permissions = ControlPermissions()
   private var warned = false
   private var nextCleanup = Date.distantPast
+
+  private func reportCopyOnly() {
+    guard !warned else { return }
+    warned = true
+    Dialog.message(Strings.copiedOnly)
+  }
 
   func start(_ storage: Storage, front: Frontmost, board: NSPasteboard = Board.current) async throws
   {
@@ -219,7 +226,7 @@ final class Clipboard {
   ) async {
     let app = front.target
     let captured = front.window
-    let authorized = CGPreflightPostEventAccess()
+    let authorized = permissions.refresh()
     guard let payload = try? await store?.payload(clip.id) else {
       message = Strings.clipError
       return
@@ -237,10 +244,7 @@ final class Clipboard {
       return
     }
     guard authorized else {
-      if !warned {
-        warned = true
-        Dialog.message(Strings.copiedOnly)
-      }
+      reportCopyOnly()
       return
     }
     guard let app, !app.isTerminated, app.isActive || NSApp.isActive else {
@@ -251,12 +255,22 @@ final class Clipboard {
     try? await Task.sleep(for: .milliseconds(80))
     let window = await captured?.value
     let focused = await window?.stillFocused() ?? true
+    let stillAuthorized = permissions.refresh()
     let check = PasteCheck(expected: app.processIdentifier, change: count)
     guard
       check.allows(
         front: NSWorkspace.shared.frontmostApplication?.processIdentifier,
         current: monitored.changeCount, sameWindow: focused),
-      !app.isTerminated, !IsSecureEventInputEnabled(),
+      !app.isTerminated, !IsSecureEventInputEnabled()
+    else {
+      Dialog.message(Strings.cancelledPaste)
+      return
+    }
+    guard stillAuthorized else {
+      reportCopyOnly()
+      return
+    }
+    guard
       let down = CGEvent(
         keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
       let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)

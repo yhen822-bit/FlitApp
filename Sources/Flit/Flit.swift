@@ -226,7 +226,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     DispatchQueue.main.async { [weak self] in self?.settings() }
   }
 
+  func applicationDidBecomeActive(_ notification: Notification) {
+    state.clipboard.permissions.refresh()
+  }
+
   @objc func settings() {
+    state.clipboard.permissions.refresh()
     launcher.hide()
     if settingsWindow == nil {
       let window = NSWindow(

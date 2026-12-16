@@ -31,7 +31,16 @@ enum Strings {
   static let postEvents = "模拟粘贴"
   static let enabled = "已授权"
   static let disabled = "未授权"
-  static let permissionHint = "管理窗口和自动粘贴需要辅助功能权限。你随时可以在系统设置中更改授权。"
+  static let requestPaste = "请求模拟粘贴权限"
+  static let recheck = "重新检查"
+  static let retryHint = "若已开启，请重新检查。仍未授权时，从菜单栏退出 Flit，再打开同一份应用。"
+  static var permissionHint: String {
+    switch ControlSettings() {
+    case .accessibility: "请在「隐私与安全性 → 辅助功能」中允许 Flit 控制电脑。"
+    case .deviceControl: "请在「隐私与安全性 → 设备控制和数据访问」中检查 Flit 的开关。"
+    case .split: "请按系统提示在「隐私与安全性」中检查「系统与 App 保护覆盖」或「无障碍」。授权范围可能因目标 App 而异。"
+    }
+  }
   static let systemSettings = "打开系统设置"
   static let storage = "本地存储"
   static let loading = "正在打开数据库…"
@@ -133,7 +142,7 @@ extension Strings {
   static let deleteAll = "删除全部"
   static let deleteWarning = "将永久删除本机所有剪贴板历史，包括置顶条目。"
   static let cancelledPaste = "目标或剪贴板已改变，已取消自动粘贴。"
-  static let copiedOnly = "已拷贝。请在系统设置中授予辅助功能权限以自动粘贴。"
+  static let copiedOnly = "已拷贝，可按 ⌘V 粘贴。请在 Flit 设置 → 通用中检查模拟粘贴权限。"
   static let preview = "快速预览"
   static let all = "全部类型"
   static let truncated = "仅摘要"

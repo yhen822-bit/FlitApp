@@ -212,14 +212,7 @@ final class WindowActions {
             color: shortcut ? .blue : .orange, size: 28)
           Text(message).font(.system(size: 14, weight: .medium))
           if access {
-            Button(Strings.systemSettings) {
-              if let url = URL(
-                string:
-                  "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-              {
-                NSWorkspace.shared.open(url)
-              }
-            }
+            Button(Strings.systemSettings) { ControlSettings.open() }
           }
         }.padding(.horizontal, 17).padding(.vertical, 13).flitGlass(radius: 23)
     )

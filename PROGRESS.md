@@ -292,3 +292,13 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - --smoke-test --check-history --render-test 首轮历史记录和预览通过，截图事件未完成，单独 --render-test 复测同样退出 1。build/SettingsCheck 等待 AX 元素超时，scripts/check-windows.sh build/Flit.app --launch --check-app 未激活模拟应用，去掉 --check-app 后无法获取模拟窗口，均退出 1。系统报告 CGSSessionScreenIsLocked=Yes，前台为 loginwindow。回下载校验通过的 v0.2.1 arm64 包在同一锁屏环境复现截图、应用激活和窗口失败。解锁后按以上命令复验。未更改系统权限或安装，未采集真实桌面，未测新机授权、物理按键及其他 macOS 版本。
 - 测试隔离。新增虚构截图直接投递测试首先因 Preferences.testSuite 为 nil 中止，未访问通用剪贴板。Core/Storage.swift:139 补充 SwiftPM 6.3 实际进程名 swiftpm-testing-helper。定向复测通过，负坐标窗口内按 4/3 缩放反选、取消待处理导出后剪贴板不变，再绘制箭头、双击并检查 960 × 460 PNG 及箭头像素。最终 FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 的完整测试为 57 项通过，无跳过，25.382 秒。
 - 最终 scripts/check.sh、scripts/build-dmg.sh、只读挂载并复核上述全部签名、架构、版本和启动检查、--smoke-test --check-history 均退出 0。三次独立记录 595、507、513 ms，选中和预览保持一致。最终 DMG SHA-256 为 c53b2b49302b7e15abe0dc1bec28c88b23801e7663c73e945d143a56bbde03fa。发布后按同一流程回下载验签。
+
+## 2026-12-16 模拟粘贴授权修复（本地测试构建 9，基于 c1af61a）
+
+- 已实现。用户在 27.2.1 退出重开后提示消失。旧版 TimelineView 每两秒读取一次 AX 与 PostEvent，不能触发权限请求，也不能强制系统丢弃进程内结果。未拿到当时两个 API 的返回值，无法区分视图更新延迟、进程内状态滞后和实际授权延迟。重启有效只说明重新检查时状态可能变化。
+- 已实现。ControlPermissions 在主线程独立核对 AX 和 PostEvent。启动、回前台、设置重显、通用页显示及两秒定时、手动重新检查和发送前使用同一检查。只有用户点击才调用 CGRequestPostEventAccess，每进程最多一次，不持久化授权或信任请求返回值。系统可能不再提示。仍未生效时引导手动退出并打开同一份 Flit，不自动退出。发送前等待结束后再次预检，保留仅拷贝、一次提示、焦点、目标进程、安全输入与剪贴板变更保护。
+- 已实现。旧系统沿用辅助功能入口。27 系列打开隐私与安全性，失败时尝试打开系统设置，提供手动路径。27.0–27.2.x 指向设备控制和数据访问，27.3 起按 Apple 公告提示拆分后的项目。系统设置 URL 能否精确定位仍需真机确认，未假设单个 App 的授权能通过全局预检。
+- 验证环境为 macOS 26.7.4、Apple Silicon、Swift 6.3.3。首次 swift build 退出 1，编译期间修改了 Strings.swift 的翻译。停止修改后重跑退出 0（6.40 秒）。首轮 FLIT_TEST_TRASH=1 swift test 退出 0，61 项通过（25.362 秒）。新增四项用虚构状态覆盖拒绝与重复请求、延迟生效和撤销、重建权限对象及系统版本分支。随后调整发送前判断顺序，目标变化时优先报告取消。
+- 最终 FLIT_TEST_TRASH=1 swift test 退出 0，61/61 通过（25.306 秒）。FLIT_UNIVERSAL=0 scripts/build-app.sh 退出 0，Release 编译 63.02 秒。scripts/build-dmg.sh 退出 0，hdiutil verify 通过。保留 0.2.2，构建号升至 9，测试映像改名 build/Flit-0.2.2-build9-arm64.dmg，与正式包区分。SHA-256 为 a37ecb1436378333ef9f21f2a383dd6db506910e794d66f3c081954605a513ed。shasum -a 256 -c、只读挂载、codesign --verify --strict --all-architectures、cmp 和 Applications 链接检查退出 0。arm64，org.yhen.flit，LSUIElement=true，最低 14.0，沿用仓库本地签名，未公证。
+- build/Flit.app/Contents/MacOS/Flit --smoke-test --check-history 退出 0。索引 67 项，本进程 AX 与 PostEvent 均为 true。临时数据库和独立粘贴板三次匹配（592、508、511 ms），预览选择、输入、设置反复开关及菜单退出通过。未读取私人剪贴板，未修改系统授权、安装、推送或发布。
+- 待验证。本机锁屏，未测试真实授权弹窗、拒绝后首次提示、真实焦点切换和跨进程粘贴。请按 README「窗口管理和模拟粘贴」在 27.2.1 检查开关、重新检查、退出重开、授权及撤销，另在 27.3 核对限定目标和系统设置入口。未在 macOS 14–15 或 27 真机运行。
