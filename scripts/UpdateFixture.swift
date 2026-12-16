@@ -29,11 +29,11 @@ enum Fixture {
     }
     Task {
       do {
-        let release = try await Transfer.latest(token: "fixture")
+        let release = try await Transfer.latest()
         guard try release.newer(than: "1.0.0") else { exit(3) }
-        let sum = try await release.asset(".sha256").download(token: "fixture")
+        let sum = try await release.asset(".sha256").download()
         defer { try? FileManager.default.removeItem(at: sum) }
-        let image = try await release.asset().download(token: "fixture") { value in
+        let image = try await release.asset().download() { value in
           if value >= 1 { print("progress complete") }
         }
         defer { try? FileManager.default.removeItem(at: image) }

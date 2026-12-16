@@ -55,3 +55,20 @@ private func published(_ tag: String, draft: Bool = false, beta: Bool = false) -
   #expect(Board.snapshot(board) == nil)
   #expect(Board.linkText(board, expected: board.changeCount) == nil)
 }
+
+@Test func anonymousRateLimit() throws {
+  let now = Date(timeIntervalSince1970: 1000)
+  func limit(_ code: Int, _ headers: [String: String]) throws -> Date? {
+    let response = try #require(
+      HTTPURLResponse(
+        url: URL(string: "https://example.org")!,
+        statusCode: code, httpVersion: nil, headerFields: headers))
+    return RateLimit(response, now: now)?.until
+  }
+  #expect(try limit(429, ["retry-after": "120"]) == now.addingTimeInterval(120))
+  #expect(
+    try limit(403, ["X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "2000"])
+      == now.addingTimeInterval(1000))
+  #expect(try limit(403, [:]) == now.addingTimeInterval(60))
+  #expect(try limit(200, [:]) == nil)
+}

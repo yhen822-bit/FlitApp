@@ -320,3 +320,10 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - bash scripts/check-update.sh 退出 0。单独编译生产下载与安装代码，测试副本仅替换 API 地址，回环 HTTP 服务提供虚构发布与真实测试 DMG。404、临时签名拒绝、下载进度、故障版早退自动回到 1.0.0、正常重启至 2.0.0、两次偏好保留与暂存目录清理通过。使用独立测试应用，不接触私人凭据或历史。
 - scripts/build-dmg.sh、hdiutil verify、shasum -a 256 -c、只读挂载、codesign --verify --strict --all-architectures、二进制 cmp、架构与 Info.plist 检查均退出 0。build/Flit-0.2.4-arm64.dmg 对应 .sha256 为 a298c392c9709d5b68fd403ccd734b3b1e20f710a288cdd291aabb5f237f2798。签名证书与项目固定身份及本机用户应用目录中的 Flit 叶证书一致，org.yhen.flit、LSUIElement=true。
 - 待验证项目见 README「应用内更新」。未用真实私有凭据，未实测 GitHub CDN、钥匙串交互、另一台 Mac、macOS 14、Gatekeeper 和 TCC 跨版本保留，未对已安装应用执行升级。自签名未公证，不能保证系统免提示。签名轮换需手动迁移，四秒后的崩溃、强制终止、断电及用户数据迁移不在回滚范围内。下一步用专用只读令牌与更高正式版本在独立测试机验收。
+
+## 2026-12-16 · 0.2.5（12）匿名更新，本地验证完成
+
+- 更新模块移除钥匙串访问、授权配置和请求凭据，不读取、发送或删除旧令牌。复用自动检查偏好、每日节流和手动入口。403/429 按 Retry-After、额度耗尽后的 X-RateLimit-Reset 及至少一分钟的等待时间退避，跨重启保留重试时间。继续验证校验文件、架构、标识、版本、签名证书，安装及回滚流程不变。
+- FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 退出 0。swift build、swift test（66/66，25.348 秒）、scripts/build-app.sh（Release）、签名、包结构与 --smoke-test 通过。索引 67 项，输入、紧凑模式、设置、更新入口、菜单退出通过。bash scripts/check-update.sh 退出 0，回环服务拒绝授权头和 Cookie，模拟下载缺失、签名拒绝、进度、回滚到 1.0.0、升级到 2.0.0、重启与偏好保留均通过。
+- scripts/build-dmg.sh 退出 0，hdiutil verify 通过。Flit-0.2.5-arm64.dmg 的 SHA-256 为 4e7a792cd350a315a7739cfabb202af6bbe2e31c60de3f9c4d5647fdc64ad11c。仅 arm64，org.yhen.flit，最低 macOS 14，原签名证书，自签未公证。
+- 公开前审查尚未放行，未推送、发布或升级本机。用生产 Transfer.latest() 独立探测真实匿名接口得到 RateLimit，curl 匿名复核返回 403。公开后再按 README 验证无凭据 latest 与附件、实机安装与权限保留。未测试其他 Mac 和 macOS 14。

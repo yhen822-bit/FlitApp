@@ -1,10 +1,8 @@
 import CryptoKit
 import Foundation
-import LocalAuthentication
-import Security
 
 enum UpdateFailure: String, Error {
-  case access = "请检查钥匙串授权、令牌有效期和仓库读取权限。"
+  case unavailable = "未找到公开版本或附件，请稍后重试。"
   case release = "正式版信息或安装包不完整，请稍后重试。"
   case network = "下载失败，请检查网络后重试。"
   case checksum = "安装包校验失败，已停止更新。"
@@ -13,45 +11,17 @@ enum UpdateFailure: String, Error {
   case install = "安装失败，请检查磁盘空间和系统安全提示后重试。"
 }
 
-enum UpdateKey {
-  private static var query: [String: Any] {
-    [
-      kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "Flit") + ".updates",
-      kSecAttrAccount as String: "yhen822-bit/FlitApp",
-    ]
-  }
+struct RateLimit: Error {
+  let until: Date
 
-  static func read(silent: Bool) throws -> String {
-    var request = query
-    request[kSecReturnData as String] = true
-    if silent {
-      let context = LAContext()
-      context.interactionNotAllowed = true
-      request[kSecUseAuthenticationContext as String] = context
-    }
-    var result: CFTypeRef?
-    guard SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess,
-      let data = result as? Data, let token = String(data: data, encoding: .utf8)
-    else { throw UpdateFailure.access }
-    return token
-  }
-
-  static func store(_ token: String?) throws {
-    if let token {
-      guard token.hasPrefix("github_pat_"), token.utf8.count < 256,
-        token.utf8.allSatisfy({ (33...126).contains($0) })
-      else { throw UpdateFailure.access }
-      let value = [kSecValueData as String: Data(token.utf8)]
-      var status = SecItemUpdate(query as CFDictionary, value as CFDictionary)
-      if status == errSecItemNotFound {
-        status = SecItemAdd(query.merging(value) { _, new in new } as CFDictionary, nil)
-      }
-      guard status == errSecSuccess else { throw UpdateFailure.access }
-    } else {
-      let status = SecItemDelete(query as CFDictionary)
-      guard [errSecSuccess, errSecItemNotFound].contains(status) else { throw UpdateFailure.access }
-    }
+  init?(_ response: HTTPURLResponse, now: Date = Date()) {
+    guard [403, 429].contains(response.statusCode) else { return nil }
+    let delay = Int(response.value(forHTTPHeaderField: "Retry-After") ?? "") ?? 60
+    let reset =
+      response.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0"
+      ? Int(response.value(forHTTPHeaderField: "X-RateLimit-Reset") ?? "") ?? 0 : 0
+    until = max(
+      now.addingTimeInterval(Double(max(delay, 60))), Date(timeIntervalSince1970: Double(reset)))
   }
 }
 
@@ -142,9 +112,13 @@ final class Transfer: NSObject, URLSessionDownloadDelegate {
     didFinishDownloadingTo location: URL
   ) {
     do {
-      let code = (downloadTask.response as? HTTPURLResponse)?.statusCode
+      guard let response = downloadTask.response as? HTTPURLResponse else {
+        throw UpdateFailure.network
+      }
+      if let limit = RateLimit(response) { throw limit }
+      let code = response.statusCode
       guard code == 200 else {
-        throw [401, 403, 404].contains(code) ? UpdateFailure.access : UpdateFailure.network
+        throw code == 404 ? UpdateFailure.unavailable : UpdateFailure.network
       }
       let length = try location.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
       guard size < 0 ? length <= -size : length == size else { throw UpdateFailure.network }
@@ -158,7 +132,7 @@ final class Transfer: NSObject, URLSessionDownloadDelegate {
     completion.continuation.finish(throwing: error)
   }
 
-  func fetch(_ route: String, token: String) async throws -> URL {
+  func fetch(_ route: String) async throws -> URL {
     let config = URLSessionConfiguration.ephemeral
     config.urlCredentialStorage = nil
     config.httpCookieStorage = nil
@@ -168,7 +142,7 @@ final class Transfer: NSObject, URLSessionDownloadDelegate {
     defer { session.invalidateAndCancel() }
     var request = URLRequest(
       url: URL(string: "https://api.github.com/repos/yhen822-bit/FlitApp/releases/" + route)!)
-    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    request.setValue("Flit-Updater", forHTTPHeaderField: "User-Agent")
     request.setValue(
       size < 0 ? "application/vnd.github+json" : "application/octet-stream",
       forHTTPHeaderField: "Accept")
@@ -193,15 +167,15 @@ final class Transfer: NSObject, URLSessionDownloadDelegate {
     }
   }
 
-  static func latest(token: String) async throws -> Release {
-    let file = try await Transfer(size: -2_000_000) { _ in }.fetch("latest", token: token)
+  static func latest() async throws -> Release {
+    let file = try await Transfer(size: -2_000_000) { _ in }.fetch("latest")
     defer { try? FileManager.default.removeItem(at: file) }
     return try JSONDecoder().decode(Release.self, from: Data(contentsOf: file))
   }
 }
 
 extension Release.Asset {
-  func download(token: String, progress: @escaping UpdateProgress = { _ in }) async throws -> URL {
-    try await Transfer(size: size, progress: progress).fetch("assets/\(id)", token: token)
+  func download(progress: @escaping UpdateProgress = { _ in }) async throws -> URL {
+    try await Transfer(size: size, progress: progress).fetch("assets/\(id)")
   }
 }

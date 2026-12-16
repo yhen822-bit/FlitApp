@@ -13,7 +13,7 @@ python3 -u - <<'PY' >port &
 import http.server
 class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
-        assert self.headers['Authorization'] == 'Bearer fixture'
+        assert 'Authorization' not in self.headers and 'Cookie' not in self.headers
         super().do_GET()
 server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
 print(server.server_port)
@@ -51,7 +51,7 @@ grep -q invalid log
 grep -q "progress complete" log
 rm assets/1
 upgrade >log && exit 1
-grep -q access log
+grep -q unavailable log
 echo 'PASS signature rejection and missing download'
 package "$identity"
 touch broken

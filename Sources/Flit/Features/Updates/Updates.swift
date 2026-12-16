@@ -12,19 +12,17 @@ final class Updates {
     }
   }
   var last = Preferences.current.object(forKey: "updateCheck") as? Date
-  var authorized = Preferences.current.bool(forKey: "updateKeySaved")
   var release: Release?
   var status = ""
   var progress: Double?
   var task: Task<Void, Never>?
   var background = false
-  var savingKey = false
   var busy: Bool { task != nil }
   var canRestart: () -> Bool = { false }
   var announce: (Bool) -> Void = { _ in }
 
   func tick() {
-    guard automatic, authorized, !busy,
+    guard automatic, !busy,
       last.map({ Date().timeIntervalSince($0) >= 86400 }) ?? true
     else { return }
     check(silent: true)
@@ -32,10 +30,7 @@ final class Updates {
 
   func check(silent: Bool = false) {
     guard !busy, Preferences.testSuite == nil else { return }
-    guard authorized else {
-      status = "请先在下方保存只读令牌。"
-      return
-    }
+    guard mayRequest() else { return }
     background = silent
     last = Date()
     Preferences.current.set(last, forKey: "updateCheck")
@@ -46,7 +41,7 @@ final class Updates {
         background = false
       }
       do {
-        let result = try await Transfer.latest(token: UpdateKey.readAsync(silent: silent))
+        let result = try await Transfer.latest()
         try Task.checkCancellation()
         if try result.newer(than: current) {
           _ = try result.asset()
@@ -62,33 +57,25 @@ final class Updates {
     }
   }
 
-  func key(_ value: String?) {
-    guard !busy, Preferences.testSuite == nil else { return }
-    savingKey = true
-    task = Task {
-      defer { savingKey = false }
-      do {
-        try await Task.detached { try UpdateKey.store(value) }.value
-        authorized = value != nil
-        Preferences.current.set(authorized, forKey: "updateKeySaved")
-        release = nil
-        announce(false)
-        status = "已移除本机凭据"
-        task = nil
-        if authorized && !Task.isCancelled { check() }
-      } catch {
-        fail(error)
-        task = nil
-      }
-    }
+  private func mayRequest() -> Bool {
+    guard let until = Preferences.current.object(forKey: "updateRetryAfter") as? Date,
+      until > Date()
+    else { return true }
+    status = "GitHub 暂时限制请求，请在 " + until.formatted() + " 后重试。"
+    return false
   }
 
   private func fail(_ error: Error) {
+    if let limit = error as? RateLimit {
+      Preferences.current.set(limit.until, forKey: "updateRetryAfter")
+      _ = mayRequest()
+      return
+    }
     status = Task.isCancelled ? "已取消" : (error as? UpdateFailure ?? .network).rawValue
   }
 
   func download() {
-    guard !busy, let release, Preferences.testSuite == nil else { return }
+    guard !busy, let release, Preferences.testSuite == nil, mayRequest() else { return }
     progress = 0
     status = "正在下载…"
     let installer = Installer(app: Bundle.main.bundleURL, id: UUID())
@@ -131,18 +118,11 @@ final class Updates {
   }
 }
 
-extension UpdateKey {
-  static func readAsync(silent: Bool) async throws -> String {
-    try await Task.detached { try read(silent: silent) }.value
-  }
-}
-
 extension Release {
   func prepare(_ installer: Installer, progress: @escaping UpdateProgress) async throws {
-    let token = try await UpdateKey.readAsync(silent: false)
-    let sum = try await asset(".sha256").download(token: token)
+    let sum = try await asset(".sha256").download()
     defer { try? FileManager.default.removeItem(at: sum) }
-    let file = try await asset().download(token: token, progress: progress)
+    let file = try await asset().download(progress: progress)
     defer { try? FileManager.default.removeItem(at: file) }
     try Task.checkCancellation()
     try verify(file, checksum: Data(contentsOf: sum))
@@ -155,7 +135,6 @@ extension Release {
 
 struct UpdateSettings: View {
   @Bindable var model: Updates
-  @State private var key = ""
 
   var body: some View {
     Form {
@@ -167,7 +146,7 @@ struct UpdateSettings: View {
           Button(Updates.checkTitle) { model.check() }.disabled(model.busy)
           if model.busy {
             ProgressView().controlSize(.small)
-            if !model.savingKey { Button("取消") { model.task?.cancel() } }
+            Button("取消") { model.task?.cancel() }
           }
           Spacer()
           Text(model.status).foregroundStyle(.secondary)
@@ -187,25 +166,6 @@ struct UpdateSettings: View {
           }.disabled(model.busy)
         }
       }
-      Section("私有仓库授权") {
-        Text("在 GitHub 创建细粒度令牌，仅选择 yhen822-bit/FlitApp 仓库，将 Contents 设为只读。令牌保存在本机钥匙串，到期后请更换。")
-        Link(
-          "在 GitHub 创建令牌",
-          destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
-        SecureField("细粒度令牌", text: $key)
-        HStack {
-          Button(model.authorized ? "更换并检查" : "保存并检查") {
-            model.key(key.trimmingCharacters(in: .whitespacesAndNewlines))
-            key = ""
-          }.disabled(key.isEmpty)
-          if model.authorized {
-            Button("移除本机凭据") {
-              model.key(nil)
-              key = ""
-            }
-          }
-        }.disabled(model.busy)
-      }
-    }.formStyle(.grouped).onDisappear { key = "" }
+    }.formStyle(.grouped)
   }
 }
