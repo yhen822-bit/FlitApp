@@ -1,6 +1,7 @@
 import SwiftUI
 
 extension WindowTarget {
+  static var cycle: WindowCycle<AXUIElement>?
   private static var undo = UndoFrames<AXUIElement>()
 
   private func writable(_ key: String) -> Bool {
@@ -30,6 +31,7 @@ extension WindowTarget {
       if AXUIElementCopyAttributeValue(key, kAXRoleAttribute as CFString, &role)
         == .invalidUIElement
       {
+        if cycle?.key == key { cycle = nil }
         undo.remove(key)
       }
     }
@@ -47,6 +49,9 @@ extension WindowTarget {
     guard stillFocused(), let original = frame(),
       let index = ScreenArea.best(screens, for: original)
     else { return Strings.missingWindow }
+    var cycle = WindowCycle(previous: Self.cycle, key: element, command: command,
+                            screen: screens[index], options: options, before: original)
+    Self.cycle = nil
     var value: CFTypeRef?
     AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &value)
     if command == .fullScreen {
@@ -58,7 +63,7 @@ extension WindowTarget {
         current ? kCFBooleanFalse : kCFBooleanTrue) == .success ? nil : Strings.unsupported
     }
     if value as? Bool == true { return Strings.unsupported }
-    let target: CGRect
+    var target: CGRect
     if command == .moveExact || command == .resizeExact {
       guard let exact,
         screens.contains(where: {
@@ -76,7 +81,8 @@ extension WindowTarget {
     } else {
       guard
         let rect = screens[index].target(
-          command, original: original, edge: options.edge, gap: options.gap)
+          command, original: cycle?.original ?? original, edge: options.edge, gap: options.gap,
+          step: cycle?.step ?? 0)
       else {
         return Strings.unsupported
       }
@@ -86,7 +92,11 @@ extension WindowTarget {
     guard writable(kAXPositionAttribute), !resize || writable(kAXSizeAttribute) else {
       return Strings.unsupported
     }
-    if original == target { return nil }
+    if original == target {
+      Self.cycle = cycle
+      if command == .restore { Self.undo.remove(element) }
+      return nil
+    }
     if options.animate && command != .next && command != .previous {
       for step in 1...5 {
         let progress = 1 - pow(1 - CGFloat(step) / 6, 2)
@@ -99,12 +109,17 @@ extension WindowTarget {
         try? await Task.sleep(for: .milliseconds(16))
       }
     }
-    func matchesTarget() -> Bool {
-      guard let actual = frame() else { return false }
-      return abs(actual.width - target.width) <= 2 && abs(actual.height - target.height) <= 2
-        && abs(actual.minX - target.minX) <= 2 && abs(actual.minY - target.minY) <= 2
+    func matchesTarget() -> Bool { frame()?.isNear(target) == true }
+    let written = write(target, resize: resize)
+    var applied = written && matchesTarget()
+    if written, !applied, command.cycles, let actual = frame(),
+      actual.size != target.size,
+      let adjusted = screens[index].anchored(command, size: actual.size, edge: options.edge)
+    {
+      // A minimum size or resize increment can change the width after positioning.
+      target = adjusted
+      applied = matchesTarget() || (write(adjusted, resize: false) && matchesTarget())
     }
-    var applied = write(target, resize: resize) && matchesTarget()
     if !applied && ScreenArea.best(screens, for: target) != index {
       // AppKit may clamp the initial size to the source display until the move settles.
       try? await Task.sleep(for: .milliseconds(80))
@@ -115,7 +130,9 @@ extension WindowTarget {
       _ = write(original, resize: resize)
       return Strings.unsupported
     }
-    Self.undo.success(element, original: original, command: command)
+    cycle?.actual = frame() ?? target
+    Self.cycle = cycle
+    Self.undo.success(element, original: cycle?.original ?? original, command: command)
     return nil
   }
 }
@@ -125,6 +142,7 @@ final class WindowActions {
   var restrictedTo: pid_t?
   var fixtureInput: ((WindowCommand, CGRect) -> CGRect)?
   private(set) var hud: NSPanel?
+  private var pending: Task<Void, Never>?
   private var dismiss: Task<Void, Never>?
 
   func run(_ command: WindowCommand, front: Frontmost) {
@@ -141,10 +159,15 @@ final class WindowActions {
       return
     }
     let screens = NSScreen.screens.map {
-      ScreenArea.fromAppKit(
+      var area = ScreenArea.fromAppKit(
         frame: $0.frame, visible: $0.visibleFrame, primaryTop: primary.frame.maxY)
+      area.displayID = ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+      return area
     }
-    Task {
+    // Serialize rapid presses across animation suspension points, preserving each capture.
+    let previous = pending
+    pending = Task {
+      await previous?.value
       guard let window = await captured.value, !target.isTerminated,
         target.isActive || NSApp.isActive
       else {

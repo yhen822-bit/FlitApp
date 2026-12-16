@@ -67,10 +67,10 @@ extension Launcher {
       .left, .restore, .center, .maxHeight, .maxWidth, .top, .bottom, .right,
       .topLeft, .topRight, .bottomLeft, .bottomRight, .thirdLeft, .thirdMiddle, .thirdRight,
       .sixthTL, .sixthTC, .sixthTR, .sixthBL, .sixthBC, .sixthBR,
-      .reasonable, .moveExact, .resizeExact, .maximize,
+      .fixedCenter, .reasonable, .moveExact, .resizeExact, .maximize,
       .next, .left, .right, .previous, .fullScreen, .fullScreen, .minimizeAll,
     ]
-    guard Set(sequence) == Set(WindowCommand.allCases) else { return }
+    guard Set(sequence) == Set(WindowCommand.supported) else { return }
     let input: (WindowCommand, CGRect) -> CGRect = { command, frame in
       var result = frame
       if command == .moveExact {

@@ -37,7 +37,7 @@ import Testing
 }
 
 @Test func englishCommand() {
-  let result = Fuzzy.search(WindowCommand.allCases.map(\.row), query: "left half")
+  let result = Fuzzy.search(WindowCommand.supported.map(\.row), query: "left half")
   #expect(result.first?.id == WindowCommand.left.id)
 }
 
@@ -69,7 +69,7 @@ import Testing
   #expect(quarters[3].origin == CGPoint(x: -960, y: 540))
   #expect(screens[0].target(.maxWidth, original: original)?.height == original.height)
   #expect(screens[0].target(.maxHeight, original: original)?.width == original.width)
-  #expect(Set(WindowCommand.allCases.map(\.id)).count == Strings.windowCommands.count)
+  #expect(Set(WindowCommand.supported.map(\.id)).count == Strings.windowCommands.count)
 }
 
 @Test func dockBoundary() {
@@ -98,4 +98,77 @@ import Testing
   #expect(WindowCommand.moveExact.exactFrame(["-500", "20"], original: bounds)?.minX == -500)
   #expect(WindowCommand.resizeExact.exactFrame(["0", "40"], original: bounds) == nil)
   #expect(WindowCommand.resizeExact.exactFrame(["640", "480"], original: bounds)?.width == 640)
+}
+
+@Test func fourPressesAcrossDisplays() throws {
+  let options = WindowOptions(edge: 10, gap: 12)
+  for bounds in [CGRect(x: -1220, y: 28, width: 1220, height: 890),
+                 CGRect(x: 0, y: -1000, width: 1520, height: 941)] {
+    let screen = ScreenArea(frame: bounds, visible: bounds)
+    let region = bounds.insetBy(dx: options.edge, dy: options.edge)
+    let short = CGRect(x: bounds.minX + 63, y: bounds.minY + 51, width: 411, height: 204)
+    for command in [WindowCommand.left, .right, .fixedCenter] {
+      var before = short
+      var last: WindowCycle<Int>?
+      var undo = UndoFrames<Int>()
+      let unit = (region.width - options.gap) / 6
+      let widths = command == .fixedCenter
+        ? [0.6, 0.5, 0.8, 0.6].map { round(region.width * $0) }
+        : [3, 2, 4, 3].map { unit * CGFloat($0) }
+      for width in widths {
+        var cycle = try #require(WindowCycle(previous: last, key: 1, command: command,
+          screen: screen, options: options, before: before))
+        let result = try #require(screen.target(command, original: before,
+          edge: options.edge, gap: options.gap, step: cycle.step))
+        #expect(result.width == width)
+        #expect(result.minY == region.minY && result.maxY == region.maxY)
+        if command == .left { #expect(result.minX == region.minX) }
+        if command == .right { #expect(result.maxX == region.maxX) }
+        if command == .fixedCenter { #expect(result.midX == region.midX) }
+        cycle.actual = result
+        last = cycle
+        before = result
+        undo.success(1, original: cycle.original, command: command)
+        #expect(undo.frames[1] == short)
+      }
+      undo.success(1, original: before, command: .restore)
+      #expect(undo.frames.isEmpty)
+    }
+    #expect(screen.target(.center, original: short)?.size == short.size)
+  }
+}
+
+@Test func cycleConstraintsAndResets() throws {
+  let bounds = CGRect(x: -999, y: 27, width: 999, height: 711)
+  let screen = ScreenArea(displayID: 1, frame: bounds, visible: bounds)
+  let original = bounds.insetBy(dx: 90, dy: 100)
+  let size = CGSize(width: 550, height: 711)
+  let actual = try #require(screen.anchored(.right, size: size, edge: 0))
+  #expect(actual.maxX == bounds.maxX)
+  let centered = try #require(screen.anchored(.fixedCenter, size: size, edge: 0))
+  #expect(abs(centered.midX - bounds.midX) <= 0.5)
+  #expect(screen.anchored(.left, size: CGSize(width: 1000, height: 711), edge: 0) == nil)
+  var first = try #require(WindowCycle(previous: nil, key: 1, command: .right,
+    screen: screen, options: .init(), before: original))
+  first.actual = actual
+  func next(_ command: WindowCommand = .right, key: Int = 1, id: UInt32 = 1, dx: CGFloat = 0)
+    -> WindowCycle<Int>? {
+    var area = screen
+    area.displayID = id
+    return WindowCycle(previous: first, key: key, command: command, screen: area,
+      options: .init(), before: actual.offsetBy(dx: dx, dy: 0))
+  }
+  #expect(next(dx: 1)?.step == 1)
+  #expect(next(dx: -10)?.step == 0)
+  #expect(next(dx: -10)?.original == actual.offsetBy(dx: -10, dy: 0))
+  #expect(next(.left)?.step == 0)
+  #expect(next(.fixedCenter)?.step == 0)
+  #expect(next(key: 2)?.step == 0)
+  #expect(next(id: 2)?.step == 0)
+  #expect(next(.maximize) == nil)
+  for step in 0..<3 {
+    let left = try #require(screen.target(.left, original: original, gap: 8, step: step))
+    let right = try #require(screen.target(.right, original: original, gap: 8, step: [0,2,1][step]))
+    #expect(right.minX - left.maxX == 8)
+  }
 }

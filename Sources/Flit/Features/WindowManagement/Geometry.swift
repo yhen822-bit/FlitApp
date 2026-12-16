@@ -1,11 +1,32 @@
 import Foundation
 
-enum WindowCommand: Int, CaseIterable, Sendable {
+enum WindowCommand: Int, Sendable {
   case left, right, top, bottom, maximize, center, restore
   case maxHeight, maxWidth, thirdLeft, thirdMiddle, thirdRight
   case topLeft, topRight, bottomLeft, bottomRight, fullScreen, previous, next
   case sixthTL, sixthTC, sixthTR, sixthBL, sixthBC, sixthBR
-  case reasonable, moveExact, resizeExact, minimizeAll
+  case reasonable, moveExact, resizeExact, minimizeAll, fixedCenter
+
+  // Launcher and visibility settings share this catalog. Old IDs remain routable by Carbon.
+  static let allCases: [Self] = [
+    .left, .right, .fixedCenter, .center, .maximize, .restore, .top, .bottom,
+    .maxHeight, .maxWidth, .fullScreen, .previous, .next, .reasonable,
+    .moveExact, .resizeExact, .minimizeAll,
+  ]
+  static let legacy: [Self] = [
+    .thirdLeft, .thirdMiddle, .thirdRight, .topLeft, .topRight, .bottomLeft, .bottomRight,
+    .sixthTL, .sixthTC, .sixthTR, .sixthBL, .sixthBC, .sixthBR,
+  ]
+  static let supported = allCases + legacy
+  var cycles: Bool { self == .left || self == .right || self == .fixedCenter }
+  var shortcutTitle: String {
+    switch self {
+    case .left, .right: title + Strings.sideCycle
+    case .fixedCenter: title + Strings.centerCycle
+    default: title
+    }
+  }
+
   var id: String { "window." + String(describing: self) }
   var title: String { Strings.windowCommands[rawValue].0 }
   var row: ResultRow {
@@ -15,7 +36,8 @@ enum WindowCommand: Int, CaseIterable, Sendable {
   }
 }
 
-struct ScreenArea: Sendable {
+struct ScreenArea: Sendable, Equatable {
+  var displayID: UInt32? = nil
   let frame: CGRect
   let visible: CGRect
 
@@ -42,7 +64,7 @@ struct ScreenArea: Sendable {
     return screens.indices.max { area($0) < area($1) }
   }
 
-  func target(_ command: WindowCommand, original: CGRect, edge: CGFloat = 0, gap: CGFloat = 0)
+  func target(_ command: WindowCommand, original: CGRect, edge: CGFloat = 0, gap: CGFloat = 0, step: Int = 0)
     -> CGRect?
   {
     let region = visible.insetBy(dx: edge, dy: edge)
@@ -50,11 +72,21 @@ struct ScreenArea: Sendable {
     let width = floor((region.width - gap) / 2)
     let height = floor((region.height - gap) / 2)
     switch command {
-    case .left: return CGRect(x: region.minX, y: region.minY, width: width, height: region.height)
-    case .right:
-      return CGRect(
-        x: region.minX + width + gap, y: region.minY, width: region.width - width - gap,
-        height: region.height)
+    case .left, .right, .fixedCenter:
+      let size: CGSize
+      if command == .fixedCenter {
+        let fraction: CGFloat = [0.6, 0.5, 0.8][step % 3]
+        size = CGSize(width: round(region.width * fraction), height: region.height)
+      } else {
+        // Complementary splits share one gap, including on odd-width screens.
+        let available = region.width - gap
+        let cut = floor(available / 3)
+        let widths = command == .left
+          ? [width, cut, floor(available * 2 / 3)]
+          : [available - width, available - floor(available * 2 / 3), available - cut]
+        size = CGSize(width: widths[step % 3], height: region.height)
+      }
+      return anchored(command, size: size, edge: edge)
     case .top: return CGRect(x: region.minX, y: region.minY, width: region.width, height: height)
     case .bottom:
       return CGRect(
@@ -114,6 +146,16 @@ struct UndoFrames<Key: Hashable> {
 }
 
 extension ScreenArea {
+  func anchored(_ command: WindowCommand, size: CGSize, edge: CGFloat) -> CGRect? {
+    let region = visible.insetBy(dx: edge, dy: edge)
+    guard command.cycles, size.width > 0, size.height > 0,
+      size.width <= region.width, size.height <= region.height else { return nil }
+    let x = command == .fixedCenter ? round(region.midX - size.width / 2)
+      : (command == .left ? region.minX : region.maxX - size.width)
+    let y = command == .fixedCenter ? round(region.midY - size.height / 2) : region.minY
+    return CGRect(origin: CGPoint(x: x, y: y), size: size)
+  }
+
   func move(_ rect: CGRect, to destination: ScreenArea, edge: CGFloat = 0) -> CGRect {
     let source = visible.insetBy(dx: edge, dy: edge)
     let target = destination.visible.insetBy(dx: edge, dy: edge)
@@ -138,4 +180,42 @@ struct WindowOptions: Sendable {
   var edge: CGFloat = 0
   var gap: CGFloat = 0
   var animate = false
+}
+
+struct WindowCycle<Key: Equatable> {
+  let key: Key
+  let command: WindowCommand
+  let screen: ScreenArea
+  let edge: CGFloat
+  let gap: CGFloat
+  let original: CGRect
+  let step: Int
+  var actual: CGRect
+
+  init?(previous: Self?, key: Key, command: WindowCommand, screen: ScreenArea,
+        options: WindowOptions, before: CGRect) {
+    guard command.cycles else { return nil }
+    self.key = key
+    self.command = command
+    self.screen = screen
+    edge = options.edge
+    gap = options.gap
+    actual = before
+    if let previous, previous.key == key, previous.command == command,
+      previous.screen == screen, previous.edge == edge, previous.gap == gap,
+      previous.actual.isNear(before) {
+      original = previous.original
+      step = previous.step + 1
+    } else {
+      original = before
+      step = 0
+    }
+  }
+}
+
+extension CGRect {
+  func isNear(_ other: CGRect) -> Bool {
+    abs(width - other.width) <= 2 && abs(height - other.height) <= 2
+      && abs(minX - other.minX) <= 2 && abs(minY - other.minY) <= 2
+  }
 }

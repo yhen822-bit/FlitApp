@@ -3,6 +3,17 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 app=${1:-build/Flit.app}
 fixture=build/FlitWindowFixture.app
+log=$(mktemp)
+temporary=""
+cleanup() {
+    rm -f "$log"
+    if [[ -n "$temporary" ]]; then rm -rf "$temporary"; fi
+}
+trap cleanup EXIT
+if [[ "${3:-}" == --check-cycles ]]; then
+    temporary=$(mktemp -d build/cycles.XXXXXX)
+    fixture="$temporary/FlitWindowFixture.app"
+fi
 mkdir -p "$fixture/Contents/MacOS"
 swiftc -parse-as-library scripts/WindowFixture.swift -o "$fixture/Contents/MacOS/FlitWindowFixture"
 cat > "$fixture/Contents/Info.plist" <<'PLIST'
@@ -15,10 +26,12 @@ cat > "$fixture/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 codesign -s - -f "$fixture"
-log=$(mktemp)
-trap 'rm -f "$log"' EXIT
 args=(--smoke-test --check-windows "$PWD/$fixture")
 expected="PASS: external windows"
+if [[ "${3:-}" == --check-cycles ]]; then
+    args+=(--check-cycles)
+    expected="PASS: window cycles"
+fi
 if [[ "${3:-}" == --check-app ]]; then
     args+=(--check-app)
     expected="PASS: application shortcut"

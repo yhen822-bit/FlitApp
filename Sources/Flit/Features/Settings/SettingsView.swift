@@ -265,10 +265,18 @@ struct SettingsView: View {
       }
       Section {
         ForEach(WindowCommand.allCases, id: \.id) { command in
-          ShortcutRow(keys: state.keys, name: command.id, title: command.title, initial: nil)
+          ShortcutRow(keys: state.keys, name: command.id, title: command.shortcutTitle, initial: nil)
         }
       } header: {
         SectionTitle(text: Strings.shortcuts, symbol: "keyboard")
+      }
+      let bound = WindowCommand.legacy.filter { state.keys.values[$0.id] != nil }
+      if !bound.isEmpty {
+        Section(Strings.legacyLayouts) {
+          ForEach(bound, id: \.id) { command in
+            ShortcutRow(keys: state.keys, name: command.id, title: command.title, initial: nil)
+          }
+        }
       }
     }.formStyle(.grouped)
   }

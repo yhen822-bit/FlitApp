@@ -31,7 +31,7 @@ private func deliver(_ identifier: EventHotKeyID) throws {
   var delivered: [String] = []
   registry.action = { delivered.append($0) }
   let bindings =
-    WindowCommand.allCases.map(\.id) + [
+    WindowCommand.supported.map(\.id) + [
       "launcher", "history", "capture", "app:org.yhen.flit.windowfixture",
     ]
   let shortcut = Shortcut(
@@ -85,4 +85,28 @@ private func deliver(_ identifier: EventHotKeyID) throws {
   #expect(failed.error != nil)
   #expect(defaults.data(forKey: "shortcuts") == unreadable)
   #expect(defaults.object(forKey: "historyShortcutInstalled") == nil)
+}
+
+@Test @MainActor func legacyWindowBindingsSurvive() throws {
+  let domain = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: domain))
+  defer { defaults.removePersistentDomain(forName: domain) }
+  let prefs = Preferences(defaults)
+  let bindings = ["window.thirdMiddle": Shortcut.launcher, "window.left": Shortcut.history]
+  try prefs.write(bindings, key: "shortcuts")
+  try prefs.write(true, key: "historyShortcutInstalled")
+  defaults.set(["window.left", "window.thirdMiddle"], forKey: "hiddenLauncherCommands")
+  var registered: [String: Shortcut] = [:]
+  let keys = Hotkeys(preferences: prefs) { id, key in registered[id] = key; return true }
+  keys.start()
+  #expect(registered == bindings)
+  #expect(WindowCommand.allCases.count == 17)
+  #expect(WindowCommand.allCases.contains(.fixedCenter))
+  #expect(Set(WindowCommand.allCases).isDisjoint(with: WindowCommand.legacy))
+  #expect(WindowCommand.supported.contains { $0.id == "window.thirdMiddle" })
+  keys.assign(.launcher, to: WindowCommand.fixedCenter.id)
+  #expect(keys.values == bindings)
+  keys.assign(Shortcut(code: 21, modifiers: 2048, label: "4"), to: WindowCommand.fixedCenter.id)
+  #expect(keys.values.count == 3)
+  #expect(defaults.stringArray(forKey: "hiddenLauncherCommands") == ["window.left", "window.thirdMiddle"])
 }

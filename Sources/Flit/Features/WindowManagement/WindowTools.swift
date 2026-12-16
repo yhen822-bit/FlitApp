@@ -57,6 +57,7 @@ extension WindowActions {
 
 extension WindowTarget {
   static func minimize(_ pids: [pid_t], screens: [ScreenArea], index: Int) async -> Int {
+    cycle = nil
     var count = 0
     for pid in pids {
       if Task.isCancelled { break }

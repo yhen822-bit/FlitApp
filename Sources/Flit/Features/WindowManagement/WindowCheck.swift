@@ -11,7 +11,7 @@ extension WindowActions {
     }
     for area in areas {
       let original = area.visible.insetBy(dx: 100, dy: 100)
-      for command in WindowCommand.allCases {
+      for command in WindowCommand.supported {
         if let frame = area.target(command, original: original) {
           precondition(area.visible.contains(frame))
         }
@@ -64,6 +64,31 @@ extension WindowActions {
     let pid = fixture.processIdentifier
     guard let target = await WindowTarget(pid: pid), let original = await target.frame() else {
       print("FAIL: could not capture fixture window")
+      return
+    }
+    if CommandLine.arguments.contains("--check-cycles") {
+      guard let index = ScreenArea.best(screens, for: original) else { return }
+      let screen = screens[index]
+      for command in [WindowCommand.left, .right, .fixedCenter] {
+        for step in 0..<4 {
+          guard !fixture.isTerminated, let captured = await WindowTarget(pid: pid),
+            let expected = screen.target(command, original: original, step: step),
+            await captured.apply(command, screens: screens, options: .init()) == nil,
+            let frame = await captured.frame(), frame.isNear(expected)
+          else {
+            print("FAIL: \(command.id) step \(step)")
+            return
+          }
+          print("Cycle: \(command.id) \(frame)")
+        }
+        guard await target.apply(.restore, screens: screens, options: .init()) == nil,
+          await target.frame() == original
+        else {
+          print("FAIL: restore after \(command.id)")
+          return
+        }
+      }
+      print("PASS: window cycles restored \(original)")
       return
     }
     guard try await launcher.checkFixture(fixture, target: target, store: store) else {

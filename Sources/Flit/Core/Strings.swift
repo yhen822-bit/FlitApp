@@ -201,7 +201,11 @@ extension Strings {
     ("右下六分之一", "Bottom Right Sixth"),
     ("合理尺寸", "Reasonable Size"), ("移动窗口…", "Move Window"), ("调整大小…", "Resize Window"),
     ("最小化当前显示器所有窗口", "Minimize All Windows"),
+    ("定宽居中", "Fixed Width Center"),
   ]
+  static let sideCycle = "  1/2 → 1/3 → 2/3 → 1/2"
+  static let centerCycle = "（满高） 60% → 50% → 80% → 60%"
+  static let legacyLayouts = "已绑定的旧布局"
 }
 
 extension Strings {
