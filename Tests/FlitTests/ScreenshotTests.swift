@@ -133,6 +133,7 @@ import Testing
   try await Task.sleep(for: .milliseconds(300))
   #expect(board.changeCount == before)
   #expect(view.controller === controller)
+  view.state.tool = .arrow
   view.mouseDown(with: try event(.leftMouseDown, 250, 220))
   view.mouseDragged(with: try event(.leftMouseDragged, 520, 340))
   view.mouseUp(with: try event(.leftMouseUp, 520, 340))

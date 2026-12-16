@@ -45,6 +45,13 @@ private final class CapturePanel: NSPanel {
     {
       return
     }
+    if let view = contentView as? SelectionView {
+      switch event.type {
+      case .mouseMoved: view.updateHint(at: event.locationInWindow)
+      case .leftMouseDown, .leftMouseDragged, .keyDown: view.updateHint(at: nil)
+      default: break
+      }
+    }
     super.sendEvent(event)
     if event.type == .leftMouseUp || event.type == .leftMouseDragged {
       (contentView as? SelectionView)?.refreshPointer(at: event.locationInWindow)
@@ -236,8 +243,8 @@ final class ScreenshotController: NSObject {
       Button(Strings.scrollStop) { [weak self, weak panel] in
         guard let self, let panel, self.panels.contains(panel) else { return }
         self.stopScrolling()
-      }
-      Button(Strings.cancel, action: cancel)
+      }.help(Strings.scrollStop)
+      Button(Strings.cancel, action: cancel).help(Strings.cancel)
     }.padding())
     panel.contentView = controls
     let bar = ShotLayout.toolbar(CGSize(width: 320, height: 52), selection: selection,

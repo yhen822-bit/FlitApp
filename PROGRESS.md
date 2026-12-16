@@ -410,3 +410,11 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - swift build 退出 0。首次 swift test --filter aim 退出 1，深色遮罩断言把源灰度与转换后的设备 RGB 比较，差值约 0.050。改为在同一缓存位图比较选区内外分量，误差要求小于 0.009，复测 2 项均通过。覆盖 1x/2x 热点、透明中心、渐变和双层线，明暗画面的区域与滚动模式、框选中和编辑指针、2x 导出 PNG 逐像素核验。
 - 使用 mkdir -p build/aim-preview 后执行 FLIT_AIM_PREVIEW="$PWD/build/aim-preview" swift test --filter aim 可生成 light-start.png、light-drag.png、dark-start.png、dark-drag.png。已检查这四张预览。仅在测试输出中把原生光标图像合成到离屏视图上。未采集真实桌面，实体多屏切换、实际系统光标显示、移动流畅度与取消后的系统恢复仍需手动核对。
 - FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 和 FLIT_TEST_TRASH=1 swift test -c release 均退出 0。swift build、Debug 88/88（25.465 秒）、Release 88/88（25.440 秒）、scripts/build-app.sh 和隔离冒烟通过。file 确认 arm64，codesign --verify --strict 退出 0。未安装、推送、合并或发布。
+
+## 2026-12-16 · 默认矩形描边与工具栏悬停提示
+
+- 基于 073f72f。每个 DrawingState 仅在新建时默认选择矩形，沿用原有选中态和描边绘制。首次框选不会添加标记，切换工具后更新色板、重新布局或同一会话重新框选保留所选工具，新滚动长图进入编辑器时重新默认矩形。
+- 通过不接收点击的 NSViewRepresentable 背景读取 SwiftUI 控件实际范围。在 CapturePanel 分发鼠标移动时更新中文提示，直接绘制在 SelectionView，避开工具栏并限制在屏幕内，不增加可抢焦点的浮窗。覆盖七个绘图工具、颜色、线条粗细、撤销重做、重新框选、保存、取消、拷贝、八个色块和滚动前的操作。滚动中的独立控制条为文字按钮补充系统帮助。不更改导出、滚动源和准星。
+- swift build 退出 0。初版 swift test --filter shotHint 2 项通过。补充合成点击时，未显示的面板能验证悬停，SwiftUI 按钮没有执行动作，面板直接派送、增加时间间隔和直接投递子视图三次退出 1。将自有测试窗口放在所有显示器之外并正常排序，复测退出 0。逐个验证实际控件命中、移开隐藏、焦点不变和边缘定位，合成点击切换椭圆并展开色板。原缩放及双击拷贝测试显式选择箭头以继续检查原箭头像素，另测默认矩形导出红色轮廓及空白内部。
+- 已查看合成预览。先 mkdir -p build/hint-preview，再执行 FLIT_HINT_PREVIEW="$PWD/build/hint-preview" swift test --filter shotHint 可生成 rectangle.png、palette.png。未采集真实桌面。实体鼠标跨屏操作、系统帮助延迟和实际屏幕录制未实测。
+- FLIT_HINT_PREVIEW="$PWD/build/hint-preview" FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 和 FLIT_TEST_TRASH=1 swift test -c release 均退出 0。swift build、Debug 90/90（25.583 秒）、Release 90/90（25.490 秒）、scripts/build-app.sh 和隔离冒烟通过，含真实色块合成点击切换蓝色、双击复制、准星与滚动拼接回归。file 确认 arm64，codesign --verify --strict 退出 0。未安装、推送、合并或发布。

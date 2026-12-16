@@ -17,7 +17,7 @@ enum ShotLayout {
 
 @MainActor @Observable
 final class DrawingState {
-  var tool = MarkTool.arrow
+  var tool = MarkTool.rectangle
   var ink = Color.red
   var width: CGFloat = 4
   var palette = false
@@ -47,6 +47,12 @@ final class SelectionView: NSView {
   private var windowMode = false
   private var exportID: UUID?
   private var toolbar: NSView?
+  private(set) var hint: ShotHint? {
+    didSet {
+      if let oldValue { setNeedsDisplay(oldValue.frame.insetBy(dx: -2, dy: -2)) }
+      if let hint { setNeedsDisplay(hint.frame.insetBy(dx: -2, dy: -2)) }
+    }
+  }
   private var modes: ShotModeBar?
   var scrolling: Bool { modes?.scrolling == true }
   var review = false { didSet { needsDisplay = true } }
@@ -80,7 +86,7 @@ final class SelectionView: NSView {
     state.view = self
     // Non-key panels on secondary displays also need cursor updates.
     addTrackingArea(NSTrackingArea(rect: .zero,
-      options: [.activeAlways, .inVisibleRect, .cursorUpdate, .mouseMoved],
+      options: [.activeAlways, .inVisibleRect, .cursorUpdate, .mouseMoved, .mouseEnteredAndExited],
       owner: self, userInfo: nil))
     if editing {
       selection = imageFrame
@@ -193,9 +199,32 @@ final class SelectionView: NSView {
       NSBezierPath(roundedRect: rect.insetBy(dx: -7, dy: -4), xRadius: 6, yRadius: 6).fill()
       badge.draw(in: rect)
     }
+    hint?.draw()
   }
 
+  func updateHint(at location: CGPoint?) {
+    var next: ShotHint?
+    if let location, let toolbar, toolbar.frame.contains(convert(location, from: nil)) {
+      func anchor(in view: NSView) -> ShotHintAnchor? {
+        guard !view.isHidden, view.bounds.contains(view.convert(location, from: nil)) else { return nil }
+        if let tag = view as? ShotHintAnchor { return tag }
+        for child in view.subviews {
+          if let tag = anchor(in: child) { return tag }
+        }
+        return nil
+      }
+      if let tag = anchor(in: toolbar) {
+        next = ShotHint(tag.label, x: convert(tag.bounds, from: tag).midX,
+          toolbar: toolbar.frame, bounds: bounds)
+      }
+    }
+    if hint != next { hint = next }
+  }
+
+  override func mouseExited(with event: NSEvent) { updateHint(at: nil) }
+
   func reset() {
+    hint = nil
     exportID = nil
     state.palette = false
     toolbar?.removeFromSuperview()
@@ -219,6 +248,7 @@ final class SelectionView: NSView {
     needsDisplay = true
   }
   func positionTools() {
+    hint = nil
     let size = CGSize(
       width: min(scrolling ? 288 : 556, bounds.width - 16), height: state.tool == .text || state.palette ? 84 : 48)
     toolbar?.frame = ShotLayout.toolbar(size, selection: selection, bounds: bounds)
@@ -370,9 +400,9 @@ private struct ShotToolbar: View {
   var body: some View {
     if state.view?.scrolling == true {
       HStack {
-        Button(Strings.scrollStart) { state.view?.startScroll() }.buttonStyle(.borderedProminent)
-        Button(Strings.selectAgain) { state.view?.reset() }
-        Button(Strings.cancel) { state.view?.controller?.finish() }
+        Button(Strings.scrollStart) { state.view?.startScroll() }.buttonStyle(.borderedProminent).shotHint(Strings.scrollStart)
+        Button(Strings.selectAgain) { state.view?.reset() }.shotHint(Strings.selectAgain)
+        Button(Strings.cancel) { state.view?.controller?.finish() }.shotHint(Strings.cancel)
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background, in: RoundedRectangle(cornerRadius: 15))
     } else {
@@ -398,8 +428,8 @@ private struct ShotToolbar: View {
           Circle().fill(state.ink).frame(width: 17, height: 17)
             .overlay(Circle().stroke(.secondary)).frame(width: 26, height: 30).contentShape(
               Rectangle())
-        }.buttonStyle(.plain).help(Strings.ink).accessibilityLabel(Strings.ink)
-        Slider(value: $state.width, in: 1...12, step: 1).frame(width: 58).help(Strings.stroke)
+        }.buttonStyle(.plain).shotHint(Strings.ink)
+        Slider(value: $state.width, in: 1...12, step: 1).frame(width: 58).shotHint(Strings.stroke)
         Divider().frame(height: 18)
         icon("arrow.uturn.backward", Strings.undoMark) { state.undo() }.disabled(
           state.history.marks.isEmpty)
@@ -414,16 +444,16 @@ private struct ShotToolbar: View {
       }
       if state.palette {
         HStack(spacing: 16) {
-          ForEach(
-            [Color.red, .orange, .yellow, .green, .blue, .purple, .white, .black], id: \.self
-          ) { color in
+          let colors: [Color] = [.red, .orange, .yellow, .green, .blue, .purple, .white, .black]
+          ForEach(colors.indices, id: \.self) { index in
+            let color = colors[index]
             Button {
               state.ink = color
               state.palette = false
               state.view?.positionTools()
             } label: {
               Circle().fill(color).frame(width: 20, height: 20).overlay(Circle().stroke(.secondary))
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).shotHint(Strings.shotColors[index])
           }
         }.frame(height: 30)
       } else if state.tool == .text {
@@ -442,6 +472,6 @@ private struct ShotToolbar: View {
         .foregroundStyle(selected ? Color.white : Color.primary).frame(width: 29, height: 30)
         .background(selected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
-    }.buttonStyle(.plain).help(label).accessibilityLabel(label)
+    }.buttonStyle(.plain).shotHint(label)
   }
 }

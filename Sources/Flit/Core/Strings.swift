@@ -217,10 +217,10 @@ extension Strings {
   static let captureAccess = "请在系统设置中允许 Flit 录制屏幕，然后重新打开 Flit。"
   static let shotFailed = "无法读取或保存图片"
   static let screenshotTitle = "Flit 截图"
-  static let tools = ["画笔", "箭头", "矩形", "椭圆", "文字", "马赛克", "遮挡"]
+  static let tools = ["画笔", "箭头", "矩形", "椭圆", "文字", "马赛克", "实色遮挡"]
   static let undoMark = "撤销"
   static let redoMark = "重做"
-  static let stroke = "粗细"
+  static let stroke = "线条粗细"
   static let ink = "标注颜色"
   static let typeHere = "输入文字后点击图片放置"
 }
