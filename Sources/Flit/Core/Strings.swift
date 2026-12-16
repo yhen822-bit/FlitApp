@@ -149,7 +149,14 @@ extension Strings {
   static let cancelledPaste = "目标或剪贴板已改变，已取消自动粘贴。"
   static let copiedOnly = "已拷贝，可按 ⌘V 粘贴。请在 Flit 设置 → 通用中检查模拟粘贴权限。"
   static let preview = "快速预览"
-  static let all = "全部类型"
+  static let all = "全部"
+  static func fileCount(_ count: Int) -> String { "文件 · \(count) 项" }
+  static let invalidFiles = "文件引用不完整或无法打开，请重新复制。"
+  static let previewFailed = "图片损坏或尺寸过大，无法预览。"
+  static let screenshotTerms = "截图 屏幕快照 screenshot image"
+  static func missingFiles(_ missing: Int, _ total: Int, _ first: String) -> String {
+    "共 \(total) 项，\(missing) 项已移动、删除或不可访问（\(first)）。操作已取消，请重新复制。"
+  }
   static let truncated = "仅摘要"
   static let clipError = "无法读取或保存剪贴板历史。"
 }

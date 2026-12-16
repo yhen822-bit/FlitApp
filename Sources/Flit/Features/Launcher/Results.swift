@@ -57,8 +57,18 @@ final class Results {
   var targetTitle = ""
   var renaming = false
   var history = false
-  var filter: ClipKind?
-  var filterChanged: ((ClipKind?) -> Void)?
+  static let filterHeight: CGFloat = 44
+  var showsFilters: Bool { history && !actionMode && !renaming }
+  var filter = HistoryFilter.all
+  var filterChanged: ((HistoryFilter) -> Void)?
+
+  func applyHistory(_ matches: [ResultRow], entries: [Clip], restoring index: Int, keeping id: String?) -> Bool {
+    rows = matches
+    let kept = id.flatMap { selected in matches.firstIndex { $0.id == selected } }
+    selection.index = kept ?? min(index, max(0, matches.count - 1))
+    if preview != nil { preview = entries.first { $0.id == current?.id } }
+    return kept != nil
+  }
   var closePreview: (() -> Void)?
   var preview: Clip?
   var storage: Storage?
@@ -84,6 +94,24 @@ struct ResultsView: View {
   var body: some View {
     VStack(spacing: 0) {
       line
+      if model.showsFilters {
+        HStack(spacing: 6) {
+          ForEach(HistoryFilter.allCases, id: \.self) { filter in
+            let selected = model.filter == filter
+            Button {
+              model.filterChanged?(filter)
+            } label: {
+              Label(filter.title, systemImage: filter.symbol)
+                .font(.system(size: 13, weight: selected ? .semibold : .medium))
+                .frame(maxWidth: .infinity).frame(height: 30)
+                .foregroundStyle(selected ? Color.white : Color.primary)
+                .background(selected ? Color.accentColor : Color.clear, in: Capsule())
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain).focusable(false)
+              .accessibilityAddTraits(selected ? .isSelected : [])
+          }
+        }.padding(.horizontal, 20).frame(height: Results.filterHeight)
+      }
       Group {
         if let clip = model.preview {
           preview(clip)
@@ -139,6 +167,8 @@ struct ResultsView: View {
       HStack {
         Label(clip.name.isEmpty ? clip.kind.title : clip.name, systemImage: clip.kind.symbol)
           .font(.headline).lineLimit(1)
+        if clip.kind == .files { Text(Strings.fileCount(clip.paths.count)) }
+        if let dimensions = clip.dimensions { Text(dimensions) }
         Spacer()
         Text(clip.date, style: .date)
         Text(clip.date, style: .time)
@@ -151,9 +181,24 @@ struct ResultsView: View {
           RoundedRectangle(cornerRadius: 14))
       } else {
         ScrollView {
-          Text(clip.paths.isEmpty ? clip.text : clip.paths.joined(separator: "\n"))
-            .textSelection(.enabled).font(.system(size: 15)).lineSpacing(4)
-            .frame(maxWidth: .infinity, alignment: .leading).padding()
+          if clip.kind == .files {
+            LazyVStack(alignment: .leading, spacing: 12) {
+              ForEach(clip.paths.indices, id: \.self) { i in
+                let path = clip.paths[i]
+                HStack {
+                  Image(nsImage: AppIcons.icon(path)).resizable().frame(width: 32, height: 32)
+                  VStack(alignment: .leading) {
+                    Text((path as NSString).lastPathComponent).font(.headline)
+                    Text(path).font(.caption).foregroundStyle(detailInk)
+                  }.textSelection(.enabled)
+                }
+              }
+            }.padding()
+          } else {
+            Text(clip.text)
+              .textSelection(.enabled).font(.system(size: 15)).lineSpacing(4)
+              .frame(maxWidth: .infinity, alignment: .leading).padding()
+          }
         }.insetSurface()
       }
     }.padding(20)
@@ -169,19 +214,8 @@ struct ResultsView: View {
   private var footer: some View {
     HStack(spacing: 7) {
       if model.history && !model.actionMode && !model.renaming {
-        Menu {
-          Button(Strings.all) { model.filterChanged?(nil) }
-          ForEach(ClipKind.allCases, id: \.self) { kind in
-            Button {
-              model.filterChanged?(kind)
-            } label: {
-              Label(kind.title, systemImage: kind.symbol)
-            }
-          }
-        } label: {
-          Label(model.filter?.title ?? Strings.all, systemImage: "line.3.horizontal.decrease")
-        }
-        .fixedSize()
+        KeyCap("⌘F")
+        Text(model.filter.title)
         if let message = model.message { Text(message).foregroundStyle(.orange).lineLimit(1) }
       } else {
         Image(systemName: "bolt.fill").foregroundStyle(Color.accentColor.gradient)
@@ -273,6 +307,7 @@ struct ResultsView: View {
       {
         Text(item.subtitle).foregroundStyle(detailInk).font(.system(size: 12))
           .lineLimit(1).truncationMode(.middle).frame(maxWidth: 190, alignment: .trailing)
+          .layoutPriority(model.history ? 2 : 0)
       }
       if selected && differentiate { Image(systemName: "checkmark") }
     }.padding(.horizontal, 13).frame(height: PanelMetrics.row - 2)

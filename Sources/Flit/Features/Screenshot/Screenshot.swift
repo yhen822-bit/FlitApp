@@ -89,6 +89,7 @@ final class ScreenshotController: NSObject {
     board.clearContents()
     guard board.setData(data, forType: .png) else { throw CocoaError(.fileWriteUnknown) }
     Board.ownCount = board.changeCount
+    Board.history?.copiedScreenshot(data)
   }
 
   func openPrivacy() {

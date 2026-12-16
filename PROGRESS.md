@@ -371,6 +371,16 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - scripts/build-dmg.sh、hdiutil verify、SHA-256 校验和 bash scripts/check-update.sh 均退出 0。匿名回环下载、签名拒绝、404、故障恢复、重启及偏好保留通过。仅 arm64，最低 14.0，org.yhen.flit，与旧版签名叶证书一致，自签未公证。Flit-0.2.6-arm64.dmg 的 SHA-256 为 365ade699cf944a74d1cb81202a8fd40dc57d1c353ac879f7dad52a941698351。
 - 锁屏时未采集真实窗口。新旧版本独立运行 --smoke-test --render-test 均在权限预检通过后退出 1，未确认界面渲染检查失败的原因。常规冒烟与合成源控制器测试通过。仍需解锁后在独立测试窗口按 README 检查滚轮路由、系统采集、多屏与真实交互。
 
+## 2026-12-16 · 剪贴板图片、文件和分类筛选（本地）
+
+- 基于公开 origin/main 35aac42，Swift 6.3.3、arm64。原有轮询、按项保留公开格式、哈希去重、图片和文件分类、缩略图、OCR、预览与粘贴保护。修复 Flit 截图因自写计数被跳过、附加表示超限后降级为文字、引用失效仍执行的问题。成功写入的截图单独交给历史，沿用暂停、排除来源及安全输入检查。仅保存、取消和历史回写不经过入口。b6d3902 的钉图分支也不调用复制入口。
+- 文件优先保留有序 URL 引用，支持旧式文件名列表。使用前异步核对全部引用，失败报告数量并中止。图片优先保留原始表示，扩展 HEIF、GIF、WebP、AVIF、BMP。新增可选格式及尺寸元数据，旧记录无需迁移。新缩略图计入配额，沿用附件目录清理。最多保留 50 MiB 表示，解码上限 6400 万像素，缩略图 / 预览 / Vision 最长边分别 96 / 1400 / 4096。粘贴板提供方仍可能在读取时一次交付整个数据块。
+- 顶部四项筛选与 ⌘F 共用状态。将网址、邮箱、颜色归入文本，截图检索词匹配所有图片，区分文件和像素。检索支持名称、路径、格式、尺寸和已启用的 OCR。重算选中项与预览，旧搜索及过期发送请求失效。
+- 开发中首次 swift build 因并行编辑输入而中止，重跑成功。首版测试用 24 位位图无法创建绘图上下文，改用 RGBA 后通过。离屏滚动区域存在透明背景，导出时合成白底。最终 swift build 退出 0（7.12 秒），FLIT_UNIVERSAL=0 scripts/build-app.sh 退出 0（Release 编译 67.74 秒），codesign --verify --strict、lipo -archs、plutil 检查均退出 0，arm64、org.yhen.flit、最低 14.0、LSUIElement 为真。
+- mkdir -p build/preview 后执行 FLIT_HISTORY_PREVIEW="$PWD/build/preview" FLIT_TEST_TRASH=1 swift test，退出 0，84/84（25.369 秒）。使用临时数据库、合成位图和独立粘贴板验证 PNG、TIFF、JPEG、GIF 的持久化和回写、图片附带文字、超限、截图记录策略、敏感标记、混选文件和目录、部分及全部失效、搜索和预览切换。真实 ResultsView 离屏图见 build/preview/history-{all,image,files}.png。
+- FLIT_TEST_TRASH=1 swift test -c release 退出 0，84/84（25.421 秒）。签名核验后已清理本次生成的测试应用，保留预览。
+- 仅在两个独立临时源码导出中对 b6d3902、452383b 检查 Sources 差异，git apply --check -C1 均退出 0，未合并或联合构建。常规 --smoke-test 会查询真实辅助功能及发送事件权限，遵守隔离约束未启动。未实测系统截图、Finder 与第三方应用粘贴、权限回退、实机快捷键或所有系统解码器。授权后按 README T5/T6 复验。未安装、推送或发布。
+
 ## 2026-12-16 · Flit 0.2.7（14）本地自动更新修复
 
 - 基于 origin/main 93b66b0。v0.2.5 与 v0.2.6 的 Updates 目录无差异。旧检查和附件共用 REST，实测匿名 latest 返回 403（60/60，剩余 0），同一网络公开 latest 返回 302 至 v0.2.6。旧 updateRetryAfter 同时拦截手动检查和下载，失败时写 updateCheck 还会让后台等满一天。

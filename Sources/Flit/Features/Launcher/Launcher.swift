@@ -99,8 +99,10 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       self?.layout()
     }
     results.filterChanged = { [weak self] kind in
-      self?.results.filter = kind
-      self?.update()
+      guard let self, self.results.filter != kind else { return }
+      self.results.filter = kind
+      self.update(keeping: self.results.preview?.id)
+      self.panel.makeFirstResponder(self.search)
     }
     state.commands.changed = { [weak self] in self?.commandsChanged() }
     state.clipboard.changed = { [weak self] in
@@ -202,7 +204,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     results.history = false
     results.targetTitle = ""
     results.preview = nil
-    results.filter = nil
+    results.filter = .all
     renaming = nil
     search.isEditable = true
     searchTask?.cancel()
@@ -316,12 +318,13 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     let visibleRows = results.rows.prefix(9)
     list.isHidden = compact
     let header = list.isHidden ? 60 : PanelMetrics.header
+    let filters = results.showsFilters ? Results.filterHeight : 0
     let height =
       list.isHidden
       ? header
       : PanelMetrics.height(
         groups: visibleRows.map(\.group), preview: results.preview != nil,
-        available: anchor.height - 20)
+        available: anchor.height - 20 - filters) + filters
     results.enteringParameter = parameters != nil
     results.hasHistory = !state.clipboard.entries.isEmpty
     magnifier.image = NSImage(
@@ -708,27 +711,7 @@ extension Launcher {
       let entries = model.entries
       let recognize = model.config.recognize
       let work = Task.detached(priority: .userInitiated) {
-        entries.compactMap { clip -> ResultRow? in
-          guard !Task.isCancelled, filter == nil || filter == clip.kind else { return nil }
-          guard
-            query.isEmpty || clip.name.localizedCaseInsensitiveContains(query)
-              || clip.text.localizedCaseInsensitiveContains(query)
-              || (recognize && clip.ocr.localizedCaseInsensitiveContains(query))
-          else { return nil }
-          var row = ResultRow(
-            id: clip.id, title: clip.name.isEmpty ? String(clip.text.prefix(160)) : clip.name,
-            subtitle: clip.truncated ? Strings.truncated : clip.kind.title,
-            symbol: clip.kind.symbol,
-            group: clip.pinned ? Strings.pin : Strings.recent)
-          if clip.kind == .color { row.rgba = Clip.rgba(clip.text) }
-          row.copiedAt = clip.date
-          row.clipImage = clip.kind == .image
-          row.iconPath = clip.paths.first
-          if clip.kind == .files {
-            row.subtitle = String(clip.paths.count) + " · " + clip.kind.title
-          }
-          return row
-        }
+        filter.rows(entries, query: query, recognize: recognize)
       }
       let token = request
       searchTask = work
@@ -736,11 +719,9 @@ extension Launcher {
         let rows = await work.value
         guard token == request else { return }
         searchTask = nil
-        results.rows = rows
-        let kept = id.flatMap { selected in rows.firstIndex { $0.id == selected } }
-        results.selection.index = kept ?? min(index, max(0, rows.count - 1))
+        let kept = results.applyHistory(rows, entries: entries, restoring: index, keeping: id)
         layout()
-        if pendingEnter && (id == nil || kept != nil) { execute(results.selection.index) }
+        if pendingEnter && !rows.isEmpty && (id == nil || kept) { execute(results.selection.index) }
       }
       return
     }
@@ -776,9 +757,7 @@ extension Launcher {
     }
     guard !results.actionMode, event.modifierFlags.contains(.command) else { return false }
     if code == kVK_ANSI_F {
-      let all: [ClipKind?] = [nil] + ClipKind.allCases.map { Optional($0) }
-      results.filter = all[((all.firstIndex(of: results.filter) ?? 0) + 1) % all.count]
-      update()
+      results.filterChanged?(results.filter.next)
       return true
     }
     if searchTask != nil && code == kVK_Return {
@@ -801,6 +780,7 @@ extension Launcher {
 
   private func clipAction(_ action: ClipAction, _ clip: Clip) {
     let token = generation
+    let searchID = request
     if [.openFiles, .reveal, .saveImage, .copyPNG, .copyText, .copyQR].contains(action) {
       hide()
       state.clipboard.media(action, clip: clip)
@@ -810,7 +790,10 @@ extension Launcher {
       Task {
         await state.clipboard.send(
           clip, action: action, front: front, dismiss: { self.hide() },
-          active: { self.visible && self.generation == token && self.panel.isKeyWindow })
+          active: {
+            self.visible && self.generation == token && self.panel.isKeyWindow
+              && self.request == searchID && self.selectedClip()?.id == clip.id
+          })
       }
       return
     }

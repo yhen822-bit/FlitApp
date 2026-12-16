@@ -28,6 +28,8 @@ struct Clip: Codable, Identifiable, Sendable, Equatable {
   var ocr = ""
   var scanned: Bool?
   var paths: [String] = []
+  var dimensions: String?
+  var format: String?
 
   static func rgba(_ text: String) -> UInt32? {
     let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -171,17 +173,22 @@ extension Storage {
       ?? Clip(
         id: id, date: now, text: payload.text, kind: Clip.classify(payload.text), bytes: bytes.count
       )
+    var thumbnail: Data?
     clip.paths = payload.files
     if !clip.paths.isEmpty {
       clip.kind = .files
-      clip.text = clip.paths.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(
+      clip.text = clip.paths.map { ($0 as NSString).lastPathComponent }.joined(
         separator: " · ")
-    } else if payload.imageData != nil {
+    } else if let image = payload.imageRepresentation {
+      clip.dimensions = Media.dimensions(image.data)
+      clip.format = image.type.split(separator: ".").last?.uppercased()
+      thumbnail = try? Media.png(image.data, maxSize: 96)
       clip.kind = .image
       clip.text = Strings.clipKinds[4]
     } else if clip.text.isEmpty {
       clip.text = payload.plainText()
     }
+    clip.bytes = bytes.count + (thumbnail?.count ?? 0)
     clip.date = now
     clip.truncated = payload.truncated
     let next = config.trimmed(current.filter { $0.id != id } + [clip], now: now)
@@ -190,6 +197,9 @@ extension Storage {
     let directory = try folder(id)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try bytes.write(to: directory.appending(path: "content.plist"), options: .atomic)
+    if let thumbnail {
+      try thumbnail.write(to: directory.appending(path: "thumbnail.png"), options: .atomic)
+    }
     let evicted = current.filter { !keep.contains($0.id) }.map(\.id)
     try save([id: clip], scope: "clips", deleting: evicted)
     for old in evicted {
@@ -269,4 +279,59 @@ extension ResultRow {
   static let history = ResultRow(
     id: "history", title: Strings.clipboard, subtitle: "Clipboard History",
     symbol: "clipboard", group: Strings.commands)
+}
+
+enum HistoryFilter: Int, CaseIterable, Sendable {
+  case all, text, image, files
+
+  private var kind: ClipKind? {
+    switch self {
+    case .all: nil
+    case .text: .text
+    case .image: .image
+    case .files: .files
+    }
+  }
+
+  var title: String { kind?.title ?? Strings.all }
+  var symbol: String { kind?.symbol ?? "square.grid.2x2" }
+  var next: Self { Self.allCases[(rawValue + 1) % Self.allCases.count] }
+
+  func rows(_ entries: [Clip], query: String, recognize: Bool) -> [ResultRow] {
+    var rows: [ResultRow] = []
+    for clip in entries {
+      if Task.isCancelled { break }
+      let category: Self = switch clip.kind {
+      case .files: .files
+      case .image: .image
+      case .text, .color, .email, .link: .text
+      }
+      guard self == .all || self == category else { continue }
+      let image = category == .image
+      guard query.isEmpty || clip.name.localizedCaseInsensitiveContains(query)
+        || clip.text.localizedCaseInsensitiveContains(query)
+        || clip.kind.title.localizedCaseInsensitiveContains(query)
+        || clip.paths.contains(where: { $0.localizedCaseInsensitiveContains(query) })
+        || (image && (Strings.screenshotTerms.localizedCaseInsensitiveContains(query)
+          || clip.format?.localizedCaseInsensitiveContains(query) == true
+          || clip.dimensions?.contains(query) == true
+          || (recognize && clip.ocr.localizedCaseInsensitiveContains(query))))
+      else { continue }
+      var title = String(clip.text.prefix(160))
+      var subtitle = clip.truncated ? Strings.truncated : clip.kind.title
+      if image {
+        title = [clip.format ?? clip.kind.title, clip.dimensions].compactMap { $0 }.joined(separator: "  ·  ")
+      } else if category == .files {
+        subtitle = Strings.fileCount(clip.paths.count)
+      }
+      var row = ResultRow(id: clip.id, title: clip.name.isEmpty ? title : clip.name,
+        subtitle: subtitle, symbol: clip.kind.symbol, group: clip.pinned ? Strings.pin : Strings.recent)
+      if clip.kind == .color { row.rgba = Clip.rgba(clip.text) }
+      row.copiedAt = clip.date
+      row.clipImage = image
+      row.iconPath = clip.paths.first
+      rows.append(row)
+    }
+    return rows
+  }
 }
