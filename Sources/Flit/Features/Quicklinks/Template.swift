@@ -185,8 +185,19 @@ struct Quicklink: Codable, Sendable, Identifiable, Equatable {
   var iconName: String?
   var openWith: String?
   var hidden = false
+  var shortcode: String?
+  var codeKey: String? {
+    guard let shortcode else { return nil }
+    let key = Fuzzy.normalize(shortcode)
+    return key.isEmpty ? nil : key
+  }
 
-  enum CodingKeys: CodingKey { case name, link, iconName, openWith, hidden }
+  func conflicts(with others: [Quicklink], aliases: Set<String>) -> Bool {
+    guard let codeKey else { return false }
+    return aliases.contains(codeKey) || others.contains { $0.codeKey == codeKey }
+  }
+
+  enum CodingKeys: CodingKey { case name, link, iconName, openWith, hidden, shortcode }
   init() {}
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -194,6 +205,8 @@ struct Quicklink: Codable, Sendable, Identifiable, Equatable {
     link = try c.decode(String.self, forKey: .link)
     iconName = try c.decodeIfPresent(String.self, forKey: .iconName)
     openWith = try c.decodeIfPresent(String.self, forKey: .openWith)
+    shortcode = try c.decodeIfPresent(String.self, forKey: .shortcode)
+    shortcode = codeKey
     hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
   }
 
@@ -207,12 +220,14 @@ struct LinkArchive: Codable, Sendable {
   var schemaVersion = 1
   var items: [Quicklink]
 
-  func merging(into existing: [Quicklink]) throws -> [Quicklink] {
+  func merging(into existing: [Quicklink], aliases: Set<String> = []) throws -> [Quicklink] {
     guard schemaVersion == 1 else { throw LinkError.version }
     var used = Set(existing.map { Fuzzy.normalize($0.name) })
+    var codes = aliases.union(existing.compactMap(\.codeKey))
     var merged = existing
     for var item in items {
       try item.validate()
+      if let key = item.codeKey, !codes.insert(key).inserted { throw LinkError.duplicate }
       let base = item.name
       var number = 2
       while !used.insert(Fuzzy.normalize(item.name)).inserted {

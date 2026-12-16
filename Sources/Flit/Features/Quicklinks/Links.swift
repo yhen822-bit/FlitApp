@@ -23,6 +23,8 @@ enum LinkAction: Int, CaseIterable {
 
 @MainActor @Observable
 final class Links {
+  weak var catalog: AppCatalog?
+  var aliases: Set<String> { catalog.map { Set($0.ranking.aliases.values) } ?? [] }
   var items: [Quicklink] = []
   var changed: (() -> Void)?
   private let writes: PendingWrites
@@ -32,14 +34,19 @@ final class Links {
   private var editor: NSWindow?
   private(set) var busy = false
 
-  var rows: [ResultRow] {
-    items.filter { !$0.hidden }.map { item in
-      var row = ResultRow(
-        id: "link:" + item.id, title: item.name, subtitle: Strings.links,
-        symbol: item.iconName ?? "link", group: Strings.links)
-      if item.iconName == nil { row.site = IconLoader.site(item.link) }
-      return row
-    }
+  func match(_ query: String) -> ResultRow? {
+    let key = Fuzzy.normalize(query)
+    return items.first { !$0.hidden && $0.codeKey == key }.map(row)
+  }
+
+  var rows: [ResultRow] { items.filter { !$0.hidden }.map(row) }
+
+  private func row(_ item: Quicklink) -> ResultRow {
+    var row = ResultRow(
+      id: "link:" + item.id, title: item.name, subtitle: Strings.links,
+      symbol: item.iconName ?? "link", group: Strings.links, alias: item.codeKey)
+    if item.iconName == nil { row.site = IconLoader.site(item.link) }
+    return row
   }
 
   func attach(_ storage: Storage) async throws {
@@ -93,7 +100,9 @@ final class Links {
     switch action {
     case .edit: edit(item, apps: apps)
     case .duplicate:
-      if let list = try? LinkArchive(items: [item]).merging(into: items) { commit(list) }
+      var copy = item
+      copy.shortcode = nil
+      if let list = try? LinkArchive(items: [copy]).merging(into: items) { commit(list) }
     case .delete:
       if Dialog.confirm(Strings.delete, detail: item.name) {
         commit(items.filter { $0.id != item.id })
@@ -146,12 +155,15 @@ final class Links {
     busy = true
     writes.submit { [self] in
       do {
-        let next = try await Task.detached { [items] in
+        let next = try await Task.detached { [items, aliases] in
           let archive = try JSONDecoder().decode(LinkArchive.self, from: Data(contentsOf: url))
-          return try archive.merging(into: items)
+          return try archive.merging(into: items, aliases: aliases)
         }.value
         busy = false
         commit(next)
+      } catch LinkError.duplicate {
+        busy = false
+        Dialog.message(Strings.codeConflict)
       } catch {
         busy = false
         Dialog.message(Strings.importFailed)

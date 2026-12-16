@@ -99,6 +99,9 @@ extension Strings {
 extension Strings {
   static let links = "快捷链接"
   static let createLink = "新建快捷链接…"
+  static let shortcode = "启动器短码"
+  static let shortcodeHint = "选填，例如 gh。输入完整短码后按回车打开，留空可清除。"
+  static let codeConflict = "短码与其他链接短码或应用别名重复，请换一个。"
   static let editLink = "编辑快捷链接"
   static let name = "名称"
   static let template = "链接或路径"

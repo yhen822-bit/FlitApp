@@ -350,3 +350,17 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - swift test --filter scrollControllerFromSelectionToPNG 退出 0，耗时 5.842 秒。通过真实框选与控制器启动，唯独把系统采集、滚轮及提示换成合成条纹源和错误记录。三次位移 42、42、25 行后重复三帧，预览导出的 PNG 为 83 × 229；第二次位移时要求停止，PNG 为 83 × 204。两者解码后逐像素核对通过。另覆盖第五次采集时目标失效、取消并开启新会话后旧回调返回、命中为空或错误、窗口移动及进程变化。
 - 未验证解锁后的 ScreenCaptureKit 与真实 WindowServer 事件投递、不同应用下的滚动响应。命中检查与系统异步派送不能原子执行。仅在独立合成窗口内按 README 手工复核，不能将注入测试视为实屏验收。
 - FLIT_UNIVERSAL=0 scripts/check.sh 退出 0。swift build、swift test（74/74，25.396 秒）、Release 打包签名及隔离启动、输入、菜单和设置冒烟通过。
+
+## 2026-12-16 · GitHub #2 快捷链接启动器短码
+
+- 已核对公开仓库主线 eb86d35 和 #2。创建和编辑支持可选短码，保存在原链接记录及 v1 JSON 的 shortcode 字段，旧配置无需迁移。主搜索完整命中可见链接时仅显示并选中该项，回车沿用已有流程。未修改 Carbon、权限、安装或更新流程。
+- 默认忽略首尾空白和大小写，留空清除，隐藏仍占用，复制时副本不带短码。短码和应用别名双向检查，冲突导入整批拒绝。精确短码优先于同名普通结果，其他查询保持原排序。
+- 隔离验证使用虚构链接、临时数据库、独立偏好。新增 3 项测试覆盖旧 JSON、导入冲突、隐藏、名称及命令搜索、复制、修改和清除后重开数据库。启动器冒烟模拟紧凑模式输入 ss，确认没有自动执行，回车进入参数表单后退出，不访问网站。
+- 待人工验收：按 README 的短码步骤在 macOS 14 实机检查表单、冲突提示和重启，另验证真实浏览器及指定应用打开。本次未调用真实链接或改动用户数据。整合时保留主搜索分支及应用别名校验，再执行全套检查。
+- FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 退出 0。swift build、swift test（70/70，25.327 秒）、scripts/build-app.sh（Release）、打包应用 --smoke-test 均退出 0。中文输入、Esc、紧凑模式、短码、菜单及设置通过。lipo、plutil、codesign --verify --strict 复核通过，arm64，最低 macOS 14.0。
+
+## 2026-12-16 · #1 与 #2 临时兼容测试
+
+- 仅在 local/compat-issues-1-2 整合 afda409（含 9ef0e26）和 0c4f8c2。只有本文件末尾冲突，保留两侧记录。未改主线或原短码分支。
+- FLIT_UNIVERSAL=0 scripts/check.sh 退出 0，调试构建、测试、Release 打包签名、隔离应用冒烟通过，包含输入和精确短码回车参数流程。默认测试总数包含一个跳过的临时回收站测试。另跑 FLIT_TEST_TRASH=1 swift test --skip-build，退出 0，77 项全部通过（25.327 秒），含滚动控制器像素回归。
+- scripts/build-dmg.sh、hdiutil verify、shasum -a 256 -c、只读挂载、codesign --verify --strict、cmp 和卸载均退出 0。build/compat-1-2/Flit-0.2.5-arm64.dmg 与同名 .sha256 仅用于本地测试，版本沿用现有配置，arm64、最低 14.0、org.yhen.flit，SHA-256 为 39fb008af8a9370e66d16a1ec2de7b6bcd8e672a6c724acfae0e2b32e26b822c。未安装、发布或实屏验收。

@@ -16,6 +16,10 @@ struct LinkForm: View {
       Form {
         Section {
           TextField(Strings.name, text: $item.name)
+          TextField(
+            Strings.shortcode,
+            text: Binding(get: { item.shortcode ?? "" }, set: { item.shortcode = $0 }),
+            prompt: Text(Strings.shortcodeHint))
           TextField(Strings.template, text: $item.link)
           HStack {
             Button(Strings.pasteLink) {
@@ -72,10 +76,15 @@ struct LinkForm: View {
             error = Strings.duplicateLink
             return
           }
+          item.shortcode = item.codeKey
+          guard !item.conflicts(with: rest, aliases: model.aliases) else {
+            error = Strings.codeConflict
+            return
+          }
           model.commit(rest + [item], close: true)
         }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(model.busy)
       }.controlSize(.large).padding(18)
-    }.frame(width: 550, height: 490)
+    }.frame(width: 550, height: 535)
   }
 }
 
@@ -100,6 +109,9 @@ struct LinkSettings: View {
             Text(link.name).font(.body.weight(.medium)).lineLimit(1)
             Text(link.link).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(
               .middle)
+          }
+          if let code = link.codeKey {
+            Text(code).font(.body.monospaced()).lineLimit(1).foregroundStyle(.secondary)
           }
           if link.hidden { Image(systemName: "eye.slash").foregroundStyle(.secondary) }
           Spacer()

@@ -267,6 +267,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       results.rows = query.isEmpty ? menu : Fuzzy.search(menu, query: query)
     } else if query.isEmpty {
       results.rows = compact ? [] : state.catalog.favorites + commands
+    } else if let match = state.links.match(query) {
+      results.rows = [match]
     } else {
       let links = state.links.rows
       let work = Task.detached(priority: .userInitiated) {
@@ -503,6 +505,24 @@ extension Launcher {
     precondition(list.isHidden && results.rows.isEmpty)
     hide()
     print("PASS: compact launcher collapse, expand and clear")
+
+    let saved = state.links.items
+    defer { state.links.items = saved }
+    var fixture = Quicklink()
+    fixture.name = "Fixture"
+    fixture.link = #"https://example.org/?q={argument name="query"}"#
+    fixture.shortcode = "ss"
+    state.links.items = [fixture]
+    toggle()
+    key(kVK_ANSI_S, "s")
+    key(kVK_ANSI_S, "s")
+    await Task.yield()
+    precondition(visible && parameters == nil && results.rows.count == 1)
+    precondition(results.current?.id == "link:" + fixture.id)
+    key(kVK_Return, "\r")
+    precondition(visible && parameters?.item == fixture)
+    hide()
+    print("PASS: exact quicklink shortcode selects, Return requests arguments")
   }
 }
 
