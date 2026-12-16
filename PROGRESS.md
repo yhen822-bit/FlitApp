@@ -394,3 +394,11 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 首次 swift build 编译期间编辑源码导致输入变化中止，重跑退出 0。原有滚动 7 项通过。首次扩展测试退出 1，渐变大图近似位移超过初设 24 次候选检查，调至 64 次后单测退出 0。独立 swiftc -O 离屏测试在 4000×2000、250×32000 两张 800 万像素渐变图各测 3 次，位移 1 全部正确，单次 advance 约 8.3–15.3 毫秒，不含截图、归一化和输出。验证超单帧限制、超过 32000 行和注入累计像素上限时拒绝。
 - 尚未验证真实系统截图、滚轮事件、跨屏缩放与实际应用惯性。两张图不能证明完全相同的页面是否已到底，也不能排除所有跳页与局部重复。需在独立测试桌面按 README 用带行号的窗口核对首尾及接缝。大范围色偏、重排、稀疏内容或长时间动画仍可能拒绝。
 - FLIT_UNIVERSAL=0 scripts/check.sh 退出 0，swift build、swift test（84 项，25.409 秒）、scripts/build-app.sh（Release 69.16 秒）和 build/Flit.app 隔离冒烟均退出 0，索引、中文输入、快捷链接、菜单设置和退出通过。file 确认 arm64，最低系统 14.0，codesign --verify --strict 退出 0。swift test -c release 退出 0（84 项，25.411 秒，最大帧测试 0.106 秒）。两轮均默认跳过 disposableTrashRoundTrip，分别以 FLIT_TEST_TRASH=1 swift test --skip-build --filter disposableTrashRoundTrip 和对应 -c release 单独补跑，均通过。未安装、推送或发布。
+
+## 2026-12-16 · 截图模式栏尺寸、位置与拖动
+
+- 在 f80d5fb 上保留滚动截图修复。新增原生 AppKit 模式栏，常规宽高从 224 × 32 点改为 344 × 60 点，按钮各 146 × 48 点，17 点文字，选中项为蓝底粗体白字。左侧六点手柄、留白和选项均可拖动，不增加依赖。
+- 每屏独立按 visibleFrame 与顶部安全区计算本地点坐标，默认水平居中，距可用区上边缘为其高度的 12%，通常限制为 72–112 点。边缘留 12 点，小屏不足时收窄。提示跟随移动，底部空间不足时移到上方。按下至松手始终由模式栏处理，位移达到 5 点即视为拖动，即使拖回原点也不触发点击。只有同一按钮内的短距离按下和释放才切换。位置仅在本次截图内保留，模式跨屏同步，新会话默认区域截图。
+- 继续在展示面板前冻结图像，框选开始即隐藏切换栏，区域导出取原图像素，滚动沿用原有采集流程。仅使用合成图与测试面板。验证负坐标副屏、模拟刘海、280 × 180 点小屏、四角限制、2x 像素映射、按钮拖动与回拖、轻微移动点击、手柄、模式同步、重选、Esc 和新会话。未采集桌面，未实测实体多屏、实际鼠标手感、系统缩放切换和屏幕录制。
+- swift build 和专项 swift test --filter 'modeBar|scrollModeIsPerSession' 均退出 0，专项 3 项通过。用 mkdir -p build/mode-preview 后运行 FLIT_MODE_PREVIEW="$PWD/build/mode-preview" swift test --filter modeBarPointerSequence 可重新生成 region.png 与 scroll.png。已查看两张合成背景预览。
+- FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 和 FLIT_TEST_TRASH=1 swift test -c release 均退出 0。swift build、Debug 86/86（25.421 秒）、Release 86/86（25.337 秒）、scripts/build-app.sh 和隔离冒烟通过，含索引、中文输入、快捷链接和菜单设置。file 确认 arm64，codesign --verify --strict 退出 0。未安装、推送或发布。

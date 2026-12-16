@@ -68,9 +68,9 @@ private func stripe(_ offset: Int, height: Int = 120, period: Int = 251) throws 
   let panel = controller.prepare(image, frame: frame)
   let view = try #require(panel.contentView as? SelectionView)
   #expect(!view.scrolling)
-  let modes = try #require(view.subviews.compactMap { $0 as? NSSegmentedControl }.first)
-  modes.selectedSegment = 1
-  modes.sendAction(modes.action, to: modes.target)
+  let modes = try #require(view.subviews.compactMap { $0 as? ShotModeBar }.first)
+  let button = try #require(modes.subviews.compactMap { $0 as? NSButton }.last)
+  button.performClick(nil)
   #expect(view.scrolling)
   controller.finish()
   let next = controller.prepare(image, frame: frame)

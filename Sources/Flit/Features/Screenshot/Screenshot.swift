@@ -116,7 +116,9 @@ final class ScreenshotController: NSObject {
               x: item.frame.minX - display.frame.minX, y: display.frame.maxY - item.frame.maxY,
               width: item.frame.width, height: item.frame.height)
           }
-          prepare(image, frame: screen.frame, windows: windows)
+          prepare(image, frame: screen.frame, windows: windows,
+            usable: ShotLayout.usableArea(screen: screen.frame, visible: screen.visibleFrame,
+              topInset: screen.safeAreaInsets.top))
         }
         guard !panels.isEmpty else { throw CocoaError(.fileReadUnknown) }
         present()
@@ -144,7 +146,8 @@ final class ScreenshotController: NSObject {
   }
 
   @discardableResult
-  func prepare(_ image: ShotImage, frame: CGRect, windows: [CGRect] = [], editing: Bool = false)
+  func prepare(_ image: ShotImage, frame: CGRect, windows: [CGRect] = [], editing: Bool = false,
+    usable: CGRect? = nil)
     -> NSWindow
   {
     let panel = CapturePanel(
@@ -159,7 +162,7 @@ final class ScreenshotController: NSObject {
     ]
     panel.acceptsMouseMovedEvents = true
     panel.title = Strings.screenshotTitle
-    let view = SelectionView(image: image, size: frame.size, windows: windows, editing: editing)
+    let view = SelectionView(image: image, size: frame.size, windows: windows, editing: editing, usable: usable)
     view.controller = self
     panel.contentView = view
     panels.append(panel)

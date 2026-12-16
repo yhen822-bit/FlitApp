@@ -47,17 +47,13 @@ final class SelectionView: NSView {
   private var windowMode = false
   private var exportID: UUID?
   private var toolbar: NSView?
-  private var modes: NSSegmentedControl?
-  var scrolling: Bool { modes?.selectedSegment == 1 }
+  private var modes: ShotModeBar?
+  var scrolling: Bool { modes?.scrolling == true }
   var review = false { didSet { needsDisplay = true } }
-
-  @objc private func changeShotMode() {
-    controller?.setScrolling(scrolling)
-  }
 
   func setScrolling(_ enabled: Bool) {
     reset()
-    modes?.selectedSegment = enabled ? 1 : 0
+    modes?.scrolling = enabled
   }
 
   func startScroll() {
@@ -65,7 +61,7 @@ final class SelectionView: NSView {
   }
   private var scale: CGFloat { image.bounds.width / imageFrame.width }
 
-  init(image: ShotImage, size: CGSize, windows: [CGRect], editing: Bool) {
+  init(image: ShotImage, size: CGSize, windows: [CGRect], editing: Bool, usable: CGRect? = nil) {
     self.image = image
     self.windows = windows
     self.editing = editing
@@ -86,10 +82,8 @@ final class SelectionView: NSView {
       selection = imageFrame
       showTools()
     } else {
-      let control = NSSegmentedControl(labels: [Strings.regionShot, Strings.scrollShot],
-        trackingMode: .selectOne, target: self, action: #selector(changeShotMode))
-      control.selectedSegment = 0
-      control.frame = CGRect(x: bounds.midX - 112, y: bounds.maxY - 58, width: 224, height: 32)
+      let control = ShotModeBar(area: usable ?? bounds)
+      control.select = { [weak self] enabled in self?.controller?.setScrolling(enabled) }
       addSubview(control)
       modes = control
     }
@@ -129,12 +123,19 @@ final class SelectionView: NSView {
         attributes: [
           .font: NSFont.systemFont(ofSize: 14, weight: .medium), .foregroundColor: NSColor.white,
         ])
+      guard let modes else { return }
+      let area = modes.area
+      let width = min(hint.size().width, area.width - 48)
+      let height = hint.size().height
+      let below = modes.frame.minY - height - 20
+      let y = below >= area.minY + 12 ? below : modes.frame.maxY + 20
+      guard width > 0, y + height + 12 <= area.maxY else { return }
       let rect = CGRect(
-        x: bounds.midX - hint.size().width / 2, y: bounds.maxY - 90, width: hint.size().width,
-        height: hint.size().height)
+        x: min(max(area.minX + 24, modes.frame.midX - width / 2), area.maxX - 24 - width),
+        y: y, width: width, height: height)
       NSColor.black.withAlphaComponent(0.62).setFill()
       NSBezierPath(roundedRect: rect.insetBy(dx: -16, dy: -9), xRadius: 18, yRadius: 18).fill()
-      hint.draw(in: rect)
+      hint.draw(with: rect, options: [.truncatesLastVisibleLine, .usesLineFragmentOrigin])
       return
     }
     ctx.saveGState()
