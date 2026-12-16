@@ -483,3 +483,12 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - FLIT_TEST_TRASH=1 下 swift test（同时设置 FLIT_GROUP_PREVIEW）及 swift test -c release 退出 0，分别 109/109（25.560 秒）、109/109（25.456 秒）。覆盖旧版混合与整组隐藏迁移、持久化、搜索同名应用和链接、旧行点击及快捷键注册。
 - FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict build/Flit.app 退出 0，file 确认 arm64，LSUIElement 为 true。build/Flit.app/Contents/MacOS/Flit --smoke-test --check-history 两次均通过空查询、命令操作菜单、待执行回车取消和恢复搜索。首次在三次合成剪贴板匹配后、历史选择检查通过前退出 1，未输出具体错误。相同命令复测退出 0，历史选择、截图记录、筛选隔离、菜单设置及退出均通过。偶发失败原因未确认，后续关注历史刷新时序。清理失败冒烟的临时库和测试偏好及本次打包的应用副本。
 - 未人工验证实体全局快捷键、在用安装升级与实际点击设置开关。可按 README 用独立测试账号复核。未安装、推送、合并或发布。
+
+## 2026-12-16 · 0.2.9（16）整合与应用发现
+
+- 基于 1a785e5 顺序整合 2115fb8 和 3b46c8d，仅进度文件需手工保留两段记录。AppIndex 不再按 LSUIElement 过滤，保留 LSBackgroundOnly、包边界（含链接）、自身和测试产物排除。缓存仅驻留进程，升级重启重新扫描，同进程按 Info.plist 的 inode 和 ctime 刷新。原有 Ranking.disabled 和命令组偏好互不影响。无新增依赖。
+- Swift 6 隔离脚本使用实际 AppIndex、Ranking 和 Fuzzy，仅取本机 Tokei 1.0.60 的应用元数据，独立 UUID 偏好回读，tokei 默认命中 com.tokei.app，隐藏后 0 项，恢复后 1 项。没有启动 Tokei。复测可在隔离账号中搜索该应用，在管理搜索与别名中关闭和重新开启后重复搜索。
+- swift build、FLIT_TEST_TRASH=1 swift test 和对应 -c release 退出 0，Debug 110/110（25.577 秒），Release 110/110（25.556 秒）。FLIT_UNIVERSAL=0 scripts/build-app.sh 退出 0。首次 Debug --smoke-test --check-history 退出 133（恢复窗口命令断言）。临时加诊断的独立编译版连续 5 次通过。与 Release 测试并行时又有一次历史检查退出 1，观察到面板已关闭但合成记录已入库，另一次退出 0 也有一次面板关闭导致未命中。外部焦点变化可能干扰，首次断言原因未证实，不放宽断言或改变失焦行为。
+- 等窗口测试结束，串行运行上述联合冒烟，Debug 和正式包分别连续 3 次退出 0，每轮三条合成记录全部命中，命令恢复、选择与预览、截图焦点及设置退出通过。按上文合成图方法补跑模式栏、多钉图、旧版命令组及代理应用专项，6/6 通过。bash scripts/check-update.sh 退出 0，覆盖 403、429、签名拒绝、缺包、回滚至 1.0.0、升级至 2.0.0 和偏好保留。
+- scripts/build-dmg.sh、hdiutil verify、shasum、只读挂载、严格签名、包目录比对和架构检查退出 0。仅 arm64，macOS 14+，签名叶证书与公开 0.2.8 逐字节一致，自签未公证。Flit-0.2.9-arm64.dmg SHA-256 为 7d38fbc04253eae15198cecc86b8a223081f6333bdb323f6c3eb2d5c40dbd912。
+- 单屏合成测试，未采集个人屏幕或剪贴板，未实装升级。双屏、实体快捷键与真实截图仍需按上述步骤在独立测试机手验。发布后核对主线、标签、匿名更新和附件回下载。

@@ -28,7 +28,7 @@ import Testing
     let contents = url.appending(path: "Contents")
     try fm.createDirectory(at: contents, withIntermediateDirectories: true)
     let plist: [String: Any] = [
-      "CFBundleIdentifier": id, "CFBundleShortVersionString": version, "LSUIElement": hidden,
+      "CFBundleIdentifier": id, "CFBundleShortVersionString": version, "LSBackgroundOnly": hidden,
     ]
     try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
       .write(to: contents.appending(path: "Info.plist"))
@@ -36,7 +36,12 @@ import Testing
   }
   let first = try add("one/two/Slack", "test.slack", "2")
   try add("Hidden", "hidden", "1", true)
-  try add("Hidden.app/Nested", "nested")
+  let nested = try add("Hidden.app/Nested", "nested")
+  try fm.createSymbolicLink(at: root.appending(path: "Helper.app"), withDestinationURL: nested)
+  try add("Fixture", "org.yhen.flit.windowfixture")
+  try add("UpdateFixture", "org.example.fixture." + UUID().uuidString)
+  try add("Flit", "org.yhen.flit")
+  try add("Tests.xctest/Fixture", "nested.test")
   try fm.createSymbolicLink(at: root.appending(path: "loop"), withDestinationURL: root)
   try fm.createSymbolicLink(at: root.appending(path: "shortcut.app"), withDestinationURL: first)
   let aliases = root.appending(path: "Aliases", directoryHint: .isDirectory)
@@ -99,4 +104,32 @@ import Testing
   }
   #expect(catalog.apps.contains { $0.id == id })
   #expect(ContinuousClock.now - start < .seconds(30))
+}
+
+@Test func standaloneAgentVisibility() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  let contents = root.appending(path: "Orbit.app/Contents")
+  try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let id = "test.orbit"
+  let index = AppIndex()
+  for background in ["YES", "NO", "1", "0"] {
+    let info: [String: Any] = [
+      "CFBundleIdentifier": id, "LSUIElement": true, "LSBackgroundOnly": background,
+    ]
+    try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+      .write(to: contents.appending(path: "Info.plist"), options: .atomic)
+    let apps = await index.scan(roots: [root], running: [])
+    if background == "YES" || background == "1" {
+      #expect(apps.isEmpty)
+      continue
+    }
+    var ranking = Ranking()
+    #expect(Fuzzy.search(ranking.rows(apps), query: "orbit").first?.id == "app:" + id)
+    ranking.disabled.insert(id)
+    ranking = try JSONDecoder().decode(Ranking.self, from: JSONEncoder().encode(ranking))
+    #expect(ranking.rows(apps).isEmpty)
+    ranking.disabled.remove(id)
+    #expect(Fuzzy.search(ranking.rows(apps), query: "ORBIT").count == 1)
+  }
 }

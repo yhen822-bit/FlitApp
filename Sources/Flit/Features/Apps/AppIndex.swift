@@ -125,12 +125,16 @@ actor AppIndex {
         as? [String: Any],
       let id = info["CFBundleIdentifier"] as? String, !id.isEmpty
     else { return nil }
-    for key in ["LSUIElement", "LSBackgroundOnly"] {
-      if (info[key] as? NSNumber)?.boolValue == true || (info[key] as? NSString)?.boolValue == true
-      {
-        return nil
-      }
-    }
+    // A link or an explicit search root can bypass the normal package boundary.
+    let ancestors = url.deletingLastPathComponent().pathComponents
+    guard !ancestors.contains(where: {
+      let component = $0.lowercased()
+      return component.hasSuffix(".app") || component.hasSuffix(".xctest")
+    }), id != "org.yhen.flit", id != "org.yhen.flit.windowfixture",
+      !id.hasPrefix("org.example.fixture."),
+      (info["LSBackgroundOnly"] as? NSNumber)?.boolValue != true,
+      (info["LSBackgroundOnly"] as? NSString)?.boolValue != true
+    else { return nil }
     let raw = url.deletingPathExtension().lastPathComponent
     var name = (try? url.resourceValues(forKeys: [.localizedNameKey]).localizedName) ?? raw
     if name.lowercased().hasSuffix(".app") { name.removeLast(4) }

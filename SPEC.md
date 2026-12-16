@@ -67,7 +67,7 @@
 **5.1 索引**
 - 扫描范围：`/Applications`、`/System/Applications`、`/System/Applications/Utilities`、`~/Applications`，以及设置里添加的目录。
 - 递归 2 层以支持嵌套目录，但不进入 `.app` 包内部。解析别名和符号链接时防止循环，按规范路径去重。同 Bundle ID 优先使用运行中的副本，否则取版本最高者，同版本按路径升序。
-- 排除 `LSUIElement` 或 `LSBackgroundOnly` 为 true 的后台程序。
+- 独立的 `LSUIElement` 菜单栏应用默认可搜索，沿用按 Bundle ID 保存的显示开关。排除 `LSBackgroundOnly` 为真的纯后台程序、包内辅助应用（包括经链接访问）、Flit 自身和项目测试产物。
 - 启动时扫描一次，之后监听目录变化或每 30 秒增量重扫。新装的应用不用重启就能出现。
 - 名称读本地化名称（`URLResourceKey.localizedNameKey`），同时索引 bundle id。支持符号链接和 Finder 替身。同时索引原始名称、中文拼音全拼及首字母，如 wx、weixin → 微信。
 - 图标用 `NSWorkspace.icon(forFile:)` 并缓存。
