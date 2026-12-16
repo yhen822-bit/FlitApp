@@ -95,3 +95,100 @@ private func stripe(_ offset: Int, height: Int = 120, period: Int = 251) throws 
   } catch ScrollFailure.stationary {}
   #expect(events == 3)
 }
+
+@Test func scrollPinnedWindowRequiresMatchingHit() throws {
+  let frame = CGRect(x: -1024, y: -400, width: 1024, height: 800)
+  let area = frame.insetBy(dx: 60, dy: 40)
+  let target = ScrollTarget(id: 4, pid: 1, frame: frame)
+  try target.validate(area, windows: [target], hit: 4)
+  for blocked in [0, 8] {
+    #expect(throws: ScrollFailure.target) {
+      try target.validate(area, windows: [target], hit: blocked)
+    }
+  }
+  for changed in [ScrollTarget(id: 4, pid: 2, frame: frame),
+                  ScrollTarget(id: 4, pid: 1, frame: frame.offsetBy(dx: 1, dy: 0))] {
+    #expect(throws: ScrollFailure.target) {
+      try target.validate(area, windows: [changed], hit: 4)
+    }
+  }
+}
+
+@MainActor
+private final class StripeSource: ScrollSource {
+  enum Scenario: CaseIterable { case bottom, stop, cancel, failure }
+  let scenario: Scenario
+  weak var controller: ScreenshotController?
+  var steps = 0
+  var captures = 0
+  var errors = [String]()
+  var selection: CGRect?
+
+  init(_ scenario: Scenario) { self.scenario = scenario }
+
+  func scroll() throws { steps += 1 }
+
+  func snapshot() async throws -> CGImage {
+    captures += 1
+    if steps == 2 && captures == 5 {
+      switch scenario {
+      case .bottom: break
+      case .stop: controller?.stopScrolling()
+      case .failure: throw ScrollFailure.target
+      case .cancel:
+        controller?.finish()
+        // Simulate a late system callback after the next session has started.
+        let image = try ShotImage(stripe(0))
+        controller?.prepare(image, frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+      }
+    }
+    return try stripe(min(steps * 42, 109))
+  }
+}
+
+@Test @MainActor func scrollControllerFromSelectionToPNG() async throws {
+  _ = NSApplication.shared
+  let screen = try #require(NSScreen.screens.first)
+  for scenario in StripeSource.Scenario.allCases {
+    let source = StripeSource(scenario)
+    let controller = ScreenshotController(makeSource: { _, selection, _ in
+      source.selection = selection
+      return source
+    }, reportFailure: { source.errors.append($0) })
+    defer { controller.finish() }
+    source.controller = controller
+    let panel = controller.prepare(try ShotImage(stripe(0)), frame: screen.frame)
+    let view = try #require(panel.contentView as? SelectionView)
+    controller.setScrolling(true)
+    func mouse(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
+      try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+        timestamp: 1, windowNumber: panel.windowNumber, context: nil, eventNumber: 1,
+        clickCount: 1, pressure: 1))
+    }
+    view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 150, y: 200)))
+    view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 233, y: 320)))
+    view.startScroll()
+    let job = try #require(controller.scrollTask)
+    await job.value
+    #expect(source.selection == CGRect(x: 150, y: 200, width: 83, height: 120))
+    #expect(controller.scrollTask == nil)
+    #expect(view.controller == nil)
+    #expect(!panel.isVisible)
+    #expect(source.steps == (scenario == .bottom ? 6 : 2))
+    #expect(source.errors == (scenario == .failure ? [Strings.scrollTarget] : []))
+    switch scenario {
+    case .failure, .cancel:
+      #expect(controller.scrollPreview == nil)
+      #expect(controller.capturing == (scenario == .cancel))
+      #expect(source.captures == 5)
+    case .stop, .bottom:
+      let height = scenario == .bottom ? 229 : 204
+      let preview = try #require(controller.scrollPreview)
+      #expect(preview.review && preview.editing)
+      #expect(preview.crop == CGRect(x: 0, y: 0, width: 83, height: height))
+      let png = try preview.image.png([], selection: preview.crop)
+      let bitmap = try #require(NSBitmapImageRep(data: png)?.cgImage)
+      #expect(try ScrollFrame(bitmap) == ScrollFrame(stripe(0, height: height)))
+    }
+  }
+}

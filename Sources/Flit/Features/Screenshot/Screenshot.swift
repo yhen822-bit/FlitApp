@@ -3,14 +3,20 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum Capture {
-  @MainActor static func snapshot(_ filter: SCContentFilter, size: CGSize, source: CGRect? = nil) async throws -> ShotImage
+  @MainActor static func snapshot(_ filter: SCContentFilter, size: CGSize) async throws -> ShotImage {
+    let image = try await pixels(filter, size: size)
+    return try await Task.detached(priority: .userInitiated) { try ShotImage(image) }.value
+  }
+
+  @MainActor static func pixels(_ filter: SCContentFilter, size: CGSize, source: CGRect? = nil)
+    async throws -> CGImage
   {
     let config = SCStreamConfiguration()
     config.width = Int(size.width.rounded())
     config.height = Int(size.height.rounded())
     config.showsCursor = false
     if let source { config.sourceRect = source }
-    let image: CGImage = try await withCheckedThrowingContinuation { continuation in
+    return try await withCheckedThrowingContinuation { continuation in
       SCScreenshotManager.captureImage(contentFilter: filter, configuration: config) {
         image, error in
         if let image {
@@ -20,7 +26,6 @@ enum Capture {
         }
       }
     }
-    return try await Task.detached(priority: .userInitiated) { try ShotImage(image) }.value
   }
 }
 
@@ -50,9 +55,21 @@ final class ScreenshotController: NSObject {
   var capturing: Bool { selecting || !panels.isEmpty }
   private var selecting = false
   private var targets: [ScrollTarget] = []
-  private var scrollTask: Task<Void, Never>?
-  private var session: ScrollCapture?
+  private(set) var scrollTask: Task<Void, Never>?
   private var stopRequested = false
+  private(set) weak var scrollPreview: SelectionView?
+  typealias SourceFactory = @MainActor (NSScreen, CGRect, [ScrollTarget]) async throws -> any ScrollSource
+  private let makeSource: SourceFactory
+  private let reportFailure: @MainActor (String) -> Void
+
+  init(makeSource: @escaping SourceFactory = {
+    try await ScrollCapture(screen: $0, selection: $1, windows: $2)
+  }, reportFailure: @escaping @MainActor (String) -> Void = {
+    Dialog.message(Strings.scrollShot, detail: $0)
+  }) {
+    self.makeSource = makeSource
+    self.reportFailure = reportFailure
+  }
 
   static func copy(_ data: Data) throws {
     let board = Board.current
@@ -176,20 +193,29 @@ final class ScreenshotController: NSObject {
   }
 
   func startScroll(_ view: SelectionView) {
-    guard scrollTask == nil, let panel = view.window as? CapturePanel,
-      let screen = panel.screen else { return }
+    guard view.controller === self, view.scrolling, scrollTask == nil else { return }
+    guard let panel = view.window as? CapturePanel, let screen = panel.screen,
+      screen.frame == panel.frame else {
+      finish()
+      reportFailure(Strings.scrollTarget)
+      return
+    }
     let selection = view.selection
     let frame = screen.frame
     setHidden(true)
     for item in panels { (item.contentView as? SelectionView)?.controller = nil }
-    panel.cancelScroll = { [weak self] in self?.finish() }
+    let cancel = { [weak self, weak panel] in
+      guard let self, let panel, self.panels.contains(panel) else { return }
+      self.finish()
+    }
+    panel.cancelScroll = cancel
     let controls = NSHostingView(rootView: HStack {
       Text(Strings.scrolling)
-      Button(Strings.scrollStop) { [weak self] in
-        self?.stopRequested = true
-        self?.session?.stopped = true
+      Button(Strings.scrollStop) { [weak self, weak panel] in
+        guard let self, let panel, self.panels.contains(panel) else { return }
+        self.stopScrolling()
       }
-      Button(Strings.cancel) { [weak self] in self?.finish() }
+      Button(Strings.cancel, action: cancel)
     }.padding())
     panel.contentView = controls
     let bar = ShotLayout.toolbar(CGSize(width: 320, height: 52), selection: selection,
@@ -199,16 +225,22 @@ final class ScreenshotController: NSObject {
     panel.makeKey()
     scrollTask = Task {
       do {
-        let capture = try await ScrollCapture(screen: screen, selection: selection, windows: targets)
         try Task.checkCancellation()
-        session = capture
-        capture.stopped = stopRequested
+        let capture = try await makeSource(screen, selection, targets)
+        try Task.checkCancellation()
         let image = try await ScrollLoop.run(snapshot: { try await capture.snapshot() },
-          scroll: { try capture.scroll() })
+          scroll: {
+            try Task.checkCancellation()
+            guard !self.stopRequested else { return false }
+            try capture.scroll()
+            return true
+          })
         try Task.checkCancellation()
+        scrollTask = nil
         finish()
         let preview = prepare(image, frame: frame, editing: true)
-        (preview.contentView as? SelectionView)?.review = true
+        scrollPreview = preview.contentView as? SelectionView
+        scrollPreview?.review = true
         present()
       } catch {
         guard !Task.isCancelled else { return }
@@ -222,15 +254,19 @@ final class ScreenshotController: NSObject {
         case .target: detail = Strings.scrollTarget
         case nil: detail = Strings.shotFailed
         }
-        Dialog.message(Strings.scrollShot, detail: detail)
+        reportFailure(detail)
       }
     }
+  }
+
+  func stopScrolling() {
+    if scrollTask != nil { stopRequested = true }
   }
 
   @objc func finish() {
     scrollTask?.cancel()
     scrollTask = nil
-    session = nil
+    scrollPreview = nil
     stopRequested = false
     targets = []
     NotificationCenter.default.removeObserver(

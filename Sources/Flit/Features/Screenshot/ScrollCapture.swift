@@ -41,6 +41,12 @@ struct ScrollTarget: Equatable {
     return first
   }
 
+  func validate(_ rect: CGRect, windows: [Self], hit: @autoclosure () -> Int) throws {
+    guard try Self.resolve(rect, in: windows) == self, hit() == Int(id) else {
+      throw ScrollFailure.target
+    }
+  }
+
   static func local(_ selection: CGRect, size: CGSize) throws -> CGRect {
     // Round inward before converting bottom-left AppKit coordinates to display points.
     let rect = CGRect(x: ceil(selection.minX), y: ceil(size.height - selection.maxY),
@@ -53,8 +59,13 @@ struct ScrollTarget: Equatable {
 }
 
 @MainActor
-final class ScrollCapture {
-  var stopped = false
+protocol ScrollSource: AnyObject, Sendable {
+  func scroll() throws
+  func snapshot() async throws -> CGImage
+}
+
+@MainActor
+final class ScrollCapture: ScrollSource {
   private let target: ScrollTarget
   private let area: CGRect
   private let local: CGRect
@@ -91,14 +102,11 @@ final class ScrollCapture {
     guard CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess() else {
       throw ScrollFailure.permission
     }
-    guard try ScrollTarget.resolve(area, in: ScrollTarget.visible()) == target else {
-      throw ScrollFailure.target
-    }
+    try target.validate(area, windows: ScrollTarget.visible(),
+      hit: NSWindow.windowNumber(at: hitPoint, belowWindowWithWindowNumber: 0))
   }
 
-  func scroll() throws -> Bool {
-    guard !stopped else { return false }
-    try validate()
+  func scroll() throws {
     guard let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
       wheel1: -Int32(min(360, area.height * 0.4)), wheel2: 0, wheel3: 0)
     else { throw ScrollFailure.permission }
@@ -106,15 +114,13 @@ final class ScrollCapture {
     event.flags = []
     // Direct PID posting leaves AppKit scroll events without a window. Ask WindowServer
     // to route at the selected point only after checking the topmost window there.
-    guard NSWindow.windowNumber(at: hitPoint, belowWindowWithWindowNumber: 0) == Int(target.id)
-    else { throw ScrollFailure.target }
+    try validate()
     event.post(tap: .cgSessionEventTap)
-    return true
   }
 
   func snapshot() async throws -> CGImage {
     try validate()
-    let image = try await Capture.snapshot(filter, size: size, source: local).original
+    let image = try await Capture.pixels(filter, size: size, source: local)
     try validate()
     guard image.width == Int(size.width), image.height == Int(size.height)
     else { throw ScrollFailure.alignment }
