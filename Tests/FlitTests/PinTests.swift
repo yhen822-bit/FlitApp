@@ -65,11 +65,12 @@ extension ScreenshotBoardTests {
         .write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
     }
     for long in [false, true] {
-      pins.suspend(true)
-      #expect(pins.panels.allSatisfy { !$0.isVisible })
+      let frames = pins.panels.map(\.frame)
       let image = try long ? page(600, 1800) : page(1920, 1200)
       let window = controller.prepare(image, frame: area, editing: long)
       window.orderFrontRegardless()
+      #expect(pins.capturing && pins.panels.allSatisfy { $0.isVisible })
+      #expect(pins.panels.map(\.frame) == frames)
       let view = try #require(window.contentView as? SelectionView)
       view.review = long
       func drag(_ a: CGPoint, _ b: CGPoint) throws {
@@ -115,6 +116,12 @@ extension ScreenshotBoardTests {
     }
     let cancelled = controller.prepare(try page(400, 300), frame: area, editing: true)
     let cancelledView = try #require(cancelled.contentView as? SelectionView)
+    let locked = pins.panels.map(\.frame)
+    for pin in pins.panels {
+      pin.sendEvent(try mouse(pin, .leftMouseDown, CGPoint(x: 10, y: 10), clicks: 2))
+      pin.sendEvent(try mouse(pin, .leftMouseUp, CGPoint(x: 10, y: 10), clicks: 2))
+    }
+    #expect(pins.panels.map(\.frame) == locked && pins.panels.allSatisfy { $0.isVisible })
     cancelledView.export(.pin)
     controller.finish()
     try await Task.sleep(for: .milliseconds(100))
@@ -135,6 +142,21 @@ extension ScreenshotBoardTests {
       let bitmap = NSBitmapImageRep(cgImage: try #require(context.makeImage()))
       try #require(bitmap.representation(using: .png, properties: [:]))
         .write(to: URL(fileURLWithPath: dir).appendingPathComponent("together.png"))
+      if let path = ProcessInfo.processInfo.environment["FLIT_LAUNCHER_FIXTURE"] {
+        let launcher = try ShotImage.load(URL(fileURLWithPath: path)).original
+        // Supply a solid backing for the transparent SwiftUI list.
+        let frame = CGRect(x: 30, y: 172, width: 490,
+          height: 490 * CGFloat(launcher.height) / CGFloat(launcher.width))
+        context.setFillColor(gray: 1, alpha: 1)
+        context.addPath(CGPath(roundedRect: frame, cornerWidth: 14, cornerHeight: 14, transform: nil))
+        context.fillPath()
+        context.setShadow(offset: .zero, blur: 0, color: nil)
+        context.draw(launcher, in: frame)
+        let desktop = try ShotImage(#require(context.makeImage()))
+        let overlay = controller.prepare(desktop, frame: area)
+        try preview(#require(overlay.contentView), "coexist")
+        controller.finish()
+      }
     }
     let old = first.frame, other = second.frame
     func gesture(_ clicks: Int, dx: CGFloat) throws {

@@ -61,11 +61,11 @@ private final class CapturePanel: NSPanel {
 
 @MainActor
 final class ScreenshotController: NSObject {
+  weak var launcher: Launcher?
   let pins: PinnedShots
   private var panels: [CapturePanel] = []
   private var previousPointer: NSCursor?
-  var capturing: Bool { selecting || !panels.isEmpty }
-  private var selecting = false
+  private(set) var capturing = false
   private var targets: [ScrollTarget] = []
   private(set) var scrollTask: Task<Void, Never>?
   private var stopRequested = false
@@ -100,17 +100,23 @@ final class ScreenshotController: NSObject {
     }
   }
 
+  private func beginCapture() {
+    guard !capturing else { return }
+    capturing = true
+    pins.capturing = true
+    launcher?.beginCapture()
+  }
+
   func start() {
-    guard !selecting, panels.isEmpty else { return }
+    guard !capturing else { return }
+    beginCapture()
     guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
       Dialog.message(Strings.capture, detail: Strings.captureAccess)
+      finish()
       openPrivacy()
       return
     }
-    selecting = true
-    pins.suspend(true)
     Task {
-      defer { selecting = false }
       do {
         try await Task.sleep(for: .milliseconds(180))
         targets = ScrollTarget.visible()
@@ -138,25 +144,28 @@ final class ScreenshotController: NSObject {
         guard !panels.isEmpty else { throw CocoaError(.fileReadUnknown) }
         present()
       } catch {
-        finish()
+        closePanels()
         Dialog.message(Strings.shotFailed)
+        finish()
       }
     }
   }
 
   func openImage() {
-    guard !selecting, panels.isEmpty else { return }
+    guard !capturing else { return }
     let picker = NSOpenPanel()
     picker.allowedContentTypes = [.png]
     guard picker.runModal() == .OK, let url = picker.url, let screen = NSScreen.main else { return }
-    selecting = true
+    beginCapture()
     Task {
-      defer { selecting = false }
       do {
         let image = try await Task.detached { try ShotImage.load(url) }.value
         prepare(image, frame: screen.frame, editing: true)
         present()
-      } catch { Dialog.message(Strings.shotFailed) }
+      } catch {
+        Dialog.message(Strings.shotFailed)
+        finish()
+      }
     }
   }
 
@@ -165,6 +174,7 @@ final class ScreenshotController: NSObject {
     usable: CGRect? = nil)
     -> NSWindow
   {
+    beginCapture()
     let panel = CapturePanel(
       contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered, defer: false)
@@ -229,8 +239,9 @@ final class ScreenshotController: NSObject {
     guard view.controller === self, view.scrolling, scrollTask == nil else { return }
     guard let panel = view.window as? CapturePanel, let screen = panel.screen,
       screen.frame == panel.frame else {
-      finish()
+      closePanels()
       reportFailure(Strings.scrollTarget)
+      finish()
       return
     }
     let selection = view.selection
@@ -270,14 +281,14 @@ final class ScreenshotController: NSObject {
           })
         try Task.checkCancellation()
         scrollTask = nil
-        finish()
+        closePanels()
         let preview = prepare(image, frame: frame, editing: true)
         scrollPreview = preview.contentView as? SelectionView
         scrollPreview?.review = true
         present()
       } catch {
         guard !Task.isCancelled else { return }
-        finish()
+        closePanels()
         let detail: String
         switch error as? ScrollFailure {
         case .permission: detail = Strings.scrollAccess
@@ -292,8 +303,15 @@ final class ScreenshotController: NSObject {
         case nil: detail = Strings.shotFailed
         }
         reportFailure(detail)
+        finish()
       }
     }
+  }
+
+  static var activeScrollControls: CGWindowID? {
+    guard let panel = NSApp.keyWindow as? CapturePanel, panel.isVisible,
+      panel.cancelScroll != nil else { return nil }
+    return CGWindowID(exactly: panel.windowNumber)
   }
 
   func stopScrolling() {
@@ -301,6 +319,13 @@ final class ScreenshotController: NSObject {
   }
 
   @objc func finish() {
+    closePanels()
+    capturing = false
+    pins.capturing = false
+    launcher?.endCapture()
+  }
+
+  private func closePanels() {
     scrollTask?.cancel()
     scrollTask = nil
     scrollPreview = nil
@@ -315,6 +340,5 @@ final class ScreenshotController: NSObject {
     }
     panels.removeAll()
     releasePointer()
-    pins.suspend(false)
   }
 }

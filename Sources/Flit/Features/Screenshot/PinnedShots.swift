@@ -22,7 +22,7 @@ enum PinLayout {
 final class PinnedShots: NSObject {
   private(set) var panels: [PinPanel] = []
   private let areas: () -> [CGRect]
-  private var suspended = false
+  var capturing = false
 
   init(areas: @escaping () -> [CGRect] = { NSScreen.screens.map(\.visibleFrame) }) {
     self.areas = areas
@@ -48,15 +48,6 @@ final class PinnedShots: NSObject {
     }
   }
 
-  // Keep existing pins out of both the frozen desktop and the scroll hit test.
-  func suspend(_ value: Bool) {
-    guard suspended != value else { return }
-    suspended = value
-    for panel in panels {
-      if value { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
-    }
-  }
-
   func show(_ image: CGImage, at rect: CGRect) {
     let frame = place(rect, near: CGPoint(x: rect.midX, y: rect.midY))
     let panel = PinPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
@@ -71,7 +62,7 @@ final class PinnedShots: NSObject {
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     panel.contentView = PinView(image: image, size: frame.size)
     panels.append(panel)
-    if !suspended { panel.orderFrontRegardless() }
+    panel.orderFrontRegardless()
   }
 
   fileprivate func remove(_ panel: PinPanel) {
@@ -84,6 +75,10 @@ final class PinPanel: NSPanel {
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
   override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+  override func sendEvent(_ event: NSEvent) {
+    guard owner?.capturing != true else { return }
+    super.sendEvent(event)
+  }
   override func close() {
     owner?.remove(self)
     contentView = nil

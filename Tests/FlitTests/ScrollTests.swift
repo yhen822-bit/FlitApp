@@ -37,6 +37,16 @@ private func stripe(_ offset: Int, height: Int = 120, period: Int = 251) throws 
   let window = ScrollTarget(id: 8, pid: 12, frame: CGRect(origin: CGPoint(x: -800, y: -300), size: size))
   let blocking = ScrollTarget(id: 7, pid: 16, frame: area.offsetBy(dx: 10, dy: 0))
   #expect(try ScrollTarget.resolve(area, in: [window, blocking]) == window)
+  for blocker in [
+    ScrollTarget(id: 10, pid: getpid(), frame: window.frame),
+    ScrollTarget(id: 11, pid: getpid(), frame: area.offsetBy(dx: area.width - 1, dy: 0), layer: 3),
+    ScrollTarget(id: 12, pid: 42, frame: window.frame, layer: 3),
+  ] {
+    #expect(throws: ScrollFailure.target) { try ScrollTarget.resolve(area, in: [blocker, window]) }
+    #expect(throws: ScrollFailure.target) {
+      try window.validate(area, windows: [blocker, window], hit: Int(window.id))
+    }
+  }
   #expect(throws: ScrollFailure.target) { try ScrollTarget.resolve(area, in: [blocking, window]) }
 }
 
@@ -168,10 +178,12 @@ private final class StripeSource: ScrollSource {
     view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 150, y: 200)))
     view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 233, y: 320)))
     view.startScroll()
+    #expect(ScreenshotController.activeScrollControls == CGWindowID(panel.windowNumber))
     let job = try #require(controller.scrollTask)
     await job.value
     #expect(source.selection == CGRect(x: 150, y: 200, width: 83, height: 120))
     #expect(controller.scrollTask == nil)
+    #expect(controller.pins.capturing == (scenario != .failure))
     #expect(view.controller == nil)
     #expect(!panel.isVisible)
     #expect(source.steps == (scenario == .bottom ? 6 : 2))

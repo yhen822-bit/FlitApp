@@ -10,8 +10,8 @@ extension ShotLayout {
   static func modeBar(in area: CGRect, origin: CGPoint? = nil) -> CGRect {
     let margin = min(12, min(area.width, area.height) / 8)
     let limits = area.insetBy(dx: margin, dy: margin)
-    let width = min(344, limits.width), height = min(60, limits.height)
-    let gap = min(112, max(72, area.height * 0.12))
+    let width = min(260, limits.width), height = min(44, limits.height)
+    let gap: CGFloat = 16
     let proposed = origin ?? CGPoint(x: area.midX - width / 2, y: area.maxY - gap - height)
     return CGRect(
       x: min(max(proposed.x.rounded(), limits.minX), limits.maxX - width),
@@ -33,8 +33,8 @@ final class ShotModeBar: NSView {
   init(area: CGRect) {
     self.area = area
     super.init(frame: ShotLayout.modeBar(in: area))
-    let grip = min(34, bounds.width / 8)
-    let pad = min(6, bounds.height / 8, bounds.width / 16)
+    let grip = min(28, bounds.width / 8)
+    let pad = min(4, bounds.height / 8, bounds.width / 16)
     let width = (bounds.width - grip - 3 * pad) / 2
     for (index, button) in buttons.enumerated() {
       button.frame = CGRect(x: grip + pad + CGFloat(index) * (width + pad), y: pad,
@@ -56,7 +56,7 @@ final class ShotModeBar: NSView {
     for button in buttons {
       let selected = (button.tag == 1) == scrolling
       button.state = selected ? .on : .off
-      let size = min(17, button.bounds.width / 5, button.bounds.height / 2)
+      let size = min(14, button.bounds.width / 5, button.bounds.height / 2)
       button.attributedTitle = NSAttributedString(string: button.title, attributes: [
         .font: NSFont.systemFont(ofSize: size, weight: selected ? .bold : .medium),
         .foregroundColor: NSColor.white,
@@ -71,7 +71,7 @@ final class ShotModeBar: NSView {
 
   override func draw(_ dirtyRect: NSRect) {
     NSColor(white: 0.105, alpha: 0.98).setFill()
-    let shell = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 18, yRadius: 18)
+    let shell = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 14, yRadius: 14)
     shell.fill()
     NSColor.white.withAlphaComponent(0.25).setStroke()
     shell.stroke()
@@ -83,7 +83,7 @@ final class ShotModeBar: NSView {
       }
     }
     NSColor(srgbRed: 0.09, green: 0.37, blue: 0.86, alpha: 1).setFill()
-    NSBezierPath(roundedRect: buttons[scrolling ? 1 : 0].frame, xRadius: 13, yRadius: 13).fill()
+    NSBezierPath(roundedRect: buttons[scrolling ? 1 : 0].frame, xRadius: 10, yRadius: 10).fill()
   }
 
   // Keep native buttons for accessibility, but own the pointer sequence from

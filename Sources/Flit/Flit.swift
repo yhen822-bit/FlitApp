@@ -29,12 +29,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     item.button?.toolTip = "Flit"
     launcher.openSettings = { [weak self] in self?.settings() }
     state.catalog.changed = { [weak self] in
-      guard let self, self.launcher.visible, !self.launcher.results.history else { return }
+      guard let self, self.launcher.visible, !self.launcher.results.history,
+        !self.state.shots.capturing else { return }
       self.launcher.update()
     }
     if !CommandLine.arguments.contains("--smoke-test") { state.catalog.start() }
     CarbonRegistry.shared.action = { [weak self] name in
-      guard let self, !self.state.keys.consumeRecording(name) else { return }
+      guard let self, !self.state.shots.capturing, !self.state.keys.consumeRecording(name) else { return }
       if name.hasPrefix("app:") {
         self.launcher.hide()
         self.state.catalog.toggleApplication(name)
@@ -142,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "Displays: \(NSScreen.screens.count), Accessibility: \(AXIsProcessTrusted()), Post events: \(CGPreflightPostEventAccess())"
           )
           await launcher.checkInput()
+          try await launcher.checkCaptureFocus()
           _ = launcher.windowActions.validateScreens()
           if let i = CommandLine.arguments.firstIndex(of: "--check-windows"),
             CommandLine.arguments.indices.contains(i + 1)
@@ -272,7 +274,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   @objc func history() { launcher.showHistory() }
   @objc func capture() {
-    launcher.hide()
     state.shots.start()
   }
 

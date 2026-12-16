@@ -9,8 +9,8 @@ import Testing
   #expect(area == CGRect(x: 40, y: 12, width: 1400, height: 848))
   let frame = ShotLayout.modeBar(in: area)
   #expect(frame.midX == area.midX)
-  #expect(frame.size == CGSize(width: 344, height: 60))
-  #expect(area.maxY - frame.maxY == 102)
+  #expect(frame.size == CGSize(width: 260, height: 44))
+  #expect(area.maxY - frame.maxY == 16)
   for bounds in [area, CGRect(x: 0, y: 0, width: 280, height: 180)] {
     #expect(bounds.contains(ShotLayout.modeBar(in: bounds)))
     for x in [-5000, 5000] {
@@ -43,7 +43,9 @@ import Testing
   let bar = try #require(view.subviews.compactMap { $0 as? ShotModeBar }.first)
   let initial = bar.frame
   let button = try #require(bar.subviews.compactMap { $0 as? NSButton }.last)
-  #expect(button.frame.size == CGSize(width: 146, height: 48))
+  #expect(button.frame.size == CGSize(width: 110, height: 36))
+  let font = button.attributedTitle.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+  #expect(font?.pointSize == 14)
   func event(_ type: NSEvent.EventType, _ point: CGPoint) throws -> NSEvent {
     try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 1,
       windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))

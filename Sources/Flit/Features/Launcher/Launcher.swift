@@ -5,14 +5,17 @@ import SwiftUI
 private final class SearchPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { false }
+  var captureActive = false
   var handle: ((NSEvent) -> Bool)?
 
   override func sendEvent(_ event: NSEvent) {
+    guard !captureActive else { return }
     if event.type == .keyDown, handle?(event) == true { return }
     super.sendEvent(event)
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    guard !captureActive else { return true }
     if event.modifierFlags.contains(.command), handle?(event) == true { return true }
     return super.performKeyEquivalent(with: event)
   }
@@ -44,6 +47,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   init(state: AppState) {
     self.state = state
     super.init()
+    state.shots.launcher = self
     panel.delegate = self
     panel.isReleasedWhenClosed = false
     panel.isOpaque = false
@@ -131,6 +135,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   private var renaming: Clip? { didSet { results.renaming = renaming != nil } }
   private var confirming = false
   func toggle() {
+    guard !state.shots.capturing else { return }
     if visible {
       hide()
       return
@@ -216,7 +221,24 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     panel.orderOut(nil)
   }
 
+  private var restoreKey = false
+  func beginCapture() {
+    guard visible else { return }
+    generation += 1
+    panel.captureActive = true
+    restoreKey = panel.isKeyWindow
+    pendingEnter = false
+  }
+
+  func endCapture() {
+    guard panel.captureActive else { return }
+    panel.captureActive = false
+    if visible && restoreKey { panel.makeKey() }
+    restoreKey = false
+  }
+
   func windowDidResignKey(_ notification: Notification) {
+    guard !panel.captureActive else { return }
     let token = generation
     Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(150))
@@ -363,6 +385,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   private func execute(_ index: Int) {
+    guard !panel.captureActive else { return }
     if let clip = renaming {
       finishRename(clip, save: true)
       return
@@ -480,6 +503,52 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 }
 
 extension Launcher {
+  func checkCaptureFocus() async throws {
+    let shots = state.shots
+    defer { shots.finish(); hide() }
+    toggle()
+    search.stringValue = "窗口"
+    results.rows = Array(WindowCommand.supported.prefix(4)).map(\.row)
+    results.selection.index = 1
+    layout()
+    let selected = results.current?.id
+    let frame = panel.frame
+    try await Task.sleep(for: .milliseconds(200))
+    if let dir = ProcessInfo.processInfo.environment["FLIT_MODE_PREVIEW"] {
+      applyDisplayOptions(reduceMotion: true, reduceTransparency: true, opening: false)
+      backdrop.layoutSubtreeIfNeeded()
+      guard let rep = backdrop.bitmapImageRepForCachingDisplay(in: backdrop.bounds) else {
+        throw HistoryError.removed
+      }
+      backdrop.cacheDisplay(in: backdrop.bounds, to: rep)
+      try rep.representation(using: .png, properties: [:])?.write(
+        to: URL(fileURLWithPath: dir).appending(path: "launcher.png"))
+      displayOptionsChanged()
+    }
+    let context = try ShotImage.bitmap(320, 200)
+    guard let cg = context.makeImage() else { throw HistoryError.removed }
+    let image = try ShotImage(cg)
+    let rect = CGRect(x: frame.minX, y: frame.minY, width: 320, height: 200)
+    let overlay = shots.prepare(image, frame: rect)
+    shots.present()
+    toggle()
+    showHistory()
+    try await Task.sleep(for: .milliseconds(250))
+    precondition(overlay.isKeyWindow && !panel.isKeyWindow && visible && panel.frame == frame)
+    shots.finish()
+    precondition(panel.isKeyWindow && visible && panel.frame == frame)
+    precondition(search.stringValue == "窗口" && results.current?.id == selected)
+    precondition(search.currentEditor() != nil)
+    shots.prepare(image, frame: rect)
+    hide()
+    shots.finish()
+    precondition(!visible)
+    shots.prepare(image, frame: rect)
+    shots.finish()
+    precondition(!visible)
+    print("PASS: capture preserves launcher focus, frame, query, selection and explicit dismissal")
+  }
+
   func checkInput() async {
     toggle()
     precondition(visible && search.currentEditor() != nil, "Missing field editor")
@@ -680,6 +749,7 @@ extension Launcher {
 
 extension Launcher {
   func showHistory() {
+    guard !state.shots.capturing else { return }
     if visible && results.history {
       hide()
       return

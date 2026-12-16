@@ -25,23 +25,26 @@ struct ScrollTarget: Equatable {
   let pid: pid_t
   let frame: CGRect
 
-  static func visible() -> [Self] {
+  var layer: Int = 0
+
+  static func visible(excluding controls: CGWindowID? = nil) -> [Self] {
     let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
       kCGNullWindowID) as? [[String: Any]] ?? []
     return list.compactMap { item in
       guard let id = item[kCGWindowNumber as String] as? UInt32,
-        let pid = item[kCGWindowOwnerPID as String] as? pid_t, pid != getpid(),
-        item[kCGWindowLayer as String] as? Int == 0,
+        let pid = item[kCGWindowOwnerPID as String] as? pid_t, id != controls,
+        let layer = item[kCGWindowLayer as String] as? Int,
+        layer == 0 || pid == getpid() || layer == Int(CGWindowLevelForKey(.floatingWindow)),
         let bounds = item[kCGWindowBounds as String] as? NSDictionary,
         let frame = CGRect(dictionaryRepresentation: bounds)
       else { return nil }
-      return Self(id: id, pid: pid, frame: frame)
+      return Self(id: id, pid: pid, frame: frame, layer: layer)
     }
   }
 
   static func resolve(_ rect: CGRect, in windows: [Self]) throws -> Self {
     guard let first = windows.first(where: { $0.frame.intersects(rect) }),
-      first.frame.contains(rect) else { throw ScrollFailure.target }
+      first.pid != getpid(), first.layer == 0, first.frame.contains(rect) else { throw ScrollFailure.target }
     return first
   }
 
@@ -106,7 +109,10 @@ final class ScrollCapture: ScrollSource {
     guard CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess() else {
       throw ScrollFailure.permission
     }
-    try target.validate(area, windows: ScrollTarget.visible(),
+    // The controls can overlap a tall selection. Only the target window is
+    // captured, and the unfiltered center hit must still reach that target.
+    guard let controls = ScreenshotController.activeScrollControls else { throw ScrollFailure.target }
+    try target.validate(area, windows: ScrollTarget.visible(excluding: controls),
       hit: NSWindow.windowNumber(at: hitPoint, belowWindowWithWindowNumber: 0))
   }
 

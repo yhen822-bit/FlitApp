@@ -461,3 +461,14 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - bash scripts/check-update.sh 退出 0，403/429、拒绝错误签名、404、故障回滚至 1.0.0、成功重启至 2.0.0 和独立偏好保留通过。临时同标识同签名 0.2.7 模拟包使用未改动的更新代码校验并暂存 0.2.8 成功，未替换本机安装。
 - Flit-0.2.8-arm64.dmg 的 SHA-256 为 187675c941c4d6c0238c8eb2dd3039761e1706582e4cc0a8454da08333f56243。hdiutil verify、校验文件、只读挂载、严格签名和包内容比对退出 0。org.yhen.flit，最低 macOS 14，单 arm64。与公开 0.2.7 签名叶证书相同，自签未公证。
 - 单屏，未验双屏热键和实体按键。按 README 在独立双屏测试机验证跨屏操作。未采集真实桌面、读取个人剪贴板或实装升级。后续发布后核对 Latest、旧版匿名发现及回下载。
+
+## 2026-12-16 · 截图模式栏和窗口共存
+
+- 基于 origin/main 1a785e5。模式栏 260 × 44 点，14 点字，两个 110 × 36 点按钮，按各屏幕 visibleFrame 与安全区的交集顶部居中，默认上边距 16 点，保留原有拖动阈值和边界限制。无新增依赖。
+- 快捷键和菜单截图保留可见启动器和钉图。启动器搜索结果中执行截图命令仍主动收起。截图前暂停底层窗口输入，隔离失焦延迟关闭和全局快捷键，所有屏幕冻结后才显示浮层。结束时仅对原来有焦点且仍可见的启动器调用 makeKey。滚动切预览不提前结束会话，错误提示结束后再恢复。
+- 滚动初始和实时窗口列表保留本进程及浮动窗口作为遮挡，选区只能命中完整覆盖它的外部普通窗口。采集前后和滚轮发送前要求控制栏持有焦点，实时列表仅豁免该控制栏，中心点仍需实际命中目标窗口，取图只包含该目标。
+- 首次 swift build 退出 1，编译期间修改了 Screenshot.swift。完成编辑后重跑退出 0。模式栏专项测试 2/2。首次 Debug 冒烟在已有的命令恢复断言失败，未改代码重跑退出 0，清理失败实例临时数据库和独立偏好。首轮 FLIT_TEST_TRASH=1 swift test 退出 0，105/105（25.749 秒）。之后为合成图补上列表背景，并补测滚动控制栏焦点。
+- 复现合成预览时创建 build/coexist 目录，运行 FLIT_MODE_PREVIEW="$PWD/build/coexist" build/Flit.app/Contents/MacOS/Flit --smoke-test，然后运行 FLIT_MODE_PREVIEW="$PWD/build/coexist" FLIT_PIN_PREVIEW="$PWD/build/coexist" FLIT_LAUNCHER_FIXTURE="$PWD/build/coexist/launcher.png" swift test --filter 'modeBar|pinMultipleShots'。coexist.png 由合成背景、真实控件和测试钉图重绘，region.png 和 scroll.png 展示默认位置及拖动切换。
+- 未采集真实桌面或个人剪贴板。待在独立授权测试机用实体快捷键验证双屏、刘海、真实 ScreenCaptureKit 导出和滚轮事件。打开启动器选中非首项并钉两张图，快捷键截图框选三者，确认无浮层入图；取消或完成后核对查询、焦点和位置。再分别测试启动器命令主动收起、钉图遮挡滚动边缘、滚动中切走焦点及正常停止预览。
+- 最终 swift build、FLIT_TEST_TRASH=1 swift test 均退出 0，Debug 105/105（25.738 秒）。FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict、file、plutil 退出 0，arm64、LSUIElement 为 true。打包应用 --smoke-test --check-history 与另一轮窗口测试并行时，完成历史选中刷新后退出 1，未定位具体原因。清理临时数据后用独立 TMPDIR 串行复测退出 0，确认焦点交接、查询、选中项、窗口位置、主动关闭、历史和菜单。两次冒烟失败均未修改原有断言。
+- FLIT_TEST_TRASH=1 swift test -c release 退出 0，Release 105/105（25.494 秒）。验证后移除本工作区生成的测试 app，保留 build/coexist 合成预览及 SwiftPM 构建缓存。未安装、推送、合并或发布。
