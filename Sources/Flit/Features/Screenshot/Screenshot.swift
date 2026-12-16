@@ -248,6 +248,10 @@ final class ScreenshotController: NSObject {
         let detail: String
         switch error as? ScrollFailure {
         case .permission: detail = Strings.scrollAccess
+        case .dimensions: detail = Strings.scrollSize
+        case .unstable: detail = Strings.scrollUnstable
+        case .ambiguous: detail = Strings.scrollRepeated
+        case .edges: detail = Strings.scrollEdges
         case .alignment: detail = Strings.scrollMismatch
         case .limit: detail = Strings.scrollLimit
         case .stationary: detail = Strings.scrollStill

@@ -20,9 +20,9 @@ private func stripe(_ offset: Int, height: Int = 120, period: Int = 251) throws 
   #expect(try stitch.append(ScrollFrame(stripe(45))))
   #expect(try ScrollFrame(stitch.result().original) == ScrollFrame(stripe(0, height: 165)))
   #expect(throws: ScrollFailure.alignment) { try stitch.append(ScrollFrame(stripe(145))) }
-  #expect(throws: ScrollFailure.alignment) { try stitch.append(ScrollFrame(stripe(50, height: 124))) }
+  #expect(throws: ScrollFailure.dimensions) { try stitch.append(ScrollFrame(stripe(50, height: 124))) }
   var periodic = try ScrollStitch(ScrollFrame(stripe(0, period: 12)))
-  #expect(throws: ScrollFailure.alignment) { try periodic.append(ScrollFrame(stripe(17, period: 12))) }
+  #expect(throws: ScrollFailure.ambiguous) { try periodic.append(ScrollFrame(stripe(17, period: 12))) }
   var limited = ScrollStitch(first, pixelLimit: 121 * 83)
   #expect(throws: ScrollFailure.limit) { try limited.append(ScrollFrame(stripe(2))) }
   #expect(limited.height == 120)
@@ -86,7 +86,7 @@ private func stripe(_ offset: Int, height: Int = 120, period: Int = 251) throws 
       return try stripe(captures)
     }, scroll: { events += 1; return true }, delay: .zero)
     Issue.record("An unstable initial frame must fail")
-  } catch ScrollFailure.alignment {}
+  } catch ScrollFailure.unstable {}
   #expect(events == 0)
   do {
     _ = try await ScrollLoop.run(snapshot: { try stripe(0) },
@@ -130,7 +130,7 @@ private final class StripeSource: ScrollSource {
 
   func snapshot() async throws -> CGImage {
     captures += 1
-    if steps == 2 && captures == 5 {
+    if steps == 2 && captures == 7 {
       switch scenario {
       case .bottom: break
       case .stop: controller?.stopScrolling()
@@ -180,7 +180,7 @@ private final class StripeSource: ScrollSource {
     case .failure, .cancel:
       #expect(controller.scrollPreview == nil)
       #expect(controller.capturing == (scenario == .cancel))
-      #expect(source.captures == 5)
+      #expect(source.captures == 7)
     case .stop, .bottom:
       let height = scenario == .bottom ? 229 : 204
       let preview = try #require(controller.scrollPreview)

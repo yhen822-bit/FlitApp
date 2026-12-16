@@ -11,7 +11,11 @@ extension Strings {
   static let scrollReview = "已停止或连续未检测到变化，可能已到底。请核对长图后再复制或保存。"
   static let scrollAccess = "请在系统设置 → 隐私与安全性中允许 Flit 使用辅助功能和屏幕录制。"
   static let scrollTarget = "请在单个可见窗口内框选至少 64 × 96 点的区域，保持窗口位置不变。"
-  static let scrollMismatch = "无法可靠拼接。请避开固定栏、动画、滚动条或重复内容后重试。"
+  static let scrollSize = "采集尺寸发生变化。请保持窗口和显示器缩放不变后重试。"
+  static let scrollUnstable = "画面持续变化。请等待加载完成，避开动画后重试。"
+  static let scrollMismatch = "未找到足够重叠的内容。请增大选区高度，避开跳页和动画后重试。"
+  static let scrollRepeated = "重复内容或空白过多，无法确定滚动距离。请框入有明显区别的正文。"
+  static let scrollEdges = "正文和边缘未同步滚动。请重新框选正文，避开固定栏和滚动条。"
   static let scrollLimit = "已超出截图大小或滚动次数限制，请缩小选区或分段截图。"
   static let scrollStill = "未检测到滚动，请确认内容可向下滚动并检查辅助功能权限。"
 }
@@ -123,7 +127,7 @@ final class ScrollCapture: ScrollSource {
     let image = try await Capture.pixels(filter, size: size, source: local)
     try validate()
     guard image.width == Int(size.width), image.height == Int(size.height)
-    else { throw ScrollFailure.alignment }
+    else { throw ScrollFailure.dimensions }
     return image
   }
 }
@@ -134,15 +138,26 @@ enum ScrollLoop {
     scroll: @MainActor @Sendable () throws -> Bool,
     delay: Duration = .milliseconds(120)
   ) async throws -> ShotImage {
-    func stable() async throws -> ScrollFrame {
-      var last: ScrollFrame?
-      for _ in 0..<10 {
+    func stable(after previous: ScrollFrame? = nil) async throws -> ScrollFrame {
+      var anchor: ScrollFrame?
+      var consecutive = 0
+      for attempt in 1...12 {
         try await Task.sleep(for: delay)
         let frame = try ScrollFrame(await snapshot())
-        if frame == last { return frame }
-        last = frame
+        if let anchor, try frame.isStill(comparedTo: anchor) {
+          consecutive += 1
+        } else {
+          anchor = frame
+          consecutive = 1
+        }
+        // Old frames can arrive after posting the wheel event. Do not queue another
+        // event on a short plateau, or compare only adjacent frames during a fade.
+        if consecutive >= 3 {
+          if let previous, attempt < 12, try frame.isStill(comparedTo: previous) { continue }
+          return frame
+        }
       }
-      throw ScrollFailure.alignment
+      throw ScrollFailure.unstable
     }
     var stitch = try ScrollStitch(await stable())
     var repeats = 0
@@ -150,7 +165,7 @@ enum ScrollLoop {
       try Task.checkCancellation()
       guard try await scroll() else { return try stitch.result() }
       try await Task.sleep(for: delay)
-      if try stitch.append(await stable()) {
+      if try stitch.append(await stable(after: stitch.previous)) {
         repeats = 0
       } else {
         repeats += 1
