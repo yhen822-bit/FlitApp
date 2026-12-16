@@ -132,7 +132,16 @@ final class Transfer: NSObject, URLSessionDownloadDelegate {
     completion.continuation.finish(throwing: error)
   }
 
-  func fetch(_ route: String) async throws -> URL {
+  static func endpoint(_ route: String) throws -> URL {
+    if route != "latest" {
+      guard let id = Int(route.dropFirst("assets/".count)), id > 0,
+        route == "assets/\(id)"
+      else { throw UpdateFailure.release }
+    }
+    return URL(string: "https://api.github.com/repos/yhen822-bit/FlitApp/releases/" + route)!
+  }
+
+  fileprivate func fetch(_ route: String) async throws -> URL {
     let config = URLSessionConfiguration.ephemeral
     config.urlCredentialStorage = nil
     config.httpCookieStorage = nil
@@ -140,8 +149,7 @@ final class Transfer: NSObject, URLSessionDownloadDelegate {
     config.timeoutIntervalForResource = 600
     let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     defer { session.invalidateAndCancel() }
-    var request = URLRequest(
-      url: URL(string: "https://api.github.com/repos/yhen822-bit/FlitApp/releases/" + route)!)
+    var request = URLRequest(url: try Self.endpoint(route))
     request.setValue("Flit-Updater", forHTTPHeaderField: "User-Agent")
     request.setValue(
       size < 0 ? "application/vnd.github+json" : "application/octet-stream",

@@ -72,3 +72,20 @@ private func published(_ tag: String, draft: Bool = false, beta: Bool = false) -
   #expect(try limit(403, [:]) == now.addingTimeInterval(60))
   #expect(try limit(200, [:]) == nil)
 }
+
+@Test func exactPublicReleaseEndpoints() throws {
+  let base = "https://api.github.com/repos/yhen822-bit/FlitApp/releases/"
+  for route in ["latest", "assets/42"] {
+    #expect(try Transfer.endpoint(route).absoluteString == base + route)
+  }
+  for route in [
+    "latest?x", "../FlitAppOther/releases/latest", "assets/0", "assets/1/../2",
+    "assets/%32", "//example.org", "assets/2#extra",
+  ] {
+    #expect(throws: UpdateFailure.release) { try Transfer.endpoint(route) }
+  }
+  #expect(
+    Transfer.redirect(
+      URL(string: "https://api.github.com/repos/yhen822-bit/FlitAppOther/releases/assets/42"))
+      == nil)
+}

@@ -327,3 +327,11 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 退出 0。swift build、swift test（66/66，25.348 秒）、scripts/build-app.sh（Release）、签名、包结构与 --smoke-test 通过。索引 67 项，输入、紧凑模式、设置、更新入口、菜单退出通过。bash scripts/check-update.sh 退出 0，回环服务拒绝授权头和 Cookie，模拟下载缺失、签名拒绝、进度、回滚到 1.0.0、升级到 2.0.0、重启与偏好保留均通过。
 - scripts/build-dmg.sh 退出 0，hdiutil verify 通过。Flit-0.2.5-arm64.dmg 的 SHA-256 为 4e7a792cd350a315a7739cfabb202af6bbe2e31c60de3f9c4d5647fdc64ad11c。仅 arm64，org.yhen.flit，最低 macOS 14，原签名证书，自签未公证。
 - 公开前审查尚未放行，未推送、发布或升级本机。用生产 Transfer.latest() 独立探测真实匿名接口得到 RateLimit，curl 匿名复核返回 403。公开后再按 README 验证无凭据 latest 与附件、实机安装与权限保留。未测试其他 Mac 和 macOS 14。
+
+## 2026-12-16 · FlitApp 首次公开发布准备，0.2.5（12）
+
+- 应用仍名 Flit。使用独立仓库 yhen822-bit/FlitApp，公开副本已替换历史中的仓库路径和旧提交短引用。只接受固定仓库的 latest 与正整数附件 ID，重定向仍限指定 HTTPS 资源域名。脚本和文档已同步。未增加依赖。
+- 预热编译时源码发生变化，Swift 检测到并中止。随后 FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 退出 0。swift build、swift test（67/67，25.354 秒）、Release 打包、签名和隔离冒烟通过，覆盖输入、紧凑模式、菜单、设置和更新入口。新增精确路由测试和可选 --check-public-update 实机检查。
+- scripts/build-dmg.sh、SHA-256 校验和只读挂载验证退出 0，包内二进制与本次构建一致，叶证书与现有安装一致，org.yhen.flit，arm64，最低 macOS 14，自签未公证。此次重新构建的 Flit-0.2.5-arm64.dmg 以 63bfd2d0b75bc4b6bdecbb3ed7e71d02c9ac2ed5b97458c2aa347845487facd2 为准。
+- 发布后按 README 复核匿名访问、实际附件和应用内更新。其他 Mac、macOS 14 和系统安全提示仍需实机验证。
+- bash scripts/check-update.sh 退出 0，回环服务器验证无授权头和 Cookie，签名拒绝、404、下载进度、故障回滚、成功重启与偏好保留通过。

@@ -176,6 +176,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           settings()
           precondition(settingsWindow?.isVisible == true)
           checkUpdates()
+          if CommandLine.arguments.contains("--check-public-update") {
+            await state.updates.task?.value
+            print("Update check: \(state.updates.status)")
+          }
           precondition(state.settingsPage == .updates && !state.updates.busy)
           try await Task.sleep(for: .milliseconds(300))
           state.settingsPage = .general

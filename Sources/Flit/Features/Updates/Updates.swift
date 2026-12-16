@@ -29,7 +29,9 @@ final class Updates {
   }
 
   func check(silent: Bool = false) {
-    guard !busy, Preferences.testSuite == nil else { return }
+    let liveProbe = CommandLine.arguments.contains("--smoke-test")
+      && CommandLine.arguments.contains("--check-public-update")
+    guard !busy, Preferences.testSuite == nil || liveProbe else { return }
     guard mayRequest() else { return }
     background = silent
     last = Date()
