@@ -302,3 +302,10 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 最终 FLIT_TEST_TRASH=1 swift test 退出 0，61/61 通过（25.306 秒）。FLIT_UNIVERSAL=0 scripts/build-app.sh 退出 0，Release 编译 63.02 秒。scripts/build-dmg.sh 退出 0，hdiutil verify 通过。保留 0.2.2，构建号升至 9，测试映像改名 build/Flit-0.2.2-build9-arm64.dmg，与正式包区分。SHA-256 为 a37ecb1436378333ef9f21f2a383dd6db506910e794d66f3c081954605a513ed。shasum -a 256 -c、只读挂载、codesign --verify --strict --all-architectures、cmp 和 Applications 链接检查退出 0。arm64，org.yhen.flit，LSUIElement=true，最低 14.0，沿用仓库本地签名，未公证。
 - build/Flit.app/Contents/MacOS/Flit --smoke-test --check-history 退出 0。索引 67 项，本进程 AX 与 PostEvent 均为 true。临时数据库和独立粘贴板三次匹配（592、508、511 ms），预览选择、输入、设置反复开关及菜单退出通过。未读取私人剪贴板，未修改系统授权、安装、推送或发布。
 - 待验证。本机锁屏，未测试真实授权弹窗、拒绝后首次提示、真实焦点切换和跨进程粘贴。请按 README「窗口管理和模拟粘贴」在 27.2.1 检查开关、重新检查、退出重开、授权及撤销，另在 27.3 核对限定目标和系统设置入口。未在 macOS 14–15 或 27 真机运行。
+
+## 2026-12-16 0.2.3 正式包（构建 10）
+
+- 基于 main c1af61a 和模拟粘贴修复 13e41ce，仅调整打包版本并重新生成应用与磁盘映像。FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 退出 0，swift build、swift test（61/61，25.309 秒）、scripts/build-app.sh、签名检查和 --smoke-test 通过。macOS 26.7.4、Swift 6.3.3、Apple Silicon。
+- build/Flit.app/Contents/MacOS/Flit --smoke-test --check-history 退出 0。索引 67 项，AX 与事件预检均为 true，独立剪贴板三次匹配约 578、505、528 ms，选择、预览、输入、设置和退出检查通过。未更改本机安装或权限，未读取私人剪贴板。
+- scripts/build-dmg.sh、shasum -a 256 -c、hdiutil verify、只读挂载与 codesign --verify --strict --all-architectures、cmp、Applications 链接及架构检查退出 0。Flit-0.2.3-arm64.dmg 的 SHA-256 为 3abac9a7b9ced4aa39d458bbf65b8f0cdebdcee5305fe72cb36bec0ad6e47b9a。org.yhen.flit，0.2.3（10），仅 arm64，最低 macOS 14.0，LSUIElement=true，本地自签名，未公证。
+- 发布后回下载比对两个资产并复核签名、版本与架构。27.2.1 真机权限刷新、系统提示和跨应用粘贴仍待 README 步骤验收，授权后仍可能需要退出重开。
