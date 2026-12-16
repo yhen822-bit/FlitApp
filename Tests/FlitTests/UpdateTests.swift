@@ -143,3 +143,55 @@ private func published(_ tag: String, draft: Bool = false, beta: Bool = false) -
     #expect(!Updates().autoInstall && !Updates().automatic)
   }
 }
+
+@Test func releaseBodyIsInertAndTagBound() throws {
+  let url = URL(string: Transfer.base + "tag/v0.2.12")!
+  func parse(_ content: String, path: String? = nil) throws -> String {
+    let page = """
+      <html><head><meta property="og:url" content="\(path ?? url.path)"></head>
+      <body><div data-test-selector="body-content">\(content)</div><p>Assets</p></body></html>
+      """
+    return try Transfer.parseNotes(Data(page.utf8), url: url)
+  }
+  let html = """
+    <h2>剪贴板图片侧边预览</h2><ul><li>按 ↑↓</li><li>查看 ⌘Y</li></ul>
+    <p>浅色 &amp; 深色<br>支持 <a href="https://example.org">Apple Silicon</a></p>
+    <script>alert(1)</script><img src="https://example.org/x"><style>body{}</style>
+    """
+  #expect(try parse(html) == "剪贴板图片侧边预览\n• 按 ↑↓\n• 查看 ⌘Y\n浅色 & 深色\n支持 Apple Silicon")
+  #expect(throws: UpdateFailure.release) { try parse(html, path: "/tag/v0.2.13") }
+  #expect(throws: UpdateFailure.unavailable) { try parse("  <br> ") }
+  for code in [403, 429, 302, 404] {
+    let response = HTTPURLResponse(url: url, statusCode: code, httpVersion: nil,
+      headerFields: ["Content-Type": "text/html"])!
+    #expect(throws: UpdateFailure.network) { try Transfer.validateNotes(response, url: url) }
+  }
+}
+
+@Test @MainActor func notesRetriesCacheAndSwitch() async {
+  let notes = ReleaseNotes()
+  let tag = "v0.2.12"
+  await notes.load(tag) { _ in throw URLError(.timedOut) }
+  #expect(notes.state(for: tag) == .failed)
+  await notes.load(tag) { _ in throw UpdateFailure.unavailable }
+  #expect(notes.state(for: tag) == .unavailable)
+  await notes.load(tag) { _ in "更新内容" }
+  await notes.load(tag) { _ in Issue.record("Cache miss"); return "" }
+  #expect(notes.state(for: tag) == .ready("更新内容"))
+  let (started, signal) = AsyncStream<Void>.makeStream()
+  let (resume, unblock) = AsyncStream<Void>.makeStream()
+  let late = Task {
+    await notes.load("v0.2.13") { _ in
+      signal.finish()
+      for await _ in resume {}
+      return "旧请求"
+    }
+  }
+  for await _ in started {}
+  await notes.load("v0.2.14") { _ in "新版本" }
+  unblock.finish()
+  await late.value
+  #expect(notes.state(for: "v0.2.13") == .loading)
+  #expect(notes.state(for: "v0.2.14") == .ready("新版本"))
+  #expect(notes.state(for: tag) == .ready("更新内容"))
+}

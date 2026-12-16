@@ -525,3 +525,11 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 已核实事项 27 完成且 0.2.11 正式发布，变基至 69507f9，仅进度记录追加位置冲突，保留两段。swift build、FLIT_TEST_TRASH=1 swift test、swift build -c release、FLIT_UNIVERSAL=0 scripts/build-app.sh、FLIT_TEST_TRASH=1 swift test -c release 均退出 0，Debug 115/115（25.641 秒），Release 115/115（25.544 秒）。
 - bash scripts/check-update.sh 退出 0，403/429、签名和缺包拒绝、等待取消与关闭选项、篡改拒绝、自动回滚 1.0.0、手动及自动升级 2.0.0 和偏好保留通过。整合后 Debug 冒烟首次退出 133（截图焦点组合断言），原样复测退出 0。正式包首次冒烟在历史检查时退出 1，恰逢 Release 测试启动，原因未确定。待测试结束串行复测两次均退出 0，覆盖上述全部扩展检查。清理失败的合成数据目录。
 - scripts/build-dmg.sh、hdiutil verify、shasum、只读挂载、版本架构、严格验签与包目录比对均退出 0。仅 arm64，叶证书与公开 0.2.11 一致，本地自签未公证。Flit-0.2.12-arm64.dmg SHA-256 为 d7c3fea69d5bc114826ea4f1a238bf21b13bb7579aba6ffb9b9ad280b1d55ce5。发布后复核主线、标签、Latest、旧版匿名发现及回下载。
+
+## 2026-12-17 · 软件更新页内阅读发布说明
+
+- 基于 origin/main c356a43。仅显示更新页时按已发现的标签异步读取公开 GitHub Release 页面。复用临时匿名配置和禁止重定向的代理，单独限制 15 秒、2 MB。核对响应地址和 og:url，只提取正文纯文本，不执行脚本或加载外部媒体。按标签缓存成功结果至退出，切换版本时丢弃旧请求。GitHub 改版可能导致解析失败，显示重试。检查、附件与安装流程独立。
+- 初次 swift build 与源文件编辑重叠退出 1，重跑退出 0。新增用例覆盖标签错配、脚本、图片、换行、空内容、403/429、超时重试、缓存及晚到的旧版本请求。首轮 FLIT_TEST_TRASH=1 swift test 退出 0，117 项通过。
+- 匿名 REST 实测限流。临时 SwiftUI 宿主模拟当前版本 0.2.11，Transfer.latest 找到 v0.2.12 和两件附件。独立 HTMLParser 比对公开标签页与应用输出，标题、四条和末段六行逐字匹配（含项目符号和换行共 300 字符）。首次小窗预览按钮部分裁切，缩减正文区并调整帮助文字后复测完整。临时宿主首次调用文档视图滚到底部时因不支持该方法异常退出，改用 NSClipView 滚动复测成功。build/light.png 为 590×645 内容区，build/dark.png 和 build/end.png 为 500×440 深色内容区首尾，54 点滚动区内可读完 236 点正文，操作按钮始终可见。
+- 手动复查可在有新正式版时打开软件更新，核对同标签公开页面，缩小窗口滚动至末行并切换外观。macOS 14、真实触控板、真实用户安装升级未实测。
+- 最终 swift build、FLIT_TEST_TRASH=1 swift test（117/117，25.581 秒）、FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict 均退出 0，lipo 仅 arm64。bash scripts/check-update.sh 退出 0，临时标识及回环服务验证 403/429、拒签与缺包、等待中取消与关闭、篡改拒绝、早退自动回滚到 1.0.0、手动和自动升级到 2.0.0、偏好保留与暂存清理。正式包 --smoke-test --system-only --check-history --check-public-update 退出 0，菜单、设置、历史、截图和退出通过，公开检查显示已是最新版本。已清理临时宿主和夹具，保留预览。未安装、发布或改动用户权限。

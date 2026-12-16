@@ -55,6 +55,7 @@ final class Updates {
     }
   }
   var last = Preferences.current.object(forKey: "updateCheck") as? Date
+  let notes = ReleaseNotes()
   var release: Release?
   var status = ""
   var progress: Double?
@@ -205,6 +206,13 @@ struct UpdateSettings: View {
   @Bindable var model: Updates
 
   var body: some View {
+    GeometryReader { proxy in
+      // Reserve room for the controls, including the wrapped help text on narrow windows.
+      settings(notesHeight: min(240, max(54, proxy.size.height - 390)))
+    }
+  }
+
+  private func settings(notesHeight: CGFloat) -> some View {
     Form {
       Section {
         LabeledContent("当前版本", value: "Flit " + model.current)
@@ -212,7 +220,7 @@ struct UpdateSettings: View {
         Toggle("自动下载并在空闲时安装", isOn: $model.autoInstall)
           .disabled(model.busy && !model.autoInstall)
         Text("启用后会同时开启每日检查。关闭设置和其他面板并完成保存后，仅重启 Flit。")
-          .foregroundStyle(.secondary)
+          .font(.callout).foregroundStyle(.secondary)
         LabeledContent("最近检查", value: model.last?.formatted() ?? "尚未检查")
         HStack {
           Button(Updates.checkTitle) { model.check() }.disabled(model.busy)
@@ -227,7 +235,9 @@ struct UpdateSettings: View {
       }
       if let release = model.release {
         Section("正式版 " + release.version) {
-          Link("查看 GitHub 更新说明", destination: release.notes)
+          ReleaseNotesView(notes: model.notes, tag: release.tag_name,
+            height: notesHeight)
+            .id(release.tag_name)
           HStack {
             Button("更新并重启") { model.download() }.buttonStyle(.borderedProminent)
             Button("稍后") {

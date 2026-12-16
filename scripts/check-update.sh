@@ -54,7 +54,7 @@ cd - >/dev/null
 for i in {1..100}; do [[ -s "$root/port" ]] && break; sleep .1; done
 test -s "$root/port"
 sed "s@https://github.com/yhen822-bit/FlitApp/releases/@http://127.0.0.1:$(cat "$root/port")/@" "$src/Release.swift" >"$root/Release.swift"
-swiftc -swift-version 6 "$root/Release.swift" "$src/Installer.swift" "$src/Updates.swift" scripts/UpdateFixture.swift -o "$root/bin"
+swiftc -swift-version 6 "$root/Release.swift" "$src/Installer.swift" "$src/Updates.swift" "$src/ReleaseNotes.swift" scripts/UpdateFixture.swift -o "$root/bin"
 cp build/Flit.app/Contents/Info.plist "$root/Info.plist"
 cd "$root"
 app=Flit.app

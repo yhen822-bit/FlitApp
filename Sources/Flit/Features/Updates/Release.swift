@@ -52,7 +52,6 @@ struct Release: Sendable {
   let tag_name: String
   let draft, prerelease: Bool
   let assets: [Asset]
-  var notes: URL { URL(string: Transfer.base + "tag/" + tag_name)! }
   var version: String { tag_name.hasPrefix("v") ? String(tag_name.dropFirst()) : tag_name }
   var name: String { "Flit-\(version)-arm64.dmg" }
 
@@ -167,7 +166,7 @@ final class Transfer: NSObject, URLSessionDownloadDelegate {
     return "v" + version
   }
 
-  private static var configuration: URLSessionConfiguration {
+  static var configuration: URLSessionConfiguration {
     let config = URLSessionConfiguration.ephemeral
     config.urlCredentialStorage = nil
     config.httpCookieStorage = nil
@@ -203,7 +202,7 @@ final class Transfer: NSObject, URLSessionDownloadDelegate {
   }
 
   // Inspect Location without visiting arbitrary targets or parsing release HTML.
-  private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+  final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(
       _ session: URLSession, task: URLSessionTask,
       willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
