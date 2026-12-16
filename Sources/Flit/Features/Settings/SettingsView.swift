@@ -44,6 +44,8 @@ struct SettingsView: View {
   @AppStorage("compact") var compact = false
   @AppStorage("edge") var edge = 0
   @AppStorage("gap") var gap = 0
+  @AppStorage(WindowWidths.sideKey) private var side = WindowWidths.side.stored
+  @AppStorage(WindowWidths.centerKey) private var center = WindowWidths.center.stored
   @AppStorage("animate") var animate = false
   @AppStorage("screen") var screen = 0
   @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -254,6 +256,14 @@ struct SettingsView: View {
     }.formStyle(.grouped)
   }
 
+  private func shortcutTitle(_ command: WindowCommand) -> String {
+    guard command.cycles else { return command.title }
+    let widths = command == .fixedCenter
+      ? WindowWidths(stored: center, fallback: .center)
+      : WindowWidths(stored: side, fallback: .side)
+    return command.title + "  " + widths.sequence
+  }
+
   private var windows: some View {
     Form {
       Section {
@@ -264,8 +274,16 @@ struct SettingsView: View {
         SectionTitle(text: Strings.window, symbol: "macwindow")
       }
       Section {
+        WidthEditor(title: Strings.sideWidths, stored: $side, fallback: .side)
+        WidthEditor(title: Strings.centerWidths, stored: $center, fallback: .center)
+      } header: {
+        SectionTitle(text: Strings.widthCycle, symbol: "arrow.left.and.right")
+      } footer: {
+        Text(Strings.widthHint)
+      }
+      Section {
         ForEach(WindowCommand.allCases, id: \.id) { command in
-          ShortcutRow(keys: state.keys, name: command.id, title: command.shortcutTitle, initial: nil)
+          ShortcutRow(keys: state.keys, name: command.id, title: shortcutTitle(command), initial: nil)
         }
       } header: {
         SectionTitle(text: Strings.shortcuts, symbol: "keyboard")
@@ -279,5 +297,50 @@ struct SettingsView: View {
         }
       }
     }.formStyle(.grouped)
+  }
+}
+
+private struct WidthEditor: View {
+  let title: String
+  @Binding var stored: String
+  let fallback: WindowWidths
+  @State private var draft: [String]?
+
+  var body: some View {
+    let current = WindowWidths(stored: stored, fallback: fallback)
+    let fields = draft ?? current.fields
+    let parsed = WindowWidths(fields)
+    VStack(alignment: .leading) {
+      HStack(spacing: 8) {
+        Text(title)
+        Spacer()
+        ForEach(0..<3, id: \.self) { index in
+          if index > 0 { Image(systemName: "arrow.right").foregroundStyle(.secondary) }
+          HStack(spacing: 2) {
+            TextField("", text: Binding(
+              get: { (draft ?? current.fields)[index] },
+              set: { value in
+                var updated = draft ?? current.fields
+                updated[index] = value
+                draft = updated
+              }
+            ))
+            .labelsHidden()
+            .accessibilityLabel(title + Strings.widthSteps[index])
+            .textFieldStyle(.roundedBorder).multilineTextAlignment(.center)
+            .frame(width: 50)
+            Text("%").foregroundStyle(.secondary)
+          }
+        }
+        Button(Strings.save) {
+          if let parsed { stored = parsed.stored; draft = nil }
+        }.disabled(parsed == nil || parsed == current)
+        Button(Strings.reset) {
+          stored = fallback.stored
+          draft = nil
+        }.disabled(stored == fallback.stored && draft == nil)
+      }.controlSize(.small)
+      if parsed == nil { Text(Strings.widthError).font(.caption).foregroundStyle(.red) }
+    }
   }
 }

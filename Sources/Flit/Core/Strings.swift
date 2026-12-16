@@ -203,8 +203,12 @@ extension Strings {
     ("最小化当前显示器所有窗口", "Minimize All Windows"),
     ("定宽居中", "Fixed Width Center"),
   ]
-  static let sideCycle = "  1/2 → 1/3 → 2/3 → 1/2"
-  static let centerCycle = "（满高） 60% → 50% → 80% → 60%"
+  static let widthCycle = "宽度循环"
+  static let sideWidths = "左右贴边"
+  static let centerWidths = "定宽居中"
+  static let widthHint = "按顺序循环并铺满可用高度。受应用最小宽度限制时，跳过相同尺寸。"
+  static let widthError = "请输入 1 到 100 的整数百分比。"
+  static let widthSteps = ["第一档", "第二档", "第三档"]
   static let legacyLayouts = "已绑定的旧布局"
 }
 

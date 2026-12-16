@@ -10,7 +10,7 @@ cleanup() {
     if [[ -n "$temporary" ]]; then rm -rf "$temporary"; fi
 }
 trap cleanup EXIT
-if [[ "${3:-}" == --check-cycles ]]; then
+if [[ "${3:-}" == --check-cycles || "${3:-}" == --check-min-width ]]; then
     temporary=$(mktemp -d build/cycles.XXXXXX)
     fixture="$temporary/FlitWindowFixture.app"
 fi
@@ -28,8 +28,8 @@ PLIST
 codesign -s - -f "$fixture"
 args=(--smoke-test --check-windows "$PWD/$fixture")
 expected="PASS: external windows"
-if [[ "${3:-}" == --check-cycles ]]; then
-    args+=(--check-cycles)
+if [[ "${3:-}" == --check-cycles || "${3:-}" == --check-min-width ]]; then
+    args+=("$3")
     expected="PASS: window cycles"
 fi
 if [[ "${3:-}" == --check-app ]]; then

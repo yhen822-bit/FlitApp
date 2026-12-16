@@ -49,7 +49,7 @@ extension WindowTarget {
     guard stillFocused(), let original = frame(),
       let index = ScreenArea.best(screens, for: original)
     else { return Strings.missingWindow }
-    var cycle = WindowCycle(previous: Self.cycle, key: element, command: command,
+    let cycle = WindowCycle(previous: Self.cycle, key: element, command: command,
                             screen: screens[index], options: options, before: original)
     Self.cycle = nil
     var value: CFTypeRef?
@@ -63,7 +63,10 @@ extension WindowTarget {
         current ? kCFBooleanFalse : kCFBooleanTrue) == .success ? nil : Strings.unsupported
     }
     if value as? Bool == true { return Strings.unsupported }
-    var target: CGRect
+    if let cycle {
+      return await applyCycle(cycle, before: original, animate: options.animate)
+    }
+    let target: CGRect
     if command == .moveExact || command == .resizeExact {
       guard let exact,
         screens.contains(where: {
@@ -81,8 +84,7 @@ extension WindowTarget {
     } else {
       guard
         let rect = screens[index].target(
-          command, original: cycle?.original ?? original, edge: options.edge, gap: options.gap,
-          step: cycle?.step ?? 0)
+          command, original: original, edge: options.edge, gap: options.gap)
       else {
         return Strings.unsupported
       }
@@ -93,33 +95,15 @@ extension WindowTarget {
       return Strings.unsupported
     }
     if original == target {
-      Self.cycle = cycle
       if command == .restore { Self.undo.remove(element) }
       return nil
     }
     if options.animate && command != .next && command != .previous {
-      for step in 1...5 {
-        let progress = 1 - pow(1 - CGFloat(step) / 6, 2)
-        func interpolate(_ a: CGFloat, _ b: CGFloat) -> CGFloat { round(a + (b - a) * progress) }
-        let intermediate = CGRect(
-          x: interpolate(original.minX, target.minX), y: interpolate(original.minY, target.minY),
-          width: interpolate(original.width, target.width),
-          height: interpolate(original.height, target.height))
-        if !write(intermediate, resize: resize) { break }
-        try? await Task.sleep(for: .milliseconds(16))
-      }
+      await animate(from: original, to: target, resize: resize)
     }
     func matchesTarget() -> Bool { frame()?.isNear(target) == true }
     let written = write(target, resize: resize)
     var applied = written && matchesTarget()
-    if written, !applied, command.cycles, let actual = frame(),
-      actual.size != target.size,
-      let adjusted = screens[index].anchored(command, size: actual.size, edge: options.edge)
-    {
-      // A minimum size or resize increment can change the width after positioning.
-      target = adjusted
-      applied = matchesTarget() || (write(adjusted, resize: false) && matchesTarget())
-    }
     if !applied && ScreenArea.best(screens, for: target) != index {
       // AppKit may clamp the initial size to the source display until the move settles.
       try? await Task.sleep(for: .milliseconds(80))
@@ -130,10 +114,82 @@ extension WindowTarget {
       _ = write(original, resize: resize)
       return Strings.unsupported
     }
-    cycle?.actual = frame() ?? target
-    Self.cycle = cycle
-    Self.undo.success(element, original: cycle?.original ?? original, command: command)
+    Self.undo.success(element, original: original, command: command)
     return nil
+  }
+
+  private func animate(from original: CGRect, to target: CGRect, resize: Bool) async {
+    for step in 1...5 {
+      let progress = 1 - pow(1 - CGFloat(step) / 6, 2)
+      func interpolate(_ a: CGFloat, _ b: CGFloat) -> CGFloat { round(a + (b - a) * progress) }
+      let intermediate = CGRect(
+        x: interpolate(original.minX, target.minX), y: interpolate(original.minY, target.minY),
+        width: interpolate(original.width, target.width),
+        height: interpolate(original.height, target.height))
+      if !write(intermediate, resize: resize) { break }
+      try? await Task.sleep(for: .milliseconds(16))
+    }
+  }
+
+  private func applyCycle(_ start: WindowCycle<AXUIElement>, before: CGRect, animate: Bool) async
+    -> String?
+  {
+    guard writable(kAXPositionAttribute), writable(kAXSizeAttribute) else {
+      return Strings.unsupported
+    }
+    var cycle = start
+    var seen = Set<CGFloat>()
+    for offset in 0..<3 {
+      cycle.step = start.step + offset
+      guard let target = cycle.screen.target(
+        cycle.command, original: before, edge: cycle.edge, gap: cycle.gap,
+        step: cycle.step, widths: cycle.widths)
+      else { break }
+      guard seen.insert(target.width).inserted else { continue }
+      if target == before {
+        if start.step == 0 { Self.cycle = cycle; return nil }
+        continue
+      }
+      if animate && offset == 0 {
+        await self.animate(from: before, to: target, resize: true)
+      }
+      guard stillFocused() else { return Strings.missingWindow }
+      guard let actual = applyAnchored(target, cycle: cycle) else {
+        _ = write(before, resize: true)
+        return Strings.unsupported
+      }
+      if actual == before && start.step > 0 { continue }
+      cycle.actual = actual
+      Self.cycle = cycle
+      if actual != before {
+        Self.undo.success(element, original: cycle.original, command: cycle.command)
+      }
+      return nil
+    }
+    // No distinct width remains. Keep the previous layout and its undo entry.
+    if seen.isEmpty { return Strings.unsupported }
+    Self.cycle = start
+    return nil
+  }
+
+  private func applyAnchored(_ target: CGRect, cycle: WindowCycle<AXUIElement>) -> CGRect? {
+    // Avoid moving a window when a narrower request resolves to its current width.
+    // AppKit can limit growth to the free space below or to the right of the current origin.
+    var size = target.size
+    guard let dimensions = AXValueCreate(.cgSize, &size),
+      AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, dimensions) == .success,
+      var resized = frame()
+    else { return nil }
+    if resized.width < target.width || abs(resized.height - target.height) > 2 {
+      guard write(target, resize: true), let adjusted = frame() else { return nil }
+      resized = adjusted
+    }
+    guard let anchored = cycle.screen.anchored(cycle.command, size: resized.size, edge: cycle.edge),
+      abs(anchored.height - target.height) <= 2,
+      resized.origin == anchored.origin || write(anchored, resize: false),
+      let actual = frame(), actual.isNear(anchored)
+    else { return nil }
+    return actual
   }
 }
 
@@ -204,11 +260,12 @@ final class WindowActions {
         guard exact != nil, !target.isTerminated, target.isActive || NSApp.isActive else { return }
       }
       let defaults = Preferences.current
-      let options = WindowOptions(
+      var options = WindowOptions(
         edge: CGFloat(defaults.integer(forKey: "edge")),
         gap: CGFloat(defaults.integer(forKey: "gap")),
         animate: defaults.bool(forKey: "animate")
           && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+      options.loadWidths(defaults)
       if let problem = await window.apply(command, screens: screens, options: options, exact: exact)
       {
         notify(problem)

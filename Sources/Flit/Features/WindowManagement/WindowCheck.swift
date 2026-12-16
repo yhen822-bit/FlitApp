@@ -42,6 +42,10 @@ extension WindowActions {
     config.environment = [
       "FLIT_TEST_BOARD": Board.current.name.rawValue, "FLIT_TEST_ROOT": store.root.path,
     ]
+    let constrained = CommandLine.arguments.contains("--check-min-width")
+    if constrained, let primary = screens.first {
+      config.environment["FLIT_MIN_WIDTH"] = String(Int(primary.visible.width * 0.55))
+    }
     let manual = CommandLine.arguments.contains("--manual-hotkeys")
     if manual { config.environment["FLIT_MANUAL_KEYS"] = "1" }
     config.createsNewApplicationInstance = true
@@ -66,26 +70,41 @@ extension WindowActions {
       print("FAIL: could not capture fixture window")
       return
     }
-    if CommandLine.arguments.contains("--check-cycles") {
+    if constrained || CommandLine.arguments.contains("--check-cycles") {
       guard let index = ScreenArea.best(screens, for: original) else { return }
       let screen = screens[index]
-      for command in [WindowCommand.left, .right, .fixedCenter] {
-        for step in 0..<4 {
-          guard !fixture.isTerminated, let captured = await WindowTarget(pid: pid),
-            let expected = screen.target(command, original: original, step: step),
-            await captured.apply(command, screens: screens, options: .init()) == nil,
-            let frame = await captured.frame(), frame.isNear(expected)
+      let profiles = constrained ? [["30", "40", "80"], ["20", "30", "40"]] : [[]]
+      for profile in profiles {
+        var options = WindowOptions()
+        if let widths = WindowWidths(profile) {
+          options.sideWidths = widths
+          options.centerWidths = widths
+        }
+        for command in [WindowCommand.left, .right, .fixedCenter] {
+          for step in 0..<4 {
+            let expected: CGRect?
+            if constrained && (step.isMultiple(of: 2) || profile.last == "40") {
+              expected = screen.anchored(command, size: CGSize(
+                width: original.width, height: screen.visible.height), edge: 0)
+            } else {
+              expected = screen.target(command, original: original, step: constrained ? 2 : step,
+                widths: WindowWidths(profile))
+            }
+            guard !fixture.isTerminated, let captured = await WindowTarget(pid: pid),
+              let expected, await captured.apply(command, screens: screens, options: options) == nil,
+              let frame = await captured.frame(), frame.isNear(expected)
+            else {
+              print("FAIL: \(command.id) step \(step), actual \(String(describing: await target.frame()))")
+              return
+            }
+            print("Cycle: \(command.id) \(frame)")
+          }
+          guard await target.apply(.restore, screens: screens, options: .init()) == nil,
+            await target.frame() == original
           else {
-            print("FAIL: \(command.id) step \(step)")
+            print("FAIL: restore after \(command.id)")
             return
           }
-          print("Cycle: \(command.id) \(frame)")
-        }
-        guard await target.apply(.restore, screens: screens, options: .init()) == nil,
-          await target.frame() == original
-        else {
-          print("FAIL: restore after \(command.id)")
-          return
         }
       }
       print("PASS: window cycles restored \(original)")

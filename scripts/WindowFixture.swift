@@ -25,6 +25,10 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
       let window = NSWindow(
         contentRect: rect, styleMask: [.titled, .closable, .resizable, .miniaturizable],
         backing: .buffered, defer: false)
+      if let text = ProcessInfo.processInfo.environment["FLIT_MIN_WIDTH"], let width = Int(text) {
+        window.minSize = NSSize(width: width, height: 100)
+        window.setFrame(CGRect(x: 20, y: 180, width: width, height: 400), display: false)
+      }
       window.title = "Flit Window Test \(i+1)"
       window.collectionBehavior = [.fullScreenPrimary]
       window.isReleasedWhenClosed = false

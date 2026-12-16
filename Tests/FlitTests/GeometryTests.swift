@@ -172,3 +172,60 @@ import Testing
     #expect(right.minX - left.maxX == 8)
   }
 }
+
+@Test func customWidthsPersistAndValidate() throws {
+  let name = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: name))
+  defer { defaults.removePersistentDomain(forName: name) }
+  var options = WindowOptions()
+  options.loadWidths(defaults)
+  #expect(options.sideWidths.sequence == "50% → 33⅓% → 66⅔%")
+  #expect(options.centerWidths.sequence == "60% → 50% → 80%")
+  for bad in ["", "0,25,30", "101,20,40", "30,40", "30,40,50,60", "30,x,60", "10.2,20,30"] {
+    defaults.set(bad, forKey: WindowWidths.sideKey)
+    options.loadWidths(defaults)
+    #expect(options.sideWidths == .side)
+    #expect(defaults.string(forKey: WindowWidths.sideKey) == bad)
+  }
+  let side = try #require(WindowWidths([" 90", "1", "100"]))
+  let center = try #require(WindowWidths(["45", "85", "45"]))
+  defaults.set(side.stored, forKey: WindowWidths.sideKey)
+  defaults.set(center.stored, forKey: WindowWidths.centerKey)
+  options.loadWidths(defaults)
+  #expect(options.sideWidths.sequence == "90% → 1% → 100%")
+  #expect(options.centerWidths == center)
+  defaults.set(WindowWidths.side.stored, forKey: WindowWidths.sideKey)
+  options.loadWidths(defaults)
+  #expect(options.sideWidths == .side)
+  #expect(options.centerWidths == center)
+}
+
+@Test func customWidthsResetAndAnchor() throws {
+  let region = CGRect(x: -1200, y: 20, width: 1200, height: 831)
+  let screen = ScreenArea(frame: region, visible: region)
+  let before = region.insetBy(dx: 123, dy: 200)
+  let widths = try #require(WindowWidths(["80", "25", "40"]))
+  for command in [WindowCommand.left, .right, .fixedCenter] {
+    var options = WindowOptions(sideWidths: widths, centerWidths: widths)
+    var cycle: WindowCycle<Int>?
+    var frame = before
+    for expected in [960, 300, 480, 960] {
+      var next = try #require(WindowCycle(previous: cycle, key: 1, command: command,
+        screen: screen, options: options, before: frame))
+      frame = try #require(screen.target(command, original: frame, step: next.step, widths: next.widths))
+      #expect(frame.width == CGFloat(expected))
+      #expect(frame.height == region.height)
+      if command == .left { #expect(frame.minX == region.minX) }
+      if command == .right { #expect(frame.maxX == region.maxX) }
+      if command == .fixedCenter { #expect(frame.midX == region.midX) }
+      #expect(next.original == before)
+      next.actual = frame
+      cycle = next
+    }
+    options.sideWidths = .side
+    options.centerWidths = .center
+    let reset = try #require(WindowCycle(previous: cycle, key: 1, command: command,
+      screen: screen, options: options, before: frame))
+    #expect(reset.step == 0 && reset.original == frame)
+  }
+}
