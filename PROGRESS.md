@@ -269,3 +269,13 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 最终 scripts/build-app.sh 双架构构建、签名与 --smoke-test 均通过。首轮 scripts/build-dmg.sh 因 lipo -verify_arch 参数顺序错误退出 1，先传可执行文件后复测退出 0。hdiutil verify 通过，挂载只读映像，验证 Applications 链接后复制到隔离目录，双架构 codesign --verify --strict --all-architectures、cmp 和启动冒烟均退出 0。Bundle ID org.yhen.flit，最低系统 14.0。Flit-0.2.0-universal.dmg 的 SHA-256 为 fcb1714d3a9e16bed51b2f1cdb752b2a90295d1f50e0650f08b04f1ee86893bd。
 - Release --smoke-test --render-test --check-capture、build/SettingsCheck 和 scripts/check-windows.sh build/Flit.app --launch --check-app 均退出 0。核对浅深色、各功能页、编辑器箭头与撤销状态，应用注册、状态菜单与偏好持久化均通过。硬件为 Apple M2 Pro，macOS 26.7.4，Swift 6.3.3。Intel 仅交叉编译及签名验证，未在其他硬件或 14–15、27 上实测。使用已有本地自签证书，未进行 Developer ID 公证。安装方式及跨机限制见 README。
 - 原安装备份在 build/backup.3GDsvy/Flit.zip，映像内应用覆盖安装后 scripts/check-windows.sh 退出 0。双屏、原生全屏、粘贴及焦点检查通过，辅助功能和事件权限保留，已重新启动正常版。
+
+### 0.2.1 · 选区内标注与应用快捷键（2026-12-16）
+
+- 原生 ScreenCaptureKit 取代外部选区命令。每块显示器独立覆盖层，框选与标注使用同一套坐标。工具栏优先在下方，必要时上移或置于屏内。双击、回车和 ⌘C 直接复制裁剪后的 PNG。Esc 取消。打开已保存的 PNG 也复用覆盖层。图片处理仍在后台，未新增依赖。
+- 应用页只列已有快捷键和正在添加的应用。所有已索引应用默认参与搜索，保留原来主动设置的排除项。新增选择器与独立的搜索管理页，支持别名、批量卸载与目录设置。Carbon 录制支持 F1–F20 单键或组合键。
+- 初次编译因 SCContentFilter 跨 actor 和键码类型不匹配退出 1。将过滤器留在主 actor、位图处理交给后台任务，统一键码比较类型后 swift build、调试 --smoke-test --render-test --check-capture 均退出 0。使用虚构画面反向框选并画箭头，双击后面板关闭，隔离剪贴板 PNG 为 960 × 460，箭头像素符合预期。ScreenCaptureKit 读取独立测试窗口成功。实拍发现颜色菜单不明显，已调整为色点与内联调色板。
+- 53 项测试通过（25.326 秒），包括功能键录制、裁剪坐标、上下边缘和窄选区的工具栏布局。
+- FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=1 scripts/check.sh、scripts/build-dmg.sh 均退出 0。正式版双架构签名及启动冒烟通过。只读挂载 0.2.1 DMG 后复制并比对可执行文件，验证 Applications 链接、org.yhen.flit、构建号 7、macOS 14 起及 x86_64 / arm64 签名。正式包 --smoke-test --render-test --check-capture 和 scripts/check-windows.sh build/Flit.app --launch --check-app 均退出 0。隔离 Carbon F16 不带修饰键触发真实测试应用启动、隐藏、恢复。
+- SettingsCheck 首次读取空状态时超时退出 1，AXStaticText 的文本在 AXValue。改读该属性后复测退出 0，覆盖菜单栏打开、应用列表初始为空、选择并移除应用、搜索管理中的开关与重启偏好。实测环境 macOS 26.7.4、Apple Silicon。未在 Intel 或其他系统版本运行，未手动操作物理功能键、用户桌面选区或新设备授权。可按 README 在两块屏幕分别框选、标注、双击粘贴并对照选区，Esc 取消后核对剪贴板。
+- 原安装备份在 build/backup.7sWsp0/Flit.zip。0.2.1 安装后与签名包逐字节一致。安装副本 scripts/check-windows.sh 退出 0，双屏、全屏与权限检查通过，已恢复菜单栏正常运行。

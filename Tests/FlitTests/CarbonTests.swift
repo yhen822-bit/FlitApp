@@ -1,3 +1,4 @@
+import AppKit
 import Carbon.HIToolbox
 import Foundation
 import Testing
@@ -49,4 +50,20 @@ private func deliver(_ identifier: EventHotKeyID) throws {
   }
   await Task.yield()
   #expect(delivered == bindings)
+}
+
+@Test @MainActor func functionKeyRecording() throws {
+  func key(_ code: Int, _ flags: NSEvent.ModifierFlags) throws -> Shortcut? {
+    let event = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: 0, windowNumber: 0, context: nil, characters: "",
+        charactersIgnoringModifiers: "",
+        isARepeat: false, keyCode: UInt16(code)))
+    return Shortcut.capture(event)
+  }
+  #expect(try key(kVK_F1, [.function])?.title == "F1")
+  #expect(try key(kVK_F12, [])?.modifiers == 0)
+  #expect(try key(kVK_F20, [.command, .function])?.title == "⌘F20")
+  #expect(try key(kVK_ANSI_A, []) == nil)
 }

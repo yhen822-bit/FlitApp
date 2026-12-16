@@ -122,7 +122,25 @@ enum SettingsCheck {
       try await Task.sleep(for: .milliseconds(350))
       guard icon.flag == (pass == 0) else { throw Failure("Icon switch did not change") }
       try await tab("应用")
-      let entry = try await window.waitFor {
+      guard window.find({ $0.role == "AXCheckBox" }) == nil else {
+        throw Failure("Unexpected app list")
+      }
+      _ = try await window.waitFor { ($0.read(kAXValueAttribute) as? String) == "尚未添加应用快捷键" }
+      if pass == 0 {
+        let add = try await window.waitFor { $0.role == "AXButton" && $0.label == "添加应用…" }
+        try add.press()
+        let picker = try await app.waitFor { $0.role == "AXPopover" }
+        let row = try await picker.waitFor { $0.role == "AXRow" }
+        let choice = try await row.waitFor { $0.role == "AXButton" }
+        try choice.press()
+        let remove = try await window.waitFor { $0.role == "AXButton" && $0.label == "移除" }
+        try remove.press()
+        _ = try await window.waitFor { ($0.read(kAXValueAttribute) as? String) == "尚未添加应用快捷键" }
+        print("PASS: empty shortcut list, add and remove one app")
+      }
+      let manage = try await window.waitFor { $0.role == "AXButton" && $0.label == "管理搜索与别名…" }
+      try manage.press()
+      let entry = try await app.waitFor {
         $0.role == "AXCheckBox" && !$0.label.isEmpty
           && (disabledLabel == nil || disabledLabel == $0.label)
       }
@@ -143,7 +161,7 @@ enum SettingsCheck {
       defer { if let blocker { sqlite3_close(blocker) } }
       try entry.press()
       try await Task.sleep(for: .milliseconds(400))
-      let updated = try await window.waitFor {
+      let updated = try await app.waitFor {
         $0.role == "AXCheckBox" && $0.label == disabledLabel
       }
       guard updated.flag == (pass == 1) else { throw Failure("App selection did not change") }
@@ -151,6 +169,8 @@ enum SettingsCheck {
         pass == 0
           ? "PASS: enabled icons and disabled one app in isolated settings"
           : "PASS: verified both settings in a fresh process, then reverted both")
+      let done = try await app.waitFor { $0.role == "AXButton" && $0.label == "完成" }
+      try done.press()
       if pass == 1, CommandLine.arguments.contains("--permissions") {
         try await tab("通用")
         let button = try await window.waitFor { $0.role == "AXButton" && $0.label == "打开系统设置" }

@@ -1,0 +1,368 @@
+import Carbon.HIToolbox
+import SwiftUI
+import UniformTypeIdentifiers
+
+enum ShotLayout {
+  static func toolbar(_ size: CGSize, selection: CGRect, bounds: CGRect) -> CGRect {
+    let gap: CGFloat = 8
+    let x = max(bounds.minX + gap, min(selection.maxX - size.width, bounds.maxX - size.width - gap))
+    let below = selection.minY - gap - size.height
+    let above = selection.maxY + gap
+    let y =
+      below >= bounds.minY + gap
+      ? below : (above + size.height <= bounds.maxY - gap ? above : bounds.minY + gap)
+    return CGRect(origin: CGPoint(x: x, y: y), size: size)
+  }
+}
+
+@MainActor @Observable
+final class DrawingState {
+  var tool = MarkTool.arrow
+  var ink = Color.red
+  var width: CGFloat = 4
+  var palette = false
+  var text = ""
+  var history = MarkHistory()
+  weak var view: SelectionView?
+  func undo() {
+    history.undo()
+    view?.needsDisplay = true
+  }
+  func redo() {
+    history.redo()
+    view?.needsDisplay = true
+  }
+}
+
+final class SelectionView: NSView {
+  let image: ShotImage
+  let imageFrame: CGRect
+  let windows: [CGRect]
+  let editing: Bool
+  let state = DrawingState()
+  weak var controller: ScreenshotController?
+  private(set) var selection = CGRect.zero
+  private var start: CGPoint?
+  private var draft: Mark?
+  private var windowMode = false
+  private var exporting = false
+  private var toolbar: NSHostingView<ShotToolbar>?
+  private var scale: CGFloat { image.bounds.width / imageFrame.width }
+
+  init(image: ShotImage, size: CGSize, windows: [CGRect], editing: Bool) {
+    self.image = image
+    self.windows = windows
+    self.editing = editing
+    let frame = CGRect(origin: .zero, size: size)
+    if editing {
+      let factor = min(
+        (size.width - 40) / image.bounds.width, (size.height - 160) / image.bounds.height, 1)
+      let width = image.bounds.width * factor
+      let height = image.bounds.height * factor
+      imageFrame = CGRect(
+        x: (size.width - width) / 2, y: (size.height - height) / 2, width: width, height: height)
+    } else {
+      imageFrame = frame
+    }
+    super.init(frame: frame)
+    state.view = self
+    if editing {
+      selection = imageFrame
+      showTools()
+    }
+  }
+  required init?(coder: NSCoder) { nil }
+  override var acceptsFirstResponder: Bool { true }
+  override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+
+  private func pixels(_ p: CGPoint) -> CGPoint {
+    CGPoint(
+      x: (p.x - imageFrame.minX) * scale,
+      y: (p.y - imageFrame.minY) * image.bounds.height / imageFrame.height)
+  }
+  var crop: CGRect {
+    if editing { return image.bounds }
+    let low = pixels(selection.origin)
+    let high = pixels(CGPoint(x: selection.maxX, y: selection.maxY))
+    return CGRect(
+      x: low.x.rounded(), y: low.y.rounded(), width: high.x.rounded() - low.x.rounded(),
+      height: high.y.rounded() - low.y.rounded())
+  }
+
+  override func draw(_ dirtyRect: NSRect) {
+    guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+    NSColor.black.setFill()
+    bounds.fill()
+    ctx.draw(image.original, in: imageFrame)
+    ctx.saveGState()
+    ctx.addRect(bounds)
+    if !selection.isEmpty { ctx.addRect(selection) }
+    ctx.setFillColor(CGColor(gray: 0, alpha: 0.48))
+    ctx.fillPath(using: .evenOdd)
+    ctx.restoreGState()
+    if selection.isEmpty {
+      let hint = NSAttributedString(
+        string: Strings.selectHint,
+        attributes: [
+          .font: NSFont.systemFont(ofSize: 14, weight: .medium), .foregroundColor: NSColor.white,
+        ])
+      let rect = CGRect(
+        x: bounds.midX - hint.size().width / 2, y: bounds.maxY - 90, width: hint.size().width,
+        height: hint.size().height)
+      NSColor.black.withAlphaComponent(0.62).setFill()
+      NSBezierPath(roundedRect: rect.insetBy(dx: -16, dy: -9), xRadius: 18, yRadius: 18).fill()
+      hint.draw(in: rect)
+      return
+    }
+    ctx.saveGState()
+    ctx.clip(to: selection)
+    ctx.translateBy(x: imageFrame.minX, y: imageFrame.minY)
+    ctx.scaleBy(x: 1 / scale, y: imageFrame.height / image.bounds.height)
+    for mark in state.history.marks { mark.draw(in: ctx, image: image) }
+    draft?.draw(in: ctx, image: image)
+    ctx.restoreGState()
+    ctx.setStrokeColor(NSColor.systemBlue.cgColor)
+    ctx.stroke(selection.insetBy(dx: -0.75, dy: -0.75), width: 1.5)
+    let label =
+      "\(Int(crop.width)) × \(Int(crop.height))"
+      + (toolbar == nil ? "" : "  ·  " + Strings.doubleCopy)
+    let badge = NSAttributedString(
+      string: label,
+      attributes: [
+        .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
+        .foregroundColor: NSColor.white,
+      ])
+    let rect = CGRect(
+      x: min(selection.minX + 8, bounds.maxX - badge.size().width - 12),
+      y: min(bounds.maxY - 30, selection.maxY + 8), width: badge.size().width,
+      height: badge.size().height)
+    if toolbar?.frame.intersects(rect) != true {
+      NSColor.black.withAlphaComponent(0.7).setFill()
+      NSBezierPath(roundedRect: rect.insetBy(dx: -7, dy: -4), xRadius: 6, yRadius: 6).fill()
+      badge.draw(in: rect)
+    }
+  }
+
+  func reset() {
+    state.palette = false
+    toolbar?.removeFromSuperview()
+    toolbar = nil
+    selection = .zero
+    state.history = MarkHistory()
+    draft = nil
+    start = nil
+    windowMode = false
+    needsDisplay = true
+  }
+
+  private func showTools() {
+    let host = NSHostingView(rootView: ShotToolbar(state: state))
+    host.sizingOptions = []
+    toolbar = host
+    addSubview(host)
+    positionTools()
+    needsDisplay = true
+  }
+  func positionTools() {
+    let size = CGSize(
+      width: min(556, bounds.width - 16), height: state.tool == .text || state.palette ? 84 : 48)
+    toolbar?.frame = ShotLayout.toolbar(size, selection: selection, bounds: bounds)
+  }
+
+  override func mouseMoved(with event: NSEvent) {
+    guard windowMode else { return }
+    hoverWindow(convert(event.locationInWindow, from: nil))
+  }
+  private func hoverWindow(_ point: CGPoint) {
+    selection = (windows.first { $0.contains(point) } ?? bounds).intersection(bounds)
+    needsDisplay = true
+  }
+  override func mouseDown(with event: NSEvent) {
+    guard !exporting else { return }
+    controller?.choose(self)
+    window?.makeFirstResponder(self)
+    let p = convert(event.locationInWindow, from: nil)
+    if toolbar == nil {
+      if windowMode {
+        hoverWindow(p)
+        windowMode = false
+        showTools()
+      } else {
+        start = p
+      }
+    } else if selection.contains(p) {
+      if event.clickCount == 2 {
+        export()
+        return
+      }
+      draft = Mark(
+        tool: state.tool, points: [pixels(p)], ink: NSColor(state.ink).cgColor,
+        width: state.width * scale, text: state.text)
+    }
+  }
+  override func mouseDragged(with event: NSEvent) {
+    let p = convert(event.locationInWindow, from: nil)
+    if let start {
+      selection = CGRect(x: start.x, y: start.y, width: p.x - start.x, height: p.y - start.y)
+        .standardized.intersection(bounds)
+    } else if let first = draft?.points.first {
+      if state.tool == .pen {
+        draft?.points.append(pixels(p))
+      } else {
+        draft?.points = [first, pixels(p)]
+      }
+    }
+    needsDisplay = true
+  }
+  override func mouseUp(with event: NSEvent) {
+    if start != nil {
+      mouseDragged(with: event)
+      start = nil
+      if selection.width >= 2 && selection.height >= 2 { showTools() } else { reset() }
+    } else if let mark = draft {
+      if mark.tool == .text {
+        if !mark.text.isEmpty {
+          state.history.add(mark)
+          state.text = ""
+        }
+      } else if mark.points.count > 1 {
+        state.history.add(mark)
+      }
+      draft = nil
+      needsDisplay = true
+    }
+  }
+  func handle(_ event: NSEvent) -> Bool {
+    guard !exporting else { return true }
+    if event.keyCode == kVK_Escape {
+      controller?.finish()
+      return true
+    }
+    if window?.firstResponder is NSTextView { return false }
+    if event.keyCode == kVK_Space && toolbar == nil && start == nil {
+      windowMode.toggle()
+      if windowMode { hoverWindow(convert(event.locationInWindow, from: nil)) } else { reset() }
+      return true
+    }
+    guard toolbar != nil else { return false }
+    if event.keyCode == kVK_Return {
+      export()
+      return true
+    }
+    if event.modifierFlags.contains(.command) {
+      switch Int(event.keyCode) {
+      case kVK_ANSI_C: export()
+      case kVK_ANSI_S: save()
+      case kVK_ANSI_Z: event.modifierFlags.contains(.shift) ? state.redo() : state.undo()
+      default: return false
+      }
+      return true
+    }
+    return false
+  }
+
+  func save() {
+    controller?.setHidden(true)
+    let panel = NSSavePanel()
+    panel.allowedContentTypes = [.png]
+    panel.nameFieldStringValue = "Flit-" + String(Int(Date.now.timeIntervalSince1970)) + ".png"
+    NSApp.activate()
+    if panel.runModal() == .OK, let url = panel.url {
+      export(url)
+    } else {
+      controller?.setHidden(false)
+      window?.makeKey()
+    }
+  }
+  func export(_ url: URL? = nil) {
+    guard !exporting, !selection.isEmpty else { return }
+    exporting = true
+    let marks = state.history.marks
+    let rect = crop
+    Task {
+      do {
+        let data = try await Task.detached(priority: .userInitiated) { [image] in
+          let data = try image.png(marks, selection: rect)
+          if let url { try data.write(to: url, options: .atomic) }
+          return data
+        }.value
+        if url == nil { try ScreenshotController.copy(data) }
+        controller?.finish()
+      } catch {
+        exporting = false
+        controller?.setHidden(true)
+        Dialog.message(Strings.shotFailed)
+        controller?.setHidden(false)
+        window?.makeKey()
+      }
+    }
+  }
+}
+
+private struct ShotToolbar: View {
+  @Bindable var state: DrawingState
+  var body: some View {
+    VStack(spacing: 5) {
+      HStack(spacing: 3) {
+        ForEach(MarkTool.allCases, id: \.self) { tool in
+          icon(tool.symbol, Strings.tools[tool.rawValue], selected: state.tool == tool) {
+            state.palette = false
+            state.tool = tool
+            state.view?.positionTools()
+          }
+        }
+        Divider().frame(height: 18)
+        Button {
+          state.palette.toggle()
+          state.view?.positionTools()
+        } label: {
+          Circle().fill(state.ink).frame(width: 17, height: 17)
+            .overlay(Circle().stroke(.secondary)).frame(width: 26, height: 30).contentShape(
+              Rectangle())
+        }.buttonStyle(.plain).help(Strings.ink).accessibilityLabel(Strings.ink)
+        Slider(value: $state.width, in: 1...12, step: 1).frame(width: 58).help(Strings.stroke)
+        Divider().frame(height: 18)
+        icon("arrow.uturn.backward", Strings.undoMark) { state.undo() }.disabled(
+          state.history.marks.isEmpty)
+        icon("arrow.uturn.forward", Strings.redoMark) { state.redo() }.disabled(
+          state.history.undone.isEmpty)
+        if state.view?.editing != true {
+          icon("viewfinder", Strings.selectAgain) { state.view?.reset() }
+        }
+        icon("square.and.arrow.down", Strings.save) { state.view?.save() }
+        icon("xmark", Strings.cancel) { state.view?.controller?.finish() }
+        icon("checkmark", Strings.copy, selected: true) { state.view?.export() }
+      }
+      if state.palette {
+        HStack(spacing: 16) {
+          ForEach(
+            [Color.red, .orange, .yellow, .green, .blue, .purple, .white, .black], id: \.self
+          ) { color in
+            Button {
+              state.ink = color
+              state.palette = false
+              state.view?.positionTools()
+            } label: {
+              Circle().fill(color).frame(width: 20, height: 20).overlay(Circle().stroke(.secondary))
+            }.buttonStyle(.plain)
+          }
+        }.frame(height: 30)
+      } else if state.tool == .text {
+        TextField(Strings.typeHere, text: $state.text).textFieldStyle(.roundedBorder)
+      }
+    }.padding(.horizontal, 9).frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(.background, in: RoundedRectangle(cornerRadius: 15))
+      .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(.primary.opacity(0.13)))
+  }
+
+  private func icon(
+    _ symbol: String, _ label: String, selected: Bool = false, action: @escaping () -> Void
+  ) -> some View {
+    Button(action: action) {
+      Image(systemName: symbol).font(.system(size: 15, weight: .medium))
+        .foregroundStyle(selected ? Color.white : Color.primary).frame(width: 29, height: 30)
+        .background(selected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain).help(label).accessibilityLabel(label)
+  }
+}

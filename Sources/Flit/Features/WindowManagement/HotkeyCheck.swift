@@ -214,7 +214,7 @@ extension Launcher {
     guard Preferences.testSuite != nil, app.running == nil else { throw HistoryError.removed }
     state.catalog.apps.append(app)
     let key = Shortcut(
-      code: UInt32(kVK_F16), modifiers: UInt32(controlKey | optionKey | shiftKey | cmdKey),
+      code: UInt32(kVK_F16), modifiers: 0,
       label: "F16")
     state.keys.assign(key, to: app.binding)
     defer {

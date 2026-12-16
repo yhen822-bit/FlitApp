@@ -55,3 +55,33 @@ import Testing
   fresh.assign(key, to: "capture")
   #expect(fresh.values["capture"] == key)
 }
+
+@Test func selectionToolbarPlacement() {
+  let screen = CGRect(x: 0, y: 0, width: 960, height: 540)
+  let toolbar = CGSize(width: 556, height: 48)
+  for x in [0, 300, 850] {
+    let selection = CGRect(x: x, y: 120, width: 80, height: 160)
+    let below = ShotLayout.toolbar(toolbar, selection: selection, bounds: screen)
+    #expect(screen.contains(below))
+    #expect(below.maxY < selection.minY)
+    let low = selection.offsetBy(dx: 0, dy: -118)
+    let above = ShotLayout.toolbar(toolbar, selection: low, bounds: screen)
+    #expect(screen.contains(above))
+    #expect(above.minY > low.maxY)
+  }
+}
+
+@Test func croppedPNGUsesBottomLeftCoordinates() throws {
+  let context = try ShotImage.bitmap(200, 140)
+  context.setFillColor(CGColor(gray: 0, alpha: 1))
+  context.fill(CGRect(x: 0, y: 0, width: 200, height: 140))
+  context.setFillColor(CGColor(gray: 1, alpha: 1))
+  let selection = CGRect(x: 45, y: 11, width: 60, height: 30)
+  context.fill(selection)
+  let shot = try ShotImage(#require(context.makeImage()))
+  let data = try shot.png([], selection: selection)
+  let result = try #require(NSBitmapImageRep(data: data))
+  #expect(result.pixelsWide == 60)
+  #expect(result.pixelsHigh == 30)
+  #expect(result.colorAt(x: 30, y: 15)?.usingColorSpace(.deviceRGB)?.redComponent == 1)
+}

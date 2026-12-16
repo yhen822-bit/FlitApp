@@ -118,6 +118,98 @@ extension AppCatalog {
 struct AppSettings: View {
   let catalog: AppCatalog
   let keys: Hotkeys
+  @State private var adding = false
+  @State private var managing = false
+  @State private var pending: String?
+  @State private var query = ""
+  @FocusState private var searching: Bool
+
+  private var bindings: [String] {
+    var ids = Set(keys.values.keys.filter { $0.hasPrefix("app:") })
+    if let pending { ids.insert(pending) }
+    return ids.sorted()
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      HStack {
+        SectionTitle(text: Strings.appHotkeys, symbol: "keyboard")
+        Spacer()
+        Button {
+          query = ""
+          adding = true
+        } label: {
+          Label(Strings.addApp, systemImage: "plus")
+        }.buttonStyle(.borderedProminent)
+          .popover(isPresented: $adding) {
+            VStack {
+              TextField(Strings.searchApps, text: $query).textFieldStyle(.roundedBorder)
+                .focused($searching)
+              let available = catalog.apps.filter { app in
+                keys.values[app.binding] == nil
+                  && (query.isEmpty || app.terms.contains { $0.contains(Fuzzy.normalize(query)) })
+              }
+              List(available) { app in
+                Button {
+                  pending = app.binding
+                  adding = false
+                } label: {
+                  HStack {
+                    Image(nsImage: AppIcons.icon(app.url.path)).resizable().frame(
+                      width: 24, height: 24)
+                    Text(app.name)
+                    Spacer()
+                    Image(systemName: "plus.circle").foregroundStyle(.secondary)
+                  }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+              }.listStyle(.plain).overlay {
+                if available.isEmpty {
+                  EmptyResults(symbol: "magnifyingglass", title: Strings.empty)
+                }
+              }
+            }.padding(12).frame(width: 320, height: 340).onAppear { searching = true }
+          }
+      }
+      Text(Strings.appKeyHint).foregroundStyle(.secondary).font(.callout)
+      List(bindings, id: \.self) { name in
+        let app = catalog.apps.first { $0.binding == name }
+        HStack {
+          if let app {
+            Image(nsImage: AppIcons.icon(app.url.path)).resizable().frame(width: 30, height: 30)
+          }
+          Text(app?.name ?? (Strings.missingApp + " · " + name.dropFirst(4))).lineLimit(1)
+          Spacer()
+          ShortcutRow(keys: keys, name: name, title: "", initial: nil).fixedSize()
+          Button {
+            keys.assign(nil, to: name)
+            if pending == name { pending = nil }
+          } label: {
+            Image(systemName: "minus.circle")
+          }.buttonStyle(.plain)
+            .accessibilityLabel(Strings.remove).help(Strings.remove)
+        }.padding(.vertical, 5)
+      }.listStyle(.inset).insetSurface().overlay {
+        if bindings.isEmpty { EmptyResults(symbol: "command", title: Strings.emptyAppKeys) }
+      }.onChange(of: keys.values) { _, values in
+        if let pending, values[pending] != nil { self.pending = nil }
+      }
+      Button(Strings.manageApps) { managing = true }
+    }.padding(22)
+      .sheet(isPresented: $managing) {
+        VStack {
+          SearchManagement(catalog: catalog)
+          HStack {
+            Spacer()
+            Button(Strings.done) { managing = false }.keyboardShortcut(.defaultAction)
+          }
+          .padding([.horizontal, .bottom], 18)
+        }.frame(width: 620, height: 500)
+      }
+  }
+}
+
+private struct SearchManagement: View {
+  let catalog: AppCatalog
   @State private var selection = Set<String>()
   @State private var query = ""
   var body: some View {
@@ -145,18 +237,10 @@ struct AppSettings: View {
           catalog.persist()
         }
       }
-      Text(Strings.appKeyHint).font(.callout).foregroundStyle(.secondary)
+      Text(Strings.appSelectionHint).font(.callout).foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, alignment: .leading)
       let filtered = catalog.apps.filter {
         query.isEmpty || $0.terms.contains { $0.contains(Fuzzy.normalize(query)) }
-      }
-      let missing = keys.values.keys.filter { name in
-        name.hasPrefix("app:") && !catalog.apps.contains { $0.binding == name }
-      }
-      ForEach(missing.sorted(), id: \.self) { name in
-        ShortcutRow(
-          keys: keys, name: name, title: Strings.missingApp + " · " + name.dropFirst(4),
-          initial: nil)
       }
       List(filtered, selection: $selection) { app in
         HStack {
@@ -171,8 +255,6 @@ struct AppSettings: View {
           Image(nsImage: AppIcons.icon(app.url.path)).resizable().frame(width: 30, height: 30)
           Text(app.name).fontWeight(.medium).lineLimit(1).help(app.url.path)
           Spacer()
-          ShortcutRow(keys: keys, name: app.binding, title: "", initial: nil)
-            .fixedSize().accessibilityLabel(app.name + Strings.shortcuts)
           Button {
             catalog.editAlias(app)
           } label: {

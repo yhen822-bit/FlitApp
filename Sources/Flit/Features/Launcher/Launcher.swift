@@ -1,4 +1,5 @@
 import Carbon.HIToolbox
+import ScreenCaptureKit
 import SwiftUI
 
 private final class SearchPanel: NSPanel {
@@ -935,43 +936,51 @@ extension Launcher {
     }.value
     let testWindow = settingsWindow.windowNumber
     print("Screen access: \(CGPreflightScreenCaptureAccess())")
-    let editor = state.shots.show(sample)
-    try await Task.sleep(for: .milliseconds(350))
-    if CommandLine.arguments.contains("--check-capture") {
-      let events: [NSEvent.EventType] = [
-        .leftMouseDown, .leftMouseDragged, .leftMouseDragged, .leftMouseUp,
-      ]
-      for (index, type) in events.enumerated() {
-        guard
-          let event = NSEvent.mouseEvent(
-            with: type, location: CGPoint(x: 250 + index * 90, y: 220 + index * 40),
-            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: editor.windowNumber,
-            context: nil, eventNumber: index, clickCount: 1, pressure: 1)
-        else { throw HistoryError.removed }
-        editor.sendEvent(event)
-        try await Task.sleep(for: .milliseconds(50))
-      }
-      try await Task.sleep(for: .milliseconds(100))
-    }
-    try await render(editor.contentView!, name: "shot-editor")
-    editor.close()
-    if CommandLine.arguments.contains("--check-capture") {
-      guard testWindow > 0,
-        let capture = try await Task.detached(operation: {
-          try Capture.select(testWindow: testWindow)
-        }).value
+    let editor = state.shots.prepare(sample, frame: CGRect(x: 120, y: 120, width: 960, height: 540))
+    state.shots.present()
+    try await Task.sleep(for: .milliseconds(200))
+    guard let overlay = editor.contentView as? SelectionView else { throw HistoryError.removed }
+    func send(_ type: NSEvent.EventType, _ x: Int, _ y: Int, _ clicks: Int = 1) throws {
+      guard
+        let event = NSEvent.mouseEvent(
+          with: type, location: CGPoint(x: x, y: y), modifierFlags: [],
+          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: editor.windowNumber,
+          context: nil, eventNumber: 1, clickCount: clicks, pressure: 1)
       else { throw HistoryError.removed }
-      let data = try await Task.detached {
-        try capture.png([
-          Mark(
-            tool: .arrow, points: [CGPoint(x: 40, y: 30), CGPoint(x: 120, y: 100)],
-            ink: CGColor(red: 1, green: 0, blue: 0, alpha: 1), width: 5)
-        ])
-      }.value
-      try ScreenshotController.copy(data)
-      guard Board.current.data(forType: .png) == data else { throw HistoryError.removed }
-      print("PASS: isolated screenshot, annotate, PNG and copy")
+      editor.sendEvent(event)
+    }
+    try send(.leftMouseDown, 840, 465)
+    try send(.leftMouseDragged, 120, 120)
+    try send(.leftMouseUp, 120, 120)
+    try await Task.sleep(for: .milliseconds(200))
+    try send(.leftMouseDown, 250, 220)
+    try send(.leftMouseDragged, 520, 340)
+    try send(.leftMouseUp, 520, 340)
+    try await Task.sleep(for: .milliseconds(150))
+    guard overlay.state.history.marks.count == 1 else { throw HistoryError.removed }
+    try await render(overlay, name: "shot-editor")
+    let before = Board.current.changeCount
+    try send(.leftMouseDown, 340, 250)
+    try send(.leftMouseUp, 340, 250)
+    try send(.leftMouseDown, 340, 250, 2)
+    for _ in 0..<100 where editor.isVisible { try await Task.sleep(for: .milliseconds(30)) }
+    guard !editor.isVisible, Board.current.changeCount != before,
+      let data = Board.current.data(forType: .png), let bitmap = NSBitmapImageRep(data: data),
+      bitmap.pixelsWide == 960, bitmap.pixelsHigh == 460,
+      let red = bitmap.colorAt(x: 350, y: 246)?.usingColorSpace(.deviceRGB), red.redComponent > 0.7,
+      overlay.state.history.marks.count == 1
+    else { throw HistoryError.removed }
+    print("PASS: inline selection, arrow and double click copied 960x460 PNG")
+    if CommandLine.arguments.contains("--check-capture") {
+      let content = try await SCShareableContent.excludingDesktopWindows(
+        true, onScreenWindowsOnly: true)
+      guard let fixture = content.windows.first(where: { $0.windowID == testWindow }) else {
+        throw HistoryError.removed
+      }
+      let capture = try await Capture.snapshot(
+        SCContentFilter(desktopIndependentWindow: fixture), size: fixture.frame.size)
+      guard capture.original.width == Int(fixture.frame.width) else { throw HistoryError.removed }
+      print("PASS: isolated ScreenCaptureKit capture")
     }
     state.links.edit(apps: state.catalog.apps)
     try await Task.sleep(for: .milliseconds(350))
