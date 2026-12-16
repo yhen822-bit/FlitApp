@@ -21,19 +21,27 @@ actor AppIndex {
     }
       + [FileManager.default.homeDirectoryForCurrentUser.appending(path: "Applications")]
   }
-  private var cache: [URL: (Date, IndexedApp)] = [:]
+  private struct Stamp: Equatable {
+    let device: dev_t
+    let inode: ino_t
+    let seconds: Int
+    let nanos: Int
+  }
 
-  private var monitored: [String: Date?] = [:]
+  private var cache: [URL: (Stamp, IndexedApp)] = [:]
+
+  private var monitored: [String: Stamp?] = [:]
   private var previousRoots: [URL] = []
   private var previousRunning = Set<URL>()
   private var previousResult: [IndexedApp] = []
 
-  private func modified(_ path: String) -> Date? {
+  private func modified(_ path: String) -> Stamp? {
     var info = stat()
     guard stat(path, &info) == 0 else { return nil }
-    return Date(
-      timeIntervalSince1970: Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec)
-        / 1e9)
+    // Installers can preserve mtime when replacing a bundle.
+    return Stamp(
+      device: info.st_dev, inode: info.st_ino,
+      seconds: info.st_ctimespec.tv_sec, nanos: info.st_ctimespec.tv_nsec)
   }
 
   func scan(roots: [URL], running: Set<URL>) -> [IndexedApp] {
@@ -42,7 +50,7 @@ actor AppIndex {
     {
       return previousResult
     }
-    var stamps: [String: Date?] = [:]
+    var stamps: [String: Stamp?] = [:]
     func track(_ url: URL) { stamps.updateValue(modified(url.path), forKey: url.path) }
     var seen: [URL: Int] = [:]
     var found: [String: IndexedApp] = [:]
@@ -68,8 +76,10 @@ actor AppIndex {
       if let previous = seen[url], previous <= depth { return }
       seen[url] = depth
       if url.pathExtension.lowercased() == "app" {
-        track(url.appending(path: "Contents/Info.plist"))
-        guard let app = read(url) else { return }
+        let plist = url.appending(path: "Contents/Info.plist")
+        let stamp = modified(plist.path)
+        stamps.updateValue(stamp, forKey: plist.path)
+        guard let stamp, let app = read(url, plist: plist, stamp: stamp) else { return }
         if let other = found[app.id] {
           let active = running.contains(app.url)
           if active != running.contains(other.url) {
@@ -108,13 +118,8 @@ actor AppIndex {
     return previousResult
   }
 
-  private func read(_ url: URL) -> IndexedApp? {
-    let plist = url.appending(path: "Contents/Info.plist")
-    guard
-      let date = try? plist.resourceValues(forKeys: [.contentModificationDateKey])
-        .contentModificationDate
-    else { return nil }
-    if let (stamp, app) = cache[url], stamp == date { return app }
+  private func read(_ url: URL, plist: URL, stamp: Stamp) -> IndexedApp? {
+    if let (cached, app) = cache[url], cached == stamp { return app }
     guard let data = try? Data(contentsOf: plist),
       let info = try? PropertyListSerialization.propertyList(from: data, format: nil)
         as? [String: Any],
@@ -138,7 +143,7 @@ actor AppIndex {
       version: info["CFBundleShortVersionString"] as? String ?? info["CFBundleVersion"] as? String
         ?? "0",
       url: url, terms: Fuzzy.terms(names))
-    cache[url] = (date, app)
+    cache[url] = (stamp, app)
     return app
   }
 }
@@ -193,6 +198,7 @@ final class AppCatalog {
     refreshTask?.cancel()
     refreshTask = Task { [weak self] in
       while !Task.isCancelled {
+        guard self != nil else { return }
         await self?.refresh()
         try? await Task.sleep(for: .seconds(25))
       }

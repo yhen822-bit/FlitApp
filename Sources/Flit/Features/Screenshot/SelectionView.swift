@@ -45,7 +45,7 @@ final class SelectionView: NSView {
   private var start: CGPoint?
   private var draft: Mark?
   private var windowMode = false
-  private var exporting = false
+  private var exportID: UUID?
   private var toolbar: NSHostingView<ShotToolbar>?
   private var scale: CGFloat { image.bounds.width / imageFrame.width }
 
@@ -144,6 +144,7 @@ final class SelectionView: NSView {
   }
 
   func reset() {
+    exportID = nil
     state.palette = false
     toolbar?.removeFromSuperview()
     toolbar = nil
@@ -178,7 +179,7 @@ final class SelectionView: NSView {
     needsDisplay = true
   }
   override func mouseDown(with event: NSEvent) {
-    guard !exporting else { return }
+    guard exportID == nil else { return }
     controller?.choose(self)
     window?.makeFirstResponder(self)
     let p = convert(event.locationInWindow, from: nil)
@@ -233,11 +234,11 @@ final class SelectionView: NSView {
     }
   }
   func handle(_ event: NSEvent) -> Bool {
-    guard !exporting else { return true }
     if event.keyCode == kVK_Escape {
       controller?.finish()
       return true
     }
+    guard exportID == nil else { return true }
     if window?.firstResponder is NSTextView { return false }
     if event.keyCode == kVK_Space && toolbar == nil && start == nil {
       windowMode.toggle()
@@ -262,6 +263,7 @@ final class SelectionView: NSView {
   }
 
   func save() {
+    guard exportID == nil, controller != nil else { return }
     controller?.setHidden(true)
     let panel = NSSavePanel()
     panel.allowedContentTypes = [.png]
@@ -269,14 +271,15 @@ final class SelectionView: NSView {
     NSApp.activate()
     if panel.runModal() == .OK, let url = panel.url {
       export(url)
-    } else {
+    } else if controller != nil {
       controller?.setHidden(false)
       window?.makeKey()
     }
   }
   func export(_ url: URL? = nil) {
-    guard !exporting, !selection.isEmpty else { return }
-    exporting = true
+    guard exportID == nil, controller != nil, !selection.isEmpty else { return }
+    let id = UUID()
+    exportID = id
     let marks = state.history.marks
     let rect = crop
     Task {
@@ -286,12 +289,15 @@ final class SelectionView: NSView {
           if let url { try data.write(to: url, options: .atomic) }
           return data
         }.value
+        guard exportID == id, controller != nil else { return }
         if url == nil { try ScreenshotController.copy(data) }
         controller?.finish()
       } catch {
-        exporting = false
+        guard exportID == id, controller != nil else { return }
+        exportID = nil
         controller?.setHidden(true)
         Dialog.message(Strings.shotFailed)
+        guard controller != nil else { return }
         controller?.setHidden(false)
         window?.makeKey()
       }

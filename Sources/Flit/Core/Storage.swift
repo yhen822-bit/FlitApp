@@ -136,6 +136,7 @@ struct Preferences {
   static let testSuite: String? =
     CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--inspect-ui")
       || ProcessInfo.processInfo.processName.hasSuffix("PackageTests")
+      || ProcessInfo.processInfo.processName == "swiftpm-testing-helper"
     ? "Flit.Test." + (inspectionID ?? UUID().uuidString) : nil
   static var current: UserDefaults {
     guard let testSuite else { return .standard }

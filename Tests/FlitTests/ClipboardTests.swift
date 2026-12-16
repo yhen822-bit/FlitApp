@@ -71,3 +71,15 @@ import Testing
   #expect(count == board.changeCount)
   #expect(board.string(forType: .string) == "fixture")
 }
+
+@Test @MainActor func oversizedClipboardPreview() throws {
+  let board = NSPasteboard.withUniqueName()
+  defer { board.releaseGlobally() }
+  let text = "a" + String(repeating: "\u{301}", count: 20000)
+  board.setString(text, forType: .string)
+  let preview = try #require(Board.snapshot(board, limit: 16))
+  #expect(preview.truncated)
+  #expect(preview.text.utf8.count <= 16384)
+  let complete = ClipPayload(items: preview.items, text: preview.text)
+  #expect(complete.fingerprint() != preview.fingerprint())
+}

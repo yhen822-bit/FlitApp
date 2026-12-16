@@ -162,7 +162,11 @@ final class ScreenshotController: NSObject {
   @objc func finish() {
     NotificationCenter.default.removeObserver(
       self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
-    for panel in panels { panel.close() }
+    for panel in panels {
+      // Pending exports must not copy or close a subsequent session.
+      (panel.contentView as? SelectionView)?.controller = nil
+      panel.close()
+    }
     panels.removeAll()
   }
 }

@@ -12,9 +12,9 @@ macOS 26 及以上的启动器和设置窗口使用清透型 Liquid Glass、内�
 
 ## 从 GitHub 安装
 
-在其他 Mac 登录有仓库权限的 GitHub 账号，从 [Releases](https://github.com/yhen822-bit/FlitApp/releases/latest) 下载 universal.dmg 和对应的 .sha256 文件。两者放在同一目录，运行 `shasum -a 256 -c Flit-*-universal.dmg.sha256` 检查完整性。挂载磁盘映像，退出旧版，将 Flit 拖入 Applications 后推出映像。不要从映像内长期运行。
+在其他 Mac 登录有仓库权限的 GitHub 账号，从 [Releases](https://github.com/yhen822-bit/FlitApp/releases/latest) 下载 arm64.dmg 和对应的 .sha256 文件。两者放在同一目录，运行 `shasum -a 256 -c Flit-*-arm64.dmg.sha256` 检查完整性。挂载磁盘映像，退出旧版，将 Flit 拖入 Applications 后推出映像。不要从映像内长期运行。
 
-版本要求为 macOS 14 或更新系统，安装包包含 Apple Silicon 和 Intel 两种架构。该包使用本地自签名，未经 Apple 公证。系统可能阻止首次打开。确认来源与校验值后，若系统允许，可在「系统设置 → 隐私与安全性」中单独确认打开 Flit。无需在其他电脑导入开发用私钥或关闭系统保护。每台 Mac 的授权、应用索引、偏好和历史数据独立。
+版本要求为 macOS 14 或更新系统，本版安装包仅支持 Apple Silicon（arm64）。该包使用本地自签名，未经 Apple 公证。系统可能阻止首次打开。确认来源与校验值后，若系统允许，可在「系统设置 → 隐私与安全性」中单独确认打开 Flit。无需在其他电脑导入开发用私钥或关闭系统保护。每台 Mac 的授权、应用索引、偏好和历史数据独立。
 
 ## 应用快捷键与截图
 
@@ -22,7 +22,7 @@ macOS 26 及以上的启动器和设置窗口使用清透型 Liquid Glass、内�
 - 所有录制入口都接受单独的 F1–F20，也可以加修饰键。键盘顶排默认控制亮度或音量时，按住 Fn 或地球键再按对应键，让系统发出功能键。系统占用的键仍可能冲突。普通字母和数字仍需修饰键。
 - 从菜单栏、启动器搜索或自定义快捷键开始截图。第一次使用需授权屏幕录制。在任一显示器上拖动框选，或按空格切换窗口选择。松开后工具栏在选区下方，空间不足时移到上方或屏内。直接标注，点色点换颜色，拖动滑块改粗细。文字模式先输入内容再点击放置。支持撤销、重做和重新框选。双击选区、按回车或 ⌘C 拷贝，⌘S 保存 PNG，Esc 取消。也可在「设置 → 截图」打开 PNG 继续标注。输出 PNG 会合并图层。
 - 截图使用 ScreenCaptureKit，在内存中冻结各显示器画面。只导出选区和标注，不上传图片。敏感信息请用实色遮挡并核对输出，马赛克不适合作为保密措施。
-- 生成双架构安装包可在项目目录运行 `FLIT_UNIVERSAL=1 scripts/build-app.sh && scripts/build-dmg.sh`。输出在 `build/`。
+- 在 Apple Silicon Mac 上生成 arm64 安装包可运行 `scripts/build-app.sh && scripts/build-dmg.sh`。输出在 `build/`。
 
 ## 构建与运行
 

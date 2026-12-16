@@ -30,7 +30,8 @@ struct UninstallPlan: Sendable {
   var leftovers: [TrashCandidate] = []
 
   static func eligible(_ app: IndexedApp) -> Bool {
-    app.id != Bundle.main.bundleIdentifier && !app.id.hasPrefix("com.apple.")
+    app.id.lowercased() != Bundle.main.bundleIdentifier?.lowercased()
+      && !app.id.lowercased().hasPrefix("com.apple.")
       && !app.url.path.hasPrefix("/System/") && app.url.pathExtension.lowercased() == "app"
       && !app.url.deletingLastPathComponent().pathComponents.contains {
         $0.lowercased().hasSuffix(".app")

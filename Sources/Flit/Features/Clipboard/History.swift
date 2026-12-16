@@ -101,6 +101,8 @@ struct ClipPayload: Codable, Sendable {
       withUnsafeBytes(of: &count) { hash.update(bufferPointer: $0) }
       hash.update(data: data)
     }
+    // Preserve existing full payload IDs and keep previews separate from exact copies.
+    if truncated { add(Data()) }
     for item in items {
       for key in item.keys.sorted() {
         add(Data(key.utf8))

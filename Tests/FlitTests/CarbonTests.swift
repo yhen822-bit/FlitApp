@@ -67,3 +67,22 @@ private func deliver(_ identifier: EventHotKeyID) throws {
   #expect(try key(kVK_F20, [.command, .function])?.title == "⌘F20")
   #expect(try key(kVK_ANSI_A, []) == nil)
 }
+
+@Test @MainActor func historyMigrationPreservesBindings() throws {
+  let domain = "Flit.Test." + UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: domain))
+  defer { defaults.removePersistentDomain(forName: domain) }
+  let prefs = Preferences(defaults)
+  let custom = Shortcut(code: 21, modifiers: 2048, label: "4")
+  try prefs.write(["history": custom], key: "shortcuts")
+  let keys = Hotkeys(preferences: prefs) { _, _ in true }
+  #expect(keys.values["history"] == custom)
+  #expect(prefs.read("shortcuts", fallback: [String: Shortcut]())["history"] == custom)
+  defaults.removeObject(forKey: "historyShortcutInstalled")
+  let unreadable = Data("fixture".utf8)
+  defaults.set(unreadable, forKey: "shortcuts")
+  let failed = Hotkeys(preferences: prefs) { _, _ in true }
+  #expect(failed.error != nil)
+  #expect(defaults.data(forKey: "shortcuts") == unreadable)
+  #expect(defaults.object(forKey: "historyShortcutInstalled") == nil)
+}

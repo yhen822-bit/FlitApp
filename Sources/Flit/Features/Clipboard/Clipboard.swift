@@ -28,25 +28,32 @@ enum Board {
     var content: [[String: Data]] = []
     var total = 0
     var strings: [String] = []
-    for item in items {
+    scan: for item in items {
       var values: [String: Data] = [:]
       if let text = item.string(forType: .string) ?? item.string(forType: .URL) {
         strings.append(text)
+        if total > limit { break scan }
       }
+      if total > limit { continue }
       for type in [
         NSPasteboard.PasteboardType.string, .URL, .fileURL, .rtf, .html, .png, .tiff, .color,
         .init("public.jpeg"), .init("public.heic"),
       ] where item.types.contains(type) {
         guard let bytes = item.data(forType: type) else { continue }
         total += bytes.count
-        if total <= limit { values[type.rawValue] = bytes }
+        if total > limit {
+          if strings.isEmpty { continue scan }
+          break scan
+        }
+        values[type.rawValue] = bytes
       }
       if !values.isEmpty { content.append(values) }
     }
     guard count == board.changeCount else { return nil }
     if total > limit {
       guard let text = strings.first, !text.isEmpty else { return nil }
-      let preview = String(text.prefix(4096))
+      // A single grapheme may contain arbitrarily many combining scalars.
+      let preview = String(text.unicodeScalars.prefix(4096))
       return ClipPayload(
         items: [[NSPasteboard.PasteboardType.string.rawValue: Data(preview.utf8)]], text: preview,
         truncated: true)
@@ -152,8 +159,9 @@ final class Clipboard {
     scheduleOCR()
     nextCleanup = Date().addingTimeInterval(86400)
     Task { [weak self] in
-      while !Task.isCancelled, let self {
-        try? await Task.sleep(for: .milliseconds(500))
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+        guard let self else { return }
         await self.poll()
       }
     }

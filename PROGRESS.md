@@ -279,3 +279,16 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=1 scripts/check.sh、scripts/build-dmg.sh 均退出 0。正式版双架构签名及启动冒烟通过。只读挂载 0.2.1 DMG 后复制并比对可执行文件，验证 Applications 链接、org.yhen.flit、构建号 7、macOS 14 起及 x86_64 / arm64 签名。正式包 --smoke-test --render-test --check-capture 和 scripts/check-windows.sh build/Flit.app --launch --check-app 均退出 0。隔离 Carbon F16 不带修饰键触发真实测试应用启动、隐藏、恢复。
 - SettingsCheck 首次读取空状态时超时退出 1，AXStaticText 的文本在 AXValue。改读该属性后复测退出 0，覆盖菜单栏打开、应用列表初始为空、选择并移除应用、搜索管理中的开关与重启偏好。实测环境 macOS 26.7.4、Apple Silicon。未在 Intel 或其他系统版本运行，未手动操作物理功能键、用户桌面选区或新设备授权。可按 README 在两块屏幕分别框选、标注、双击粘贴并对照选区，Esc 取消后核对剪贴板。
 - 原安装备份在 build/backup.7sWsp0/Flit.zip。0.2.1 安装后与签名包逐字节一致。安装副本 scripts/check-windows.sh 退出 0，双屏、全屏与权限检查通过，已恢复菜单栏正常运行。
+
+### 0.2.2 · 索引、隐私与升级修复（2026-12-16）
+
+- 基于 origin/main 074af05，构建号 8。核对 30 个 Swift 源文件的模块分工、13 组测试、两份打包脚本和集成脚本。检查启动器匹配和过期请求、应用索引与卸载、Carbon 绑定、剪贴板过滤及 OCR、SQLite 事务、截图坐标与导出、快捷链接模板及导入、AX 超时与多屏定位、设置和登录授权。未增加依赖或迁移数据库。
+- 高影响。Screenshot/SelectionView.swift:292 过去等待 PNG 编码后无条件复制并关闭全部面板。现按导出 ID 校验，换屏重选时失效，Screenshot.swift:167 关闭时解除控制器引用。取消不撤回已经确认的文件保存。Core/Hotkey.swift:127 过去在缺少迁移标识时会覆盖自定义历史快捷键，现保留原绑定，解码失败保留原始数据。Apps/Uninstall.swift:34 对保护标识忽略大小写。
+- 中影响。Clipboard/Clipboard.swift:35–56 超限后停止读取后续二进制格式，仅寻找摘要所需文本。原 4096 个字符可因组合标记超过字节预算，旧版测试得到 40001 字节，现上限 4096 个 Unicode 标量（最多 16384 字节）。History.swift:105 区分摘要与相同的完整文本，旧条目沿用原 ID，不批量改写。旧摘要再次复制时可能新增一条。
+- 中影响。Apps/AppIndex.swift:80、121 原来只看修改时间。固定相同时间后原子替换 Info.plist，旧代码仍只返回 test.slack。改用设备、inode 与纳秒级状态变更时间，扫描与读取共享一次 stat。目录刷新与剪贴板轮询在模型释放后退出。
+- swift build、swift test 基线通过，报告 53 项（默认跳过临时废纸篓测试）。新增摘要、哈希与固定时间替换用例在旧实现上失败，修复后定向复测通过。FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 退出 0，swift build、swift test（56 项，25.307 秒，无跳过）、scripts/build-app.sh、Release 启动均退出 0。实测 Apple M2 Pro、macOS 26.7.4、Swift 6.3.3。
+- scripts/build-dmg.sh 仅接受 arm64，更新 README。打包、hdiutil verify、只读挂载、Applications 链接、整包 diff、codesign --verify --deep --strict --all-architectures、挂载启动及卸载均通过。唯一 Mach-O 为 arm64，org.yhen.flit，0.2.2 (8)，最低 14.0，LSUIElement 为真。Flit Local Code Signing 自签，未经公证。首包在下述测试隔离修正后重新构建。
+- 首包 --smoke-test --benchmark 退出 0。预热 10 次，100 次模拟启动与首字符输入，1000 个虚构应用，打开 P95 9.24 ms，搜索含显示 P95 13.86 ms，每十次采样 RSS 均为 126 MiB，60 秒进程空闲 CPU 0.126%，独立剪贴板 358–522 ms。锁屏环境下的进程内事件数据，仅用于预算核对，未测物理按键或与旧版对比提速。
+- --smoke-test --check-history --render-test 首轮历史记录和预览通过，截图事件未完成，单独 --render-test 复测同样退出 1。build/SettingsCheck 等待 AX 元素超时，scripts/check-windows.sh build/Flit.app --launch --check-app 未激活模拟应用，去掉 --check-app 后无法获取模拟窗口，均退出 1。系统报告 CGSSessionScreenIsLocked=Yes，前台为 loginwindow。回下载校验通过的 v0.2.1 arm64 包在同一锁屏环境复现截图、应用激活和窗口失败。解锁后按以上命令复验。未更改系统权限或安装，未采集真实桌面，未测新机授权、物理按键及其他 macOS 版本。
+- 测试隔离。新增虚构截图直接投递测试首先因 Preferences.testSuite 为 nil 中止，未访问通用剪贴板。Core/Storage.swift:139 补充 SwiftPM 6.3 实际进程名 swiftpm-testing-helper。定向复测通过，负坐标窗口内按 4/3 缩放反选、取消待处理导出后剪贴板不变，再绘制箭头、双击并检查 960 × 460 PNG 及箭头像素。最终 FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 的完整测试为 57 项通过，无跳过，25.382 秒。
+- 最终 scripts/check.sh、scripts/build-dmg.sh、只读挂载并复核上述全部签名、架构、版本和启动检查、--smoke-test --check-history 均退出 0。三次独立记录 595、507、513 ms，选中和预览保持一致。最终 DMG SHA-256 为 c53b2b49302b7e15abe0dc1bec28c88b23801e7663c73e945d143a56bbde03fa。发布后按同一流程回下载验签。

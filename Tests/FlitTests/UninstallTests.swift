@@ -49,6 +49,7 @@ import Testing
   #expect(rejected == [first.url])
   #expect(UninstallPlan(first) == nil)
   #expect(UninstallPlan(try make("com.apple.fixture")) == nil)
+  #expect(UninstallPlan(try make("COM.Apple.other")) == nil)
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["FLIT_TEST_TRASH"] == "1"))

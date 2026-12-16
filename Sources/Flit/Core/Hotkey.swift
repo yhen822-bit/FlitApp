@@ -125,9 +125,20 @@ final class Hotkeys {
     self.replace = replace
     values = preferences.read("shortcuts", fallback: ["launcher": .launcher])
     if !preferences.read("historyShortcutInstalled", fallback: false) {
-      if !values.values.contains(.history) { values["history"] = .history }
-      try? preferences.write(values, key: "shortcuts")
-      try? preferences.write(true, key: "historyShortcutInstalled")
+      // Never replace a custom binding or overwrite unreadable preferences during migration.
+      if let data = preferences.defaults.data(forKey: "shortcuts"),
+        (try? JSONDecoder().decode([String: Shortcut].self, from: data)) == nil
+      {
+        lastFailure = ("history", Strings.failed)
+        return
+      }
+      if values["history"] == nil && !values.values.contains(.history) {
+        values["history"] = .history
+      }
+      do {
+        try preferences.write(values, key: "shortcuts")
+        try preferences.write(true, key: "historyShortcutInstalled")
+      } catch { lastFailure = ("history", Strings.failed) }
     }
   }
 
