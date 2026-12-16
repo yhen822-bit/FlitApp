@@ -150,6 +150,7 @@ actor AppIndex {
 
 @MainActor @Observable
 final class AppCatalog {
+  weak var links: Links?
   private let index = AppIndex()
   private(set) var candidates: [ResultRow] = []
   private(set) var favorites: [ResultRow] = []

@@ -13,6 +13,8 @@ final class AppState {
   init() {
     catalog = AppCatalog(writes: writes)
     links = Links(writes: writes)
+    links.catalog = catalog
+    catalog.links = links
   }
   let shots = ScreenshotController()
   let clipboard = Clipboard()

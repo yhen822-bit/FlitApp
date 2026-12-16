@@ -86,6 +86,16 @@ extension AppCatalog {
     alert.addButton(withTitle: Strings.cancel)
     NSApp.activate()
     while alert.runModal() == .alertFirstButtonReturn {
+      if let links, !field.stringValue.isEmpty {
+        if links.busy {
+          alert.informativeText = Strings.saveFailed
+          continue
+        }
+        if links.items.contains(where: { $0.codeKey == field.stringValue }) {
+          alert.informativeText = Strings.codeConflict
+          continue
+        }
+      }
       if ranking.alias(field.stringValue, for: app.id) {
         persist()
         return
