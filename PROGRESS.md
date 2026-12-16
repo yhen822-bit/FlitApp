@@ -533,3 +533,10 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 匿名 REST 实测限流。临时 SwiftUI 宿主模拟当前版本 0.2.11，Transfer.latest 找到 v0.2.12 和两件附件。独立 HTMLParser 比对公开标签页与应用输出，标题、四条和末段六行逐字匹配（含项目符号和换行共 300 字符）。首次小窗预览按钮部分裁切，缩减正文区并调整帮助文字后复测完整。临时宿主首次调用文档视图滚到底部时因不支持该方法异常退出，改用 NSClipView 滚动复测成功。build/light.png 为 590×645 内容区，build/dark.png 和 build/end.png 为 500×440 深色内容区首尾，54 点滚动区内可读完 236 点正文，操作按钮始终可见。
 - 手动复查可在有新正式版时打开软件更新，核对同标签公开页面，缩小窗口滚动至末行并切换外观。macOS 14、真实触控板、真实用户安装升级未实测。
 - 最终 swift build、FLIT_TEST_TRASH=1 swift test（117/117，25.581 秒）、FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict 均退出 0，lipo 仅 arm64。bash scripts/check-update.sh 退出 0，临时标识及回环服务验证 403/429、拒签与缺包、等待中取消与关闭、篡改拒绝、早退自动回滚到 1.0.0、手动和自动升级到 2.0.0、偏好保留与暂存清理。正式包 --smoke-test --system-only --check-history --check-public-update 退出 0，菜单、设置、历史、截图和退出通过，公开检查显示已是最新版本。已清理临时宿主和夹具，保留预览。未安装、发布或改动用户权限。
+
+### 发行 0.2.13（20）
+
+- 主线与 v0.2.12 同为 c356a43，未发现并发发布。保留 696d01b 更新页变更。旧版发现 0.2.13 仍显示链接，安装本版后检查到后续新版本才会显示内联正文。
+- swift build、swift build -c release、FLIT_UNIVERSAL=0 scripts/build-app.sh、FLIT_TEST_TRASH=1 swift test 和 FLIT_TEST_TRASH=1 swift test -c release 退出 0，Debug 117/117（25.550 秒）、Release 117/117（25.574 秒）。公开 0.2.12 DMG 通过 SHA-256 及严格验签，首次提取证书参数少等号退出 1，改用 --extract-certificates= 前缀重试成功，叶证书与本版逐字节相同。
+- bash scripts/check-update.sh 退出 0，覆盖 403/429、签名拒绝、缺包、取消和关闭自动安装、篡改、早退回滚到 1.0.0、手动和自动升级到 2.0.0、偏好保留与暂存清理。正式包 --smoke-test --system-only --check-history 退出 0，历史三条命中、侧边预览、截图、设置与退出通过。
+- scripts/build-dmg.sh、hdiutil verify、只读挂载、严格验签、目录比对及版本架构检查退出 0。仅 arm64，macOS 14 起，本地自签未公证。Flit-0.2.13-arm64.dmg SHA-256 为 5e2e1ba27035686ae00e3cfaa71367123f77bbbc91d3ddf70655dc722a0ecfcb。发布后核对 Latest、主线和标签、匿名发现、正文与附件回下载。未修改本机安装、用户数据或权限。
