@@ -57,7 +57,7 @@ final class Results {
   var targetTitle = ""
   var renaming = false
   var history = false
-  static let filterHeight: CGFloat = 44
+  static let filterHeight: CGFloat = 48
   var showsFilters: Bool { history && !actionMode && !renaming }
   var filter = HistoryFilter.all
   var filterChanged: ((HistoryFilter) -> Void)?
@@ -100,7 +100,7 @@ struct ResultsView: View {
     VStack(spacing: 0) {
       line
       if model.showsFilters {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
           ForEach(HistoryFilter.allCases, id: \.self) { filter in
             let selected = model.filter == filter
             Button {
@@ -109,13 +109,14 @@ struct ResultsView: View {
               Label(filter.title, systemImage: filter.symbol)
                 .font(.system(size: 13, weight: selected ? .semibold : .medium))
                 .frame(maxWidth: .infinity).frame(height: 30)
-                .foregroundStyle(selected ? Color.white : Color.primary)
-                .background(selected ? Color.accentColor : Color.clear, in: Capsule())
+                .lineLimit(1)
                 .contentShape(Rectangle())
-            }.buttonStyle(.plain).focusable(false)
+            }.buttonStyle(HoverButton(selected: selected)).focusable(false)
               .accessibilityAddTraits(selected ? .isSelected : [])
           }
-        }.padding(.horizontal, 20).frame(height: Results.filterHeight)
+        }.padding(3)
+          .background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 12))
+          .padding(.horizontal, PanelMetrics.inset).frame(height: Results.filterHeight)
       }
       Group {
         if let clip = model.preview {
@@ -223,8 +224,9 @@ struct ResultsView: View {
         Text(model.filter.title)
         if let message = model.message { Text(message).foregroundStyle(.orange).lineLimit(1) }
       } else {
-        Image(systemName: "bolt.fill").foregroundStyle(Color.accentColor.gradient)
-        Text("Flit").font(.system(size: 14, weight: .semibold, design: .rounded))
+        if model.current != nil {
+          Text("\(model.selection.index + 1) / \(model.rows.count)").monospacedDigit().lineLimit(1)
+        }
       }
       Spacer(minLength: 4)
       if model.preview != nil {
@@ -245,7 +247,8 @@ struct ResultsView: View {
               Text(Strings.actions)
               KeyCap("⌘K")
             }
-          }.buttonStyle(.plain)
+            .padding(5).contentShape(Rectangle())
+          }.buttonStyle(HoverButton())
           Divider().frame(height: 14).padding(.horizontal, 6)
         }
         Button {
@@ -254,8 +257,8 @@ struct ResultsView: View {
           HStack(spacing: 6) {
             Text(primaryAction)
             KeyCap("↵")
-          }.foregroundStyle(.primary)
-        }.buttonStyle(.plain)
+          }.foregroundStyle(.primary).padding(5).contentShape(Rectangle())
+        }.buttonStyle(HoverButton())
       }
     }.font(.system(size: 12, weight: .medium)).foregroundStyle(detailInk)
       .padding(.horizontal, 21).frame(height: PanelMetrics.footer - 1)
@@ -295,13 +298,12 @@ struct ResultsView: View {
 
   private func row(_ item: ResultRow, index: Int) -> some View {
     let selected = model.selection.index == index
-    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-    return HStack(spacing: 11) {
+    return HStack(spacing: 12) {
       icon(item).frame(width: 34)
       Text(item.title).font(.system(size: 15, weight: selected ? .semibold : .medium))
         .lineLimit(model.history ? 2 : 1).layoutPriority(1)
-      Spacer(minLength: 8)
-      if let alias = item.alias, !alias.isEmpty { KeyCap(alias) }
+      Spacer(minLength: 4)
+      if let alias = item.alias, !alias.isEmpty { KeyCap(alias).help(alias) }
       if let date = item.copiedAt {
         Text(date, style: .time).font(.caption).foregroundStyle(detailInk).lineLimit(1)
       }
@@ -311,18 +313,13 @@ struct ResultsView: View {
         && (!item.id.hasPrefix("app:") || selected || hovering == index)
       {
         Text(item.subtitle).foregroundStyle(detailInk).font(.system(size: 12))
-          .lineLimit(1).truncationMode(.middle).frame(maxWidth: 190, alignment: .trailing)
+          .lineLimit(1).truncationMode(.middle)
+          .frame(maxWidth: model.history ? 100 : 190, alignment: .trailing)
           .layoutPriority(model.history ? 2 : 0)
       }
       if selected && differentiate { Image(systemName: "checkmark") }
-    }.padding(.horizontal, 13).frame(height: PanelMetrics.row - 2)
-      .background {
-        if selected {
-          GlassSelection(radius: 14).allowsHitTesting(false)
-        } else if hovering == index {
-          shape.fill(.primary.opacity(0.05))
-        }
-      }
+    }.padding(.horizontal, 12).frame(height: PanelMetrics.row - 2)
+      .background(ChoiceSurface(selected: selected, hovered: hovering == index))
       .padding(.vertical, 1).contentShape(Rectangle())
       .onHover { inside in
         if inside { hovering = index } else if hovering == index { hovering = nil }

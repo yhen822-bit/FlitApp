@@ -25,16 +25,16 @@ final class AppState {
 enum SettingsPage: CaseIterable, Identifiable {
   case general, updates, launcher, apps, clipboard, capture, links, windows
   var id: Self { self }
-  var label: (name: String, symbol: String, tint: Color) {
+  var label: (name: String, symbol: String) {
     switch self {
-    case .updates: (Updates.title, "arrow.triangle.2.circlepath", .blue)
-    case .general: (Strings.general, "gearshape.fill", .gray)
-    case .apps: (Strings.apps, "square.grid.2x2.fill", .blue)
-    case .clipboard: (Strings.clips, "clipboard.fill", .teal)
-    case .links: (Strings.links, "link", .indigo)
-    case .launcher: (Strings.launcherSection, "magnifyingglass", .blue)
-    case .capture: (Strings.capture, "viewfinder", .pink)
-    case .windows: (Strings.window, "macwindow", .orange)
+    case .updates: (Updates.title, "arrow.triangle.2.circlepath")
+    case .general: (Strings.general, "gearshape.fill")
+    case .apps: (Strings.apps, "square.grid.2x2.fill")
+    case .clipboard: (Strings.clips, "clipboard.fill")
+    case .links: (Strings.links, "link")
+    case .launcher: (Strings.launcherSection, "magnifyingglass")
+    case .capture: (Strings.capture, "viewfinder")
+    case .windows: (Strings.window, "macwindow")
     }
   }
 }
@@ -48,7 +48,6 @@ struct SettingsView: View {
   @AppStorage(WindowWidths.centerKey) private var center = WindowWidths.center.stored
   @AppStorage("animate") var animate = false
   @AppStorage("screen") var screen = 0
-  @Environment(\.accessibilityReduceTransparency) private var opaque
   @State private var hovered: SettingsPage?
 
   var body: some View {
@@ -56,7 +55,7 @@ struct SettingsView: View {
       sidebar
       VStack(alignment: .leading, spacing: 0) {
         Text(state.settingsPage.label.name)
-          .font(.system(size: 23, weight: .bold)).accessibilityAddTraits(.isHeader)
+          .font(.system(size: 22, weight: .semibold)).accessibilityAddTraits(.isHeader)
           .padding(.horizontal, 23).padding(.top, 18).padding(.bottom, 4)
         Group {
           switch state.settingsPage {
@@ -74,21 +73,15 @@ struct SettingsView: View {
       }
     }
     .padding(10)
-    .background {
-      if opaque {
-        Color(nsColor: .windowBackgroundColor).ignoresSafeArea()
-      } else {
-        SettingsBackdrop().ignoresSafeArea().allowsHitTesting(false)
-      }
-    }
+    .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
     .frame(minWidth: 720, idealWidth: 812, minHeight: 510, idealHeight: 604)
   }
 
   private var sidebar: some View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(spacing: 8) {
-        Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 48, height: 48)
-        Text("Flit").font(.system(size: 24, weight: .bold, design: .rounded))
+        Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 34, height: 34)
+        Text("Flit").font(.system(size: 19, weight: .semibold, design: .rounded))
       }.padding(.horizontal, 5).padding(.vertical, 10)
       ForEach(SettingsPage.allCases) { page in
         if page == .launcher {
@@ -101,17 +94,14 @@ struct SettingsView: View {
           state.settingsPage = page
         } label: {
           HStack(spacing: 10) {
-            SymbolTile(symbol: page.label.symbol, color: page.label.tint, size: 24)
+            Image(systemName: page.label.symbol)
+              .font(.system(size: 15, weight: .medium))
+              .foregroundStyle(selected ? Color.accentColor : Color.primary)
+              .frame(width: 22)
             Text(page.label.name).font(.system(size: 14, weight: selected ? .semibold : .regular))
             Spacer()
-          }.padding(.horizontal, 10).frame(height: 36)
-            .background {
-              if selected {
-                GlassSelection(radius: 12)
-              } else if hovered == page {
-                RoundedRectangle(cornerRadius: 12).fill(.primary.opacity(0.06))
-              }
-            }
+          }.padding(.horizontal, 12).frame(height: 37)
+            .background(ChoiceSurface(selected: selected, hovered: hovered == page))
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
           .accessibilityLabel(page.label.name)
@@ -134,16 +124,7 @@ struct SettingsView: View {
         }
       }.font(.caption).foregroundStyle(.secondary).padding(10)
     }.padding(10).frame(width: 191)
-      .background {
-        let shape = RoundedRectangle(cornerRadius: 23, style: .continuous)
-        if opaque {
-          shape.fill(Color(nsColor: .controlBackgroundColor))
-        } else if #available(macOS 26, *) {
-          Color.clear.glassEffect(.regular, in: shape)
-        } else {
-          shape.fill(.thinMaterial)
-        }
-      }
+      .flitGlass(radius: 22)
   }
 
   private var general: some View {
@@ -164,7 +145,9 @@ struct SettingsView: View {
           access.refresh()
         }
         VStack(alignment: .leading, spacing: 8) {
-          Text(Strings.permissionHint).font(.callout).foregroundStyle(.secondary)
+          if !access.accessibility || !access.postEvents {
+            Text(Strings.permissionHint).font(.callout).foregroundStyle(.secondary)
+          }
           if !access.postEvents {
             Text(Strings.retryHint).font(.callout).fixedSize(horizontal: false, vertical: true)
           }

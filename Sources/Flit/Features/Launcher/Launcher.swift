@@ -251,6 +251,14 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
   }
 
+  func controlTextDidBeginEditing(_ obj: Notification) {
+    magnifier.contentTintColor = .controlAccentColor
+  }
+
+  func controlTextDidEndEditing(_ obj: Notification) {
+    magnifier.contentTintColor = .secondaryLabelColor
+  }
+
   func controlTextDidChange(_ obj: Notification) {
     if let session = parameters {
       session.values[session.index] = search.stringValue

@@ -211,10 +211,13 @@ final class AppCatalog {
   }
 
   func refresh() async {
-    let paths = NSWorkspace.shared.runningApplications.compactMap {
+    let fixture = CommandLine.arguments.contains("--smoke-test")
+      && CommandLine.arguments.contains("--system-only")
+    let paths = fixture ? [] : NSWorkspace.shared.runningApplications.compactMap {
       $0.bundleURL?.standardizedFileURL
     }
-    let roots = AppIndex.roots + extra.map { URL(fileURLWithPath: $0) }
+    let roots = fixture ? [URL(fileURLWithPath: "/System/Applications")]
+      : AppIndex.roots + extra.map { URL(fileURLWithPath: $0) }
     let fresh = await index.scan(roots: roots, running: Set(paths))
     guard !Task.isCancelled, fresh != apps else { return }
     apps = fresh

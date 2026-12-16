@@ -5,7 +5,7 @@ enum PanelMetrics {
   static let footer: CGFloat = 48
   static let row: CGFloat = 48
   static let section: CGFloat = 28
-  static let inset: CGFloat = 10
+  static let inset: CGFloat = 12
   static let radius: CGFloat = 28
 
   static func height(groups: [String], preview: Bool, available: CGFloat) -> CGFloat {
@@ -24,16 +24,31 @@ enum PanelMetrics {
 }
 
 extension View {
-  @ViewBuilder func flitGlass(radius: CGFloat) -> some View {
+  func flitGlass(radius: CGFloat) -> some View {
+    modifier(FloatingSurface(radius: radius))
+  }
+}
+
+private struct FloatingSurface: ViewModifier {
+  let radius: CGFloat
+  @Environment(\.accessibilityReduceTransparency) private var opaque
+  @Environment(\.colorSchemeContrast) private var contrast
+
+  @ViewBuilder func body(content: Content) -> some View {
     let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-    if #available(macOS 26, *) {
-      self.glassEffect(.regular, in: shape)
+    if opaque || contrast == .increased {
+      content.background(Color(nsColor: .controlBackgroundColor), in: shape)
+        .overlay(shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.7 : 0.16)))
+    } else if #available(macOS 26, *) {
+      content.background { Color.clear.glassEffect(.regular, in: shape).allowsHitTesting(false) }
     } else {
-      self.background(.regularMaterial, in: shape)
+      content.background(.regularMaterial, in: shape)
         .overlay(shape.strokeBorder(.primary.opacity(0.09)))
     }
   }
+}
 
+extension View {
   func insetSurface(_ radius: CGFloat = 16) -> some View {
     let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
     return self.background(.background.opacity(0.32), in: shape)
@@ -49,7 +64,7 @@ struct KeyCap: View {
       .padding(.horizontal, 5).frame(minWidth: 22, minHeight: 21)
       .background(.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 6))
       .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.08)))
-      .fixedSize()
+      .lineLimit(1).truncationMode(.middle)
   }
 }
 
@@ -94,9 +109,9 @@ enum GlassSurface {
   var rim: CGFloat { self == .launcher ? 5 : 3 }
 
   func tintOpacity(dark: Bool, increasedContrast: Bool) -> CGFloat {
-    if increasedContrast { return dark ? 0.66 : 0.62 }
+    if increasedContrast { return dark ? 0.86 : 0.91 }
     switch self {
-    case .launcher: return dark ? 0.42 : 0.15
+    case .launcher: return dark ? 0.56 : 0.68
     case .settings: return dark ? 0.52 : 0.38
     }
   }
@@ -147,15 +162,6 @@ final class FrostedSurface: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-struct SettingsBackdrop: NSViewRepresentable {
-  func makeNSView(context: Context) -> FrostedSurface {
-    FrostedSurface(.settings)
-  }
-  func updateNSView(_ view: FrostedSurface, context: Context) {
-    view.increasedContrast = context.environment.colorSchemeContrast == .increased
-  }
-}
-
 private final class PanelSheen: NSView {
   let surface: GlassSurface
   var increasedContrast = false {
@@ -173,7 +179,7 @@ private final class PanelSheen: NSView {
     reflection.isHidden = true
     edgeMask.fillColor = nil
     edgeMask.strokeColor = NSColor.white.cgColor
-    edgeMask.lineWidth = 4
+    edgeMask.lineWidth = 2
     reflection.mask = edgeMask
     layer?.addSublayer(reflection)
     addTrackingArea(
@@ -264,17 +270,41 @@ private final class PanelSheen: NSView {
   }
 }
 
-struct GlassSelection: View {
-  let radius: CGFloat
-  @Environment(\.accessibilityReduceTransparency) private var opaque
+struct ChoiceSurface: View {
+  let selected: Bool
+  let hovered: Bool
+  var radius: CGFloat = 12
+  var marker = true
   @Environment(\.colorSchemeContrast) private var contrast
+
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-    if #available(macOS 26, *), !opaque, contrast != .increased {
-      Color.clear.glassEffect(.regular.tint(Color.accentColor.opacity(0.22)), in: shape)
-    } else {
-      shape.fill(Color.accentColor.opacity(0.23))
-        .overlay(shape.strokeBorder(Color.accentColor.opacity(0.85)))
+    let strong = contrast == .increased
+    if selected {
+      shape.fill(Color.accentColor.opacity(0.16))
+        .overlay(shape.strokeBorder(strong ? Color.primary : Color.accentColor.opacity(0.26),
+                                    lineWidth: strong ? 2 : 1))
+        .overlay(alignment: .leading) {
+          if marker {
+            Capsule().fill(strong ? Color.primary : Color.accentColor)
+              .frame(width: 3, height: 16).padding(.leading, 4)
+          }
+        }
+    } else if hovered {
+      shape.fill(.primary.opacity(strong ? 0.14 : 0.065))
     }
+  }
+}
+
+struct HoverButton: ButtonStyle {
+  var selected = false
+  @State private var hovered = false
+  @Environment(\.isEnabled) private var enabled
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .background(ChoiceSurface(selected: selected, hovered: enabled && hovered, radius: 9, marker: false))
+      .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
+      .onHover { hovered = $0 }
   }
 }

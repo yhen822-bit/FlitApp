@@ -54,6 +54,7 @@ import Testing
     try await Task.sleep(for: .milliseconds(60))
     view.layoutSubtreeIfNeeded()
     let controls = anchors(view)
+    #expect(controls.count == labels.count)
     #expect(Set(controls.map(\.label)) == Set(labels))
     let responder = panel.firstResponder
     for tag in controls {

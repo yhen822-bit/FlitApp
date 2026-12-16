@@ -315,3 +315,31 @@ import Testing
   model.activate(.capture, at: 0)
   #expect(executions == [0])
 }
+
+@Test @MainActor func compactResultsKeepRowsAndFiltersAligned() {
+  let results = Results()
+  results.history = true
+  let sample = ResultRow(id: "sample", title: String(repeating: "Layout 布局 ", count: 80),
+    subtitle: "example.org", symbol: "link", group: Strings.clipboard)
+  results.rows = [sample]
+  #expect(results.showsFilters)
+  let view = NSHostingView(rootView: ResultsView(model: results))
+  view.sizingOptions = []
+  view.frame = CGRect(x: 0, y: 0, width: 420, height: 240)
+  view.layoutSubtreeIfNeeded()
+  #expect(view.fittingSize.height <= 240)
+  #expect(results.current?.title == sample.title)
+  results.actionMode = true
+  #expect(!results.showsFilters)
+  #expect(PanelMetrics.height(groups: [sample.group], preview: false, available: 220)
+    == PanelMetrics.header + PanelMetrics.footer + PanelMetrics.inset * 2
+      + PanelMetrics.section + PanelMetrics.row)
+}
+
+@Test func launcherTextBacking() {
+  for dark in [true, false] {
+    let surface = GlassSurface.launcher
+    #expect(surface.tintOpacity(dark: dark, increasedContrast: false) >= 0.55)
+    #expect(surface.tintOpacity(dark: dark, increasedContrast: true) >= 0.85)
+  }
+}

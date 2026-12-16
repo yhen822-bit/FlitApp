@@ -206,8 +206,11 @@ final class SelectionView: NSView {
     var next: ShotHint?
     if let location, let toolbar, toolbar.frame.contains(convert(location, from: nil)) {
       func anchor(in view: NSView) -> ShotHintAnchor? {
-        guard !view.isHidden, view.bounds.contains(view.convert(location, from: nil)) else { return nil }
-        if let tag = view as? ShotHintAnchor { return tag }
+        // SwiftUI can place anchors outside a non-clipping glass wrapper.
+        guard !view.isHidden else { return nil }
+        if let tag = view as? ShotHintAnchor {
+          return tag.bounds.contains(tag.convert(location, from: nil)) ? tag : nil
+        }
         for child in view.subviews {
           if let tag = anchor(in: child) { return tag }
         }
@@ -417,7 +420,7 @@ private struct ShotToolbar: View {
         Button(Strings.selectAgain) { state.view?.reset() }.shotHint(Strings.selectAgain)
         Button(Strings.cancel) { state.view?.controller?.finish() }.shotHint(Strings.cancel)
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background, in: RoundedRectangle(cornerRadius: 15))
+        .flitGlass(radius: 19)
     } else {
       markup
     }
@@ -425,36 +428,10 @@ private struct ShotToolbar: View {
 
   private var markup: some View {
     VStack(spacing: 5) {
-      HStack(spacing: 3) {
-        ForEach(MarkTool.allCases, id: \.self) { tool in
-          icon(tool.symbol, Strings.tools[tool.rawValue], selected: state.tool == tool) {
-            state.palette = false
-            state.tool = tool
-            state.view?.positionTools()
-          }
-        }
-        Divider().frame(height: 18)
-        Button {
-          state.palette.toggle()
-          state.view?.positionTools()
-        } label: {
-          Circle().fill(state.ink).frame(width: 17, height: 17)
-            .overlay(Circle().stroke(.secondary)).frame(width: 26, height: 30).contentShape(
-              Rectangle())
-        }.buttonStyle(.plain).shotHint(Strings.ink)
-        Slider(value: $state.width, in: 1...12, step: 1).frame(width: 58).shotHint(Strings.stroke)
-        Divider().frame(height: 18)
-        icon("arrow.uturn.backward", Strings.undoMark) { state.undo() }.disabled(
-          state.history.marks.isEmpty)
-        icon("arrow.uturn.forward", Strings.redoMark) { state.redo() }.disabled(
-          state.history.undone.isEmpty)
-        if state.view?.editing != true {
-          icon("viewfinder", Strings.selectAgain) { state.view?.reset() }
-        }
-        icon("pin", Strings.pinShot) { state.view?.export(.pin) }
-        icon("square.and.arrow.down", Strings.save) { state.view?.save() }
-        icon("xmark", Strings.cancel) { state.view?.controller?.finish() }
-        icon("checkmark", Strings.copy, selected: true) { state.view?.export() }
+      if let view = state.view, view.bounds.width < 604 {
+        ScrollView(.horizontal) { tools }.frame(height: 36)
+      } else {
+        tools
       }
       if state.palette {
         HStack(spacing: 16) {
@@ -474,18 +451,54 @@ private struct ShotToolbar: View {
         TextField(Strings.typeHere, text: $state.text).textFieldStyle(.roundedBorder)
       }
     }.padding(.horizontal, 9).frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background(.background, in: RoundedRectangle(cornerRadius: 15))
-      .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(.primary.opacity(0.13)))
+      .flitGlass(radius: 19)
+      .shadow(color: .black.opacity(0.18), radius: 5, y: 2)
+  }
+
+  private var tools: some View {
+    HStack(spacing: 3) {
+      ForEach(MarkTool.allCases, id: \.self) { tool in
+        icon(tool.symbol, Strings.tools[tool.rawValue], selected: state.tool == tool) {
+          state.palette = false
+          state.tool = tool
+          state.view?.positionTools()
+        }
+      }
+      Divider().frame(height: 18)
+      Button {
+        state.palette.toggle()
+        state.view?.positionTools()
+      } label: {
+        Circle().fill(state.ink).frame(width: 17, height: 17)
+          .overlay(Circle().stroke(.secondary)).frame(width: 26, height: 30).contentShape(
+            Rectangle())
+      }.buttonStyle(.plain).shotHint(Strings.ink)
+      Slider(value: $state.width, in: 1...12, step: 1).frame(width: 58).shotHint(Strings.stroke)
+      Divider().frame(height: 18)
+      icon("arrow.uturn.backward", Strings.undoMark) { state.undo() }.disabled(
+        state.history.marks.isEmpty)
+      icon("arrow.uturn.forward", Strings.redoMark) { state.redo() }.disabled(
+        state.history.undone.isEmpty)
+      if state.view?.editing != true {
+        icon("viewfinder", Strings.selectAgain) { state.view?.reset() }
+      }
+      icon("pin", Strings.pinShot) { state.view?.export(.pin) }
+      icon("square.and.arrow.down", Strings.save) { state.view?.save() }
+      icon("xmark", Strings.cancel) { state.view?.controller?.finish() }
+      icon("checkmark", Strings.copy, primary: true) { state.view?.export() }
+    }
   }
 
   private func icon(
-    _ symbol: String, _ label: String, selected: Bool = false, action: @escaping () -> Void
+    _ symbol: String, _ label: String, selected: Bool = false, primary: Bool = false, action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
       Image(systemName: symbol).font(.system(size: 15, weight: .medium))
-        .foregroundStyle(selected ? Color.white : Color.primary).frame(width: 29, height: 30)
-        .background(selected ? Color.accentColor : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .foregroundStyle(primary ? Color.white : Color.primary).frame(width: 29, height: 30)
+        .background(primary ? Color.accentColor : .clear, in: Circle())
         .contentShape(Rectangle())
-    }.buttonStyle(.plain).shotHint(label)
+    }.buttonStyle(HoverButton(selected: selected))
+      .accessibilityAddTraits(selected ? .isSelected : [])
+      .shotHint(label)
   }
 }
