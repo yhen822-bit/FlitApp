@@ -102,6 +102,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       self?.results.filter = kind
       self?.update()
     }
+    state.commands.changed = { [weak self] in self?.commandsChanged() }
     state.clipboard.changed = { [weak self] in
       guard let self, self.visible, self.results.history, !self.results.actionMode,
         self.renaming == nil
@@ -239,6 +240,21 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     return state.catalog.apps.first { "app:" + $0.id == row.id }
   }
 
+  private func commandsChanged() {
+    guard visible, !results.history, parameters == nil else { return }
+    if results.actionMode {
+      guard let target = actionTarget, !state.commands.isVisible(target) else { return }
+      actionTarget = nil
+      results.actionMode = false
+      results.targetTitle = ""
+      search.placeholderString = Strings.search
+      search.stringValue = previousQuery
+    }
+    // Drop stale rows before the replacement search can suspend.
+    results.rows = []
+    update()
+  }
+
   func update(restoring index: Int = 0, keeping id: String? = nil) {
     guard parameters == nil, renaming == nil else { return }
     let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -257,8 +273,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
     let candidates = state.catalog.candidates
     let ranking = state.catalog.ranking
-    let commands: [ResultRow] =
-      [.settings, .create, .history, .capture] + WindowCommand.allCases.map(\.row)
+    let commands = state.commands.visible
     if results.actionMode, let target = actionTarget {
       let menu =
         application(target)?.actions ?? link(target).map { item in
@@ -373,6 +388,9 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       {
         clipAction(action, clip)
       }
+    } else if !state.commands.isVisible(target) {
+      commandsChanged()
+      return
     } else if let command = WindowCommand.allCases.first(where: { $0.id == target.id }) {
       hide()
       windowActions.run(command, front: front)
@@ -491,6 +509,29 @@ extension Launcher {
     key(kVK_Escape, "\u{1B}")
     precondition(!visible, "Second Esc")
     print("PASS: first character and two-stage Escape")
+    toggle()
+    results.selection.index = results.rows.firstIndex { $0.id == ResultRow.settings.id }!
+    actions()
+    precondition(results.actionMode)
+    state.commands.setVisible(false, for: .settings)
+    precondition(!results.actionMode && actionTarget == nil && results.selection.index == 0)
+    precondition(!results.rows.contains { $0.id == ResultRow.settings.id })
+    state.commands.setVisible(true, for: .settings)
+    precondition(results.rows.contains { $0.id == ResultRow.settings.id })
+    search.stringValue = WindowCommand.left.row.subtitle
+    update()
+    execute(0)
+    precondition(pendingEnter)
+    state.commands.setVisible(false, for: WindowCommand.left.row)
+    precondition(!pendingEnter && results.rows.isEmpty)
+    for _ in 0..<100 where searchTask != nil { try? await Task.sleep(for: .milliseconds(10)) }
+    precondition(visible && searchTask == nil && !results.rows.contains { $0.id == WindowCommand.left.id })
+    state.commands.setVisible(true, for: WindowCommand.left.row)
+    for _ in 0..<100 where searchTask != nil { try? await Task.sleep(for: .milliseconds(10)) }
+    precondition(results.rows.contains { $0.id == WindowCommand.left.id })
+    hide()
+    print("PASS: launcher command visibility, action target and pending Return")
+
     let preferences = Preferences.current
     preferences.set(true, forKey: "compact")
     defer { preferences.removeObject(forKey: "compact") }

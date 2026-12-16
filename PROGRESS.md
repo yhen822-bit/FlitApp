@@ -379,3 +379,10 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - scripts/build-app.sh、bash scripts/check-update.sh 均退出 0。回环实测 HEAD 403、GET 429（错误正文大于校验文件）、签名拒绝、404、升级失败恢复 1.0.0、重启进入 2.0.0 并保留独立偏好。临时签名模拟包使用当前 Transfer 与 Installer、版本 0.2.5、相同应用标识及签名，匿名检查、下载和 prepare 退出 0，公开 0.2.6 SHA-256 为 365ade699cf944a74d1cb81202a8fd40dc57d1c353ac879f7dad52a941698351，验证暂存后清理，未执行真实替换。原版 0.2.5/6 二进制仍使用 REST，受限时需手动安装修复版。
 - FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 与 FLIT_TEST_TRASH=1 swift test -c release 退出 0。swift build、Debug 78/78（25.448 秒）、Release 78/78（25.435 秒）、签名打包、应用索引、中文输入、快捷链接、菜单设置冒烟通过。build/Flit.app/Contents/MacOS/Flit --smoke-test --check-public-update 退出 0，本地高于公开版时显示已是最新版本，无降级。
 - scripts/build-dmg.sh（含 hdiutil verify）、shasum -a 256 -c、只读挂载、codesign --verify --strict、cmp、卸载均退出 0。build/Flit-0.2.7-arm64.dmg 与同名 .sha256，SHA-256 为 933efd4498c6a6f9f17618670e7f5f54e6896aaa050e913627b4f6c275f82e8c。仅 arm64、org.yhen.flit、最低 14.0，自签未公证。未发布或安装。未实等 24 小时或在真实安装上点击升级，时间边界用独立偏好与模拟时间验证。后续可在隔离副本中按 README 手动验收。
+
+## 2026-12-16 · 启动器内置命令可见性
+
+- 基于 origin/main 35aac42。设置 → 启动器 → 在启动器中显示，共 4 条通用命令和 29 条窗口命令。沿用结果 ID，独立偏好 hiddenLauncherCommands 只保存隐藏 ID，旧配置和新增命令默认显示。未增加依赖。
+- 空查询与异步搜索共用过滤后的列表。变更时清空旧行、取消搜索与待处理回车，隐藏 ⌘K 当前命令时返回原查询，执行前再次检查。常用区只含应用，没有独立命令最近或置顶列表。保留紧凑模式、应用、短码、链接、剪贴板面板、菜单和全局快捷键路径。
+- 隔离临时目录中 swift build、FLIT_TEST_TRASH=1 swift test 均退出 0，80/80 通过（25.433 秒）。新增独立偏好重建、逐条开关、全部隐藏、同名应用和链接、中文和英文搜索回归。FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict、lipo -archs 均退出 0，arm64。
+- 首次打包版 --smoke-test 退出 133，atos 定位到恢复左半屏后检查搜索结果的断言。未改代码，Debug 冒烟退出 0，同一 Release 连续 9 次退出 0，未确认首次原因。覆盖 67 个应用、输入、操作菜单目标、待执行回车、恢复、紧凑模式、短码、设置与退出。已注销临时包并清理目录，未安装。未人工点击开关、真实重启或实按全局热键，复测按 README 操作，关注面板失焦和异步恢复时序。

@@ -3,6 +3,7 @@ import SwiftUI
 
 @MainActor @Observable
 final class AppState {
+  let commands = LauncherCommands()
   let updates = Updates()
   var settingsPage = SettingsPage.general
   var storage: Storage?
@@ -214,6 +215,19 @@ struct SettingsView: View {
         }
       } header: {
         SectionTitle(text: Strings.launcherSection, symbol: "magnifyingglass")
+      }
+      Section {
+        ForEach(LauncherCommands.all) { command in
+          Toggle(command.title, isOn: Binding(
+            get: { state.commands.isVisible(command) },
+            set: { state.commands.setVisible($0, for: command) }
+          ))
+          .toggleStyle(.switch)
+        }
+      } header: {
+        SectionTitle(text: Strings.showInLauncher, symbol: "command")
+      } footer: {
+        Text(Strings.commandVisibilityHint)
       }
     }.formStyle(.grouped)
   }

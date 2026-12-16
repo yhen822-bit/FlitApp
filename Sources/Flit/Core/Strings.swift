@@ -51,6 +51,8 @@ enum Strings {
 extension Strings {
   static let launcher = "打开启动器"
   static let search = "搜索应用、快捷链接和命令"
+  static let showInLauncher = "在启动器中显示"
+  static let commandVisibilityHint = "隐藏命令后，仍可使用已设置的快捷键和菜单栏入口。"
   static let commands = "命令"
   static let run = "执行"
   static let empty = "没有找到匹配项"

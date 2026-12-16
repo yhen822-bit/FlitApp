@@ -320,3 +320,36 @@ private struct WindowGlyph: View {
     }
   }
 }
+
+@MainActor @Observable
+final class LauncherCommands {
+  static let all: [ResultRow] =
+    [.settings, .create, .history, .capture] + WindowCommand.allCases.map(\.row)
+
+  private static let key = "hiddenLauncherCommands"
+  private let defaults: UserDefaults
+  private var hidden: Set<String>
+  var changed: (() -> Void)?
+
+  init(defaults: UserDefaults = Preferences.current) {
+    self.defaults = defaults
+    hidden = Set(defaults.stringArray(forKey: Self.key) ?? [])
+  }
+
+  var visible: [ResultRow] { Self.all.filter { isVisible($0) } }
+
+  func isVisible(_ row: ResultRow) -> Bool {
+    row.group != Strings.commands || !hidden.contains(row.id)
+  }
+
+  func setVisible(_ visible: Bool, for row: ResultRow) {
+    guard row.group == Strings.commands, visible != isVisible(row) else { return }
+    if visible {
+      hidden.remove(row.id)
+    } else {
+      hidden.insert(row.id)
+    }
+    defaults.set(hidden.sorted(), forKey: Self.key)
+    changed?()
+  }
+}

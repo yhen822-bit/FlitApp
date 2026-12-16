@@ -192,3 +192,47 @@ import Testing
   sheen.mouseExited(with: event)
   #expect(gradient.isHidden)
 }
+
+@Test @MainActor func launcherCommandPreferences() throws {
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  defaults.set(true, forKey: "compact")
+  let commands = LauncherCommands(defaults: defaults)
+  let ids = ["settings", "create", "history", "capture"] + WindowCommand.allCases.map(\.id)
+  #expect(commands.visible.map(\.id) == ids)
+  #expect(Set(ids).count == ids.count)
+  var changes = 0
+  commands.changed = { changes += 1 }
+  for row in LauncherCommands.all {
+    commands.setVisible(false, for: row)
+    commands.setVisible(false, for: row)
+    let restored = LauncherCommands(defaults: defaults)
+    #expect(restored.visible.map(\.id) == ids.filter { $0 != row.id })
+    commands.setVisible(true, for: row)
+    #expect(LauncherCommands(defaults: defaults).visible.map(\.id) == ids)
+  }
+  #expect(changes == 2 * ids.count)
+  #expect(defaults.bool(forKey: "compact"))
+}
+
+@Test @MainActor func launcherCommandFiltering() throws {
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let commands = LauncherCommands(defaults: defaults)
+  let app = ResultRow(
+    id: "app:fixture", title: "Left Half", subtitle: "", symbol: "app", group: Strings.apps)
+  let link = ResultRow(
+    id: "link:fixture", title: "Left Half", subtitle: "", symbol: "link", group: Strings.links)
+  func matches() -> [String] {
+    Fuzzy.search([app, link] + commands.visible, query: "left half").map(\.id)
+  }
+  #expect(matches().contains(WindowCommand.left.id))
+  for row in LauncherCommands.all { commands.setVisible(false, for: row) }
+  #expect(LauncherCommands(defaults: defaults).visible.isEmpty)
+  #expect(matches() == [app.id, link.id])
+  commands.setVisible(true, for: WindowCommand.left.row)
+  #expect(matches() == [app.id, link.id, WindowCommand.left.id])
+  #expect(Fuzzy.search(commands.visible, query: "左半屏").first?.id == WindowCommand.left.id)
+}
