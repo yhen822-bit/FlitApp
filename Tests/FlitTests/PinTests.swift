@@ -17,6 +17,15 @@ extension ScreenshotBoardTests {
     try #require(Preferences.testSuite != nil)
     _ = NSApplication.shared
     let count = Board.current.changeCount
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    let history = Clipboard()
+    history.store = try await Storage.open(at: root)
+    let previous = Board.history
+    Board.history = history
+    defer {
+      Board.history = previous
+      try? FileManager.default.removeItem(at: root)
+    }
     let left = NSScreen.screens.map { $0.frame.minX }.min() ?? 0
     let area = CGRect(x: left - 1100, y: 0, width: 960, height: 600)
     let pins = PinnedShots(areas: { [area] })
@@ -146,5 +155,6 @@ extension ScreenshotBoardTests {
     #expect(pins.panels.count == 1 && second.isVisible)
     second.close()
     #expect(pins.panels.isEmpty && Board.current.changeCount == count)
+    #expect(history.entries.isEmpty)
   }
 }

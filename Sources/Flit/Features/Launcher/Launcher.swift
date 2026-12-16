@@ -945,6 +945,30 @@ extension Launcher {
       handle(key), results.preview == nil, results.current?.id == selected
     else { throw HistoryError.removed }
     print("PASS: selection and preview follow clip identity on refresh")
+    let bitmap = try ShotImage.bitmap(32, 24)
+    bitmap.setFillColor(gray: 0.5, alpha: 1)
+    bitmap.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
+    guard let image = bitmap.makeImage(),
+      let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    else { throw HistoryError.removed }
+    try ScreenshotController.copy(png)
+    try await Task.sleep(for: .milliseconds(800))
+    results.filterChanged?(.image)
+    for _ in 0..<100 where searchTask != nil { try await Task.sleep(for: .milliseconds(10)) }
+    guard board.data(forType: .png) == png, state.clipboard.entries.count == 5,
+      results.rows.count == 1, results.current?.id == state.clipboard.entries.first?.id
+    else { throw HistoryError.removed }
+    results.filterChanged?(.files)
+    hide()
+    toggle()
+    search.stringValue = "left half"
+    update()
+    for _ in 0..<100 where searchTask != nil { try await Task.sleep(for: .milliseconds(10)) }
+    guard !results.showsFilters, results.rows.contains(where: { $0.id == WindowCommand.left.id })
+    else { throw HistoryError.removed }
+    showHistory()
+    guard results.showsFilters, results.filter == .all else { throw HistoryError.removed }
+    print("PASS: copied screenshot recorded once, history filters isolated from launcher")
   }
 
   func renderTest(settingsWindow: NSWindow) async throws {

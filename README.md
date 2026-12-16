@@ -147,7 +147,7 @@ Finder 复制的图片文件和文件夹都按文件引用保存，多选保留�
 ### 复现检查
 
 - `swift test` 包含一次真实的 25 秒目录轮询，在临时目录创建测试应用条目并验证它在 30 秒内出现。Vision 测试使用进程内绘制的文字样图，分别调用快速和准确模式。
-- `build/Flit.app/Contents/MacOS/Flit --smoke-test --check-history` 通过独立粘贴板进行三次记录，输出耗时和匹配状态。若系统正在进行安全输入或前台应用在排除列表中，过滤逻辑仍会生效。不要在测试期间切换应用。
+- `build/Flit.app/Contents/MacOS/Flit --smoke-test --check-history` 通过独立粘贴板记录三次文本，输出耗时和匹配状态，再验证合成截图只记录一次、图片筛选和主搜索互不干扰。若系统正在进行安全输入或前台应用在排除列表中，过滤逻辑仍会生效。不要在测试期间切换应用。
 - `build/Flit.app/Contents/MacOS/Flit --smoke-test --render-test` 在 build 目录输出启动器、动作菜单、五个设置页面和链接编辑器的内容视图，与 --check-history 合用时额外输出历史面板，便于检查排版。浅色和深色快照分别使用默认文件名和 -dark 后缀。系统合成的毛玻璃与标题栏效果需要在实际窗口中查看。
 
 

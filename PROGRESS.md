@@ -452,3 +452,12 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - swift build 退出 0。首次专项测试退出 1，长图预览的分数坐标被 AppKit 向两侧取整，窗口宽度乘三与高度差 4 点。改为先取整窗口尺寸及原点，再以原图比例绘制；复测 pinMultipleShots、pinPlacement、shotHintControls 三项通过，图像比例误差小于 0.001。与双击复制测试串行使用独立测试剪贴板。屏幕外合成窗口实测区域和长图两处按钮、中文提示、标注像素、两图并存、单独移动、双击拖动不关闭、单图关闭后释放内容、取消异步钉图、旧图隐藏恢复与剪贴板计数不变。
 - mkdir -p build/pin-preview 后运行 FLIT_PIN_PREVIEW="$PWD/build/pin-preview" swift test --filter pinMultipleShots 可生成 toolbar.png、pinned.png、long.png 与 together.png。多图预览由真实浮窗布局和图片在合成背景上重绘。未采集用户桌面。实际跨屏拖动、系统焦点切换、全屏空间、显示器热插拔和 ScreenCaptureKit 隐藏效果尚未实测。钉图不持久化，多张大图会按完整像素占用内存。
 - FLIT_PIN_PREVIEW="$PWD/build/pin-preview" FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 与 FLIT_TEST_TRASH=1 swift test -c release 均退出 0。swift build、Debug 92/92（25.600 秒）、Release 92/92（25.523 秒）、scripts/build-app.sh、输入和菜单设置等隔离冒烟通过。file 确认 arm64，codesign --verify --strict 退出 0。未推送、合并、发布或安装。
+
+## 2026-12-16 · Flit 0.2.8（15）联合发布验证
+
+- 从 origin/main 35aac42 顺序移植 452383b、f80d5fb 至 b6d3902 的五个截图提交、3da7946、ad09a4d 和 fa05476。仅进度追加冲突，保留两侧记录。补充截图规格、钉图历史断言及截图复制与主搜索联合冒烟。无新依赖。
+- 首次 swift build 期间编辑了 Launcher.swift，编译器检测输入变化退出 1。编辑结束后 swift build 退出 0。FLIT_TEST_TRASH=1 下 swift test 和 swift test -c release 均退出 0，分别 105/105（25.531 秒）和 105/105（25.558 秒）。含命令隐藏、17 项常规窗口命令、旧绑定注册、合成长图拼接、钉图拖动和双击关闭、多格式剪贴板与四类过滤。
+- FLIT_UNIVERSAL=0 scripts/build-app.sh、scripts/build-dmg.sh 退出 0。Debug 与打包应用 --smoke-test --check-history 退出 0，中文输入、命令隐藏及恢复、短码、菜单设置、独立粘贴板截图只记一次、筛选切回主搜索和再次打开历史通过。scripts/check-windows.sh build/Flit.app --direct 分别附加 --check-cycles 和 --check-min-width 均退出 0，测试窗口循环后恢复 540×412 和 831×400。
+- bash scripts/check-update.sh 退出 0，403/429、拒绝错误签名、404、故障回滚至 1.0.0、成功重启至 2.0.0 和独立偏好保留通过。临时同标识同签名 0.2.7 模拟包使用未改动的更新代码校验并暂存 0.2.8 成功，未替换本机安装。
+- Flit-0.2.8-arm64.dmg 的 SHA-256 为 187675c941c4d6c0238c8eb2dd3039761e1706582e4cc0a8454da08333f56243。hdiutil verify、校验文件、只读挂载、严格签名和包内容比对退出 0。org.yhen.flit，最低 macOS 14，单 arm64。与公开 0.2.7 签名叶证书相同，自签未公证。
+- 单屏，未验双屏热键和实体按键。按 README 在独立双屏测试机验证跨屏操作。未采集真实桌面、读取个人剪贴板或实装升级。后续发布后核对 Latest、旧版匿名发现及回下载。
