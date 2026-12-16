@@ -46,7 +46,23 @@ final class SelectionView: NSView {
   private var draft: Mark?
   private var windowMode = false
   private var exportID: UUID?
-  private var toolbar: NSHostingView<ShotToolbar>?
+  private var toolbar: NSView?
+  private var modes: NSSegmentedControl?
+  var scrolling: Bool { modes?.selectedSegment == 1 }
+  var review = false { didSet { needsDisplay = true } }
+
+  @objc private func changeShotMode() {
+    controller?.setScrolling(scrolling)
+  }
+
+  func setScrolling(_ enabled: Bool) {
+    reset()
+    modes?.selectedSegment = enabled ? 1 : 0
+  }
+
+  func startScroll() {
+    controller?.startScroll(self)
+  }
   private var scale: CGFloat { image.bounds.width / imageFrame.width }
 
   init(image: ShotImage, size: CGSize, windows: [CGRect], editing: Bool) {
@@ -69,6 +85,13 @@ final class SelectionView: NSView {
     if editing {
       selection = imageFrame
       showTools()
+    } else {
+      let control = NSSegmentedControl(labels: [Strings.regionShot, Strings.scrollShot],
+        trackingMode: .selectOne, target: self, action: #selector(changeShotMode))
+      control.selectedSegment = 0
+      control.frame = CGRect(x: bounds.midX - 112, y: bounds.maxY - 58, width: 224, height: 32)
+      addSubview(control)
+      modes = control
     }
   }
   required init?(coder: NSCoder) { nil }
@@ -102,7 +125,7 @@ final class SelectionView: NSView {
     ctx.restoreGState()
     if selection.isEmpty {
       let hint = NSAttributedString(
-        string: Strings.selectHint,
+        string: scrolling ? Strings.scrollHint : Strings.selectHint,
         attributes: [
           .font: NSFont.systemFont(ofSize: 14, weight: .medium), .foregroundColor: NSColor.white,
         ])
@@ -125,7 +148,7 @@ final class SelectionView: NSView {
     ctx.stroke(selection.insetBy(dx: -0.75, dy: -0.75), width: 1.5)
     let label =
       "\(Int(crop.width)) × \(Int(crop.height))"
-      + (toolbar == nil ? "" : "  ·  " + Strings.doubleCopy)
+      + (toolbar == nil || scrolling ? "" : "  ·  " + (review ? Strings.scrollReview : Strings.doubleCopy))
     let badge = NSAttributedString(
       string: label,
       attributes: [
@@ -148,6 +171,7 @@ final class SelectionView: NSView {
     state.palette = false
     toolbar?.removeFromSuperview()
     toolbar = nil
+    modes?.isHidden = false
     selection = .zero
     state.history = MarkHistory()
     draft = nil
@@ -157,6 +181,7 @@ final class SelectionView: NSView {
   }
 
   private func showTools() {
+    modes?.isHidden = true
     let host = NSHostingView(rootView: ShotToolbar(state: state))
     host.sizingOptions = []
     toolbar = host
@@ -166,7 +191,7 @@ final class SelectionView: NSView {
   }
   func positionTools() {
     let size = CGSize(
-      width: min(556, bounds.width - 16), height: state.tool == .text || state.palette ? 84 : 48)
+      width: min(scrolling ? 288 : 556, bounds.width - 16), height: state.tool == .text || state.palette ? 84 : 48)
     toolbar?.frame = ShotLayout.toolbar(size, selection: selection, bounds: bounds)
   }
 
@@ -189,9 +214,10 @@ final class SelectionView: NSView {
         windowMode = false
         showTools()
       } else {
+        modes?.isHidden = true
         start = p
       }
-    } else if selection.contains(p) {
+    } else if !scrolling && selection.contains(p) {
       if event.clickCount == 2 {
         export()
         return
@@ -246,6 +272,10 @@ final class SelectionView: NSView {
       return true
     }
     guard toolbar != nil else { return false }
+    if scrolling {
+      if event.keyCode == kVK_Return { startScroll() }
+      return true
+    }
     if event.keyCode == kVK_Return {
       export()
       return true
@@ -308,6 +338,19 @@ final class SelectionView: NSView {
 private struct ShotToolbar: View {
   @Bindable var state: DrawingState
   var body: some View {
+    if state.view?.scrolling == true {
+      HStack {
+        Button(Strings.scrollStart) { state.view?.startScroll() }.buttonStyle(.borderedProminent)
+        Button(Strings.selectAgain) { state.view?.reset() }
+        Button(Strings.cancel) { state.view?.controller?.finish() }
+      }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.background, in: RoundedRectangle(cornerRadius: 15))
+    } else {
+      markup
+    }
+  }
+
+  private var markup: some View {
     VStack(spacing: 5) {
       HStack(spacing: 3) {
         ForEach(MarkTool.allCases, id: \.self) { tool in
