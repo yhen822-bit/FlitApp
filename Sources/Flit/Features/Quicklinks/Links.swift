@@ -28,6 +28,7 @@ final class Links {
   private let writes: PendingWrites
   init(writes: PendingWrites = PendingWrites()) { self.writes = writes }
   private var store: Storage?
+  var editing: Bool { editor?.isVisible == true }
   private var editor: NSWindow?
   private(set) var busy = false
 

@@ -309,3 +309,14 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - build/Flit.app/Contents/MacOS/Flit --smoke-test --check-history 退出 0。索引 67 项，AX 与事件预检均为 true，独立剪贴板三次匹配约 578、505、528 ms，选择、预览、输入、设置和退出检查通过。未更改本机安装或权限，未读取私人剪贴板。
 - scripts/build-dmg.sh、shasum -a 256 -c、hdiutil verify、只读挂载与 codesign --verify --strict --all-architectures、cmp、Applications 链接及架构检查退出 0。Flit-0.2.3-arm64.dmg 的 SHA-256 为 3abac9a7b9ced4aa39d458bbf65b8f0cdebdcee5305fe72cb36bec0ad6e47b9a。org.yhen.flit，0.2.3（10），仅 arm64，最低 macOS 14.0，LSUIElement=true，本地自签名，未公证。
 - 发布后回下载比对两个资产并复核签名、版本与架构。27.2.1 真机权限刷新、系统提示和跨应用粘贴仍待 README 步骤验收，授权后仍可能需要退出重开。
+
+## 2026-12-16 · 0.2.4（11）应用内更新测试包
+
+- 基线 origin/main 与 v0.2.3 均为 c6ad39d。按用户要求单独实现，未发布、推送、改动本机安装、仓库可见性或系统授权。无新增依赖。假设采用下一补丁版本，自动检查默认开启，未保存凭据不联网。最低 macOS 14，限 arm64。
+- 已实现中文更新页、菜单栏检查、每日节流、最近尝试、正式版说明、下载进度、取消/推迟及重试。GitHub 细粒度令牌存钥匙串，后台禁交互，文本剪贴板跳过令牌前缀。官方接口与 Apple 签名文档见 README。
+- 已实现附件大小、文件名与 SHA-256 校验，映像只读挂载，严格签名验证并比对运行中应用、已安装包与新包的叶证书、Bundle ID、三段版本及 arm64。原目录暂存，编辑、截图、待写入时阻止安装。确认后旧进程正常退出，辅助进程再次验签并原子交换，启动失败或四秒内退出尝试换回。只读位置不提权。
+- 初次构建设置页标题有主线程隔离错误，改为非隔离常量。初次模拟程序使用自身 ID 初始化 suite 失败，改用随机 Bundle ID 的标准偏好。首次模拟成功升级时没有收到下载进度，改用显式 URLSessionDownloadTask 并增加进度断言。上述问题已复测通过。
+- FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 退出 0。swift build、swift test（65/65，25.247 秒，包含临时废纸篓往返）、scripts/build-app.sh（Release）、包结构和签名检查、build/Flit.app 的 --smoke-test 均退出 0。索引 67 个应用，中文输入和 Esc、紧凑模式、菜单、临时存储、设置、更新页入口与退出通过。
+- bash scripts/check-update.sh 退出 0。单独编译生产下载与安装代码，测试副本仅替换 API 地址，回环 HTTP 服务提供虚构发布与真实测试 DMG。404、临时签名拒绝、下载进度、故障版早退自动回到 1.0.0、正常重启至 2.0.0、两次偏好保留与暂存目录清理通过。使用独立测试应用，不接触私人凭据或历史。
+- scripts/build-dmg.sh、hdiutil verify、shasum -a 256 -c、只读挂载、codesign --verify --strict --all-architectures、二进制 cmp、架构与 Info.plist 检查均退出 0。build/Flit-0.2.4-arm64.dmg 对应 .sha256 为 a298c392c9709d5b68fd403ccd734b3b1e20f710a288cdd291aabb5f237f2798。签名证书与项目固定身份及本机用户应用目录中的 Flit 叶证书一致，org.yhen.flit、LSUIElement=true。
+- 待验证项目见 README「应用内更新」。未用真实私有凭据，未实测 GitHub CDN、钥匙串交互、另一台 Mac、macOS 14、Gatekeeper 和 TCC 跨版本保留，未对已安装应用执行升级。自签名未公证，不能保证系统免提示。签名轮换需手动迁移，四秒后的崩溃、强制终止、断电及用户数据迁移不在回滚范围内。下一步用专用只读令牌与更高正式版本在独立测试机验收。

@@ -5,6 +5,7 @@ import os
 @MainActor
 enum Flit {
   static func main() {
+    Installer.finishIfNeeded()
     let application = NSApplication.shared
     let delegate = AppDelegate()
     application.delegate = delegate
@@ -64,11 +65,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       withTitle: Strings.settings, action: #selector(statusSettings(_:)), keyEquivalent: ","
     )
     .target = self
+    let updateItem = menu.addItem(
+      withTitle: Updates.checkTitle, action: #selector(checkUpdates), keyEquivalent: "")
+    updateItem.target = self
+    state.updates.announce = { [weak updateItem] available in
+      updateItem?.title = available ? "发现新版本…" : Updates.checkTitle
+    }
+    state.updates.canRestart = { [weak self] in
+      guard let self else { return false }
+      return self.state.writes.isEmpty && !self.state.links.editing && !self.state.links.busy
+        && !self.state.shots.capturing && !self.launcher.visible && NSApp.modalWindow == nil
+        && self.settingsWindow?.attachedSheet == nil && self.settingsWindow?.isVisible == true
+        && self.state.settingsPage == .updates
+    }
+    if Preferences.testSuite == nil {
+      Task {
+        while !Task.isCancelled {
+          self.state.updates.tick()
+          try await Task.sleep(for: .seconds(3600))
+        }
+      }
+      if CommandLine.arguments.contains("--update-failed") {
+        state.updates.status = "更新未成功，已恢复旧版。请重新检查更新。"
+        state.settingsPage = .updates
+        settings()
+      }
+    }
     menu.addItem(.separator())
     menu.addItem(
       withTitle: Strings.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     for (entry, icon) in zip(
-      menu.items, ["magnifyingglass", "clipboard", "viewfinder", "gearshape", "", "power"])
+      menu.items,
+      [
+        "magnifyingglass", "clipboard", "viewfinder", "gearshape", "arrow.triangle.2.circlepath",
+        "", "power",
+      ])
     where !icon.isEmpty {
       entry.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
     }
@@ -144,6 +175,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
           }
           settings()
           precondition(settingsWindow?.isVisible == true)
+          checkUpdates()
+          precondition(state.settingsPage == .updates && !state.updates.busy)
+          try await Task.sleep(for: .milliseconds(300))
+          state.settingsPage = .general
           if CommandLine.arguments.contains("--render-test") {
             try await launcher.renderTest(settingsWindow: settingsWindow!)
           }
@@ -173,6 +208,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var inspectionFolder: URL?
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if let update = state.updates.task {
+      update.cancel()
+      Task {
+        await update.value
+        await state.writes.finish()
+        sender.reply(toApplicationShouldTerminate: true)
+      }
+      return .terminateLater
+    }
     guard !state.writes.isEmpty else { return .terminateNow }
     Task {
       await state.writes.finish()
@@ -211,6 +255,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         keyEquivalent: key)
     }
     NSApp.mainMenu = main
+  }
+
+  @objc func checkUpdates() {
+    guard settingsWindow?.attachedSheet == nil else { return }
+    state.settingsPage = .updates
+    settings()
+    state.updates.check()
   }
 
   @objc func toggleLauncher() { launcher.toggle() }

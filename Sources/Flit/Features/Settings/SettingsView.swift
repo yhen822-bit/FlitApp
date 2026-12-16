@@ -3,6 +3,7 @@ import SwiftUI
 
 @MainActor @Observable
 final class AppState {
+  let updates = Updates()
   var settingsPage = SettingsPage.general
   var storage: Storage?
   var storageFailed = false
@@ -19,10 +20,11 @@ final class AppState {
 }
 
 enum SettingsPage: CaseIterable, Identifiable {
-  case general, launcher, apps, clipboard, capture, links, windows
+  case general, updates, launcher, apps, clipboard, capture, links, windows
   var id: Self { self }
   var label: (name: String, symbol: String, tint: Color) {
     switch self {
+    case .updates: (Updates.title, "arrow.triangle.2.circlepath", .blue)
     case .general: (Strings.general, "gearshape.fill", .gray)
     case .apps: (Strings.apps, "square.grid.2x2.fill", .blue)
     case .clipboard: (Strings.clips, "clipboard.fill", .teal)
@@ -53,6 +55,7 @@ struct SettingsView: View {
           .padding(.horizontal, 23).padding(.top, 18).padding(.bottom, 4)
         Group {
           switch state.settingsPage {
+          case .updates: UpdateSettings(model: state.updates)
           case .general: general
           case .clipboard: ClipboardSettings(model: state.clipboard, keys: state.keys)
           case .links: LinkSettings(state: state)

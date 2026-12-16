@@ -15,7 +15,7 @@ enum Board {
       let items = board.pasteboardItems,
       items.allSatisfy({ blocked.isDisjoint(with: $0.types.map(\.rawValue)) }),
       let value = items.first?.string(forType: .string) ?? items.first?.string(forType: .URL),
-      !value.isEmpty, board.changeCount == expected
+      !value.isEmpty, !value.contains("github_pat_"), board.changeCount == expected
     else { return nil }
     return value
   }
@@ -31,6 +31,7 @@ enum Board {
     scan: for item in items {
       var values: [String: Data] = [:]
       if let text = item.string(forType: .string) ?? item.string(forType: .URL) {
+        guard !text.contains("github_pat_") else { return nil }
         strings.append(text)
         if total > limit { break scan }
       }

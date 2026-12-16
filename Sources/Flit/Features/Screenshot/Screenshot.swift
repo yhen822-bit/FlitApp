@@ -41,6 +41,7 @@ private final class CapturePanel: NSPanel {
 @MainActor
 final class ScreenshotController: NSObject {
   private var panels: [CapturePanel] = []
+  var capturing: Bool { selecting || !panels.isEmpty }
   private var selecting = false
 
   static func copy(_ data: Data) throws {
