@@ -512,3 +512,10 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - swift build -c release、FLIT_UNIVERSAL=0 scripts/build-app.sh、FLIT_TEST_TRASH=1 swift test -c release 退出 0，Release 113/113（25.518 秒）。正式包 --smoke-test --system-only --check-history 退出 0，三条命中、选择和截图历史、设置与退出通过。bash scripts/check-update.sh 最终退出 0，403/429、签名拒绝、缺包、等待时取消和关闭选项、篡改后拒绝、早退回滚至 1.0.0、手动无二次确认和自动忙转闲升级至 2.0.0、每次一个 DMG 请求、偏好保留和暂存清理通过。
 - scripts/build-dmg.sh、hdiutil verify、shasum、只读挂载、严格签名、包目录比对、版本和架构核对退出 0。仅 arm64，最低 macOS 14，叶证书和公开 0.2.10 逐字节一致，自签未公证。Flit-0.2.11-arm64.dmg SHA-256 为 bd35465a444a7ac50983f86e3232aca6164bee3b73f3ee9a3df5bdda9ea5cdac。
 - 单屏 macOS 26.7.4，未实测 macOS 14–15、双屏、真实用户安装升级、跨应用焦点及系统授权变化。未修改用户安装、数据或权限。发布后核验主线、标签、Latest、旧版匿名发现与附件回下载。
+
+## 2026-12-17 · 剪贴板历史侧边图片预览
+
+- 从 origin/main 6c047fa 独立开发。AppKit 非激活子面板拒绝焦点、忽略鼠标，使用系统实色背景与等比图片。按当前屏幕可用区选右侧或左侧，放不下时保留 ⌘Y。键盘和 250 ms 悬停分离，按键后屏蔽静止指针。沿用已入库图片和 6400 万像素限制，后台串行降采样到最长 640 像素，取消过期请求，不增加磁盘缓存或依赖。
+- 首次 swift build 与新增源文件重叠，退出 1，完成编辑后重跑退出 0。两项专项测试和 FLIT_TEST_TRASH=1 swift test 退出 0，114/114。覆盖负坐标副屏、两侧边界、可用区高度、坏图和等比降采样。FLIT_UNIVERSAL=0 scripts/build-app.sh 退出 0，签名检查通过。
+- 首次隔离冒烟在三条文本命中后退出 1，原因未确定。其他更新夹具结束后 Debug 与 build/Flit.app 运行 --smoke-test --system-only --check-history 均退出 0。使用独立偏好、临时存储与专用粘贴板，合成图验证延迟悬停、移开恢复、快速 ↑↓、静止指针、搜索焦点、面板尺寸、⌘Y、回车写入目标和关闭。随后扩展 Debug 冒烟检查深色、文本过滤、删除，重跑退出 0。设置 FLIT_MODE_PREVIEW 为已有输出目录可复现，检查 build/preview 下 portrait.png、landscape.png、dark.png，四边与圆形完整。
+- 单屏 macOS 26，悬停通过直接调用处理器模拟。物理双屏、实际鼠标跟踪、系统减少透明度切换、跨应用粘贴及 macOS 14 未实测，复查见 README。按串行发布约定，待事项 27 完成后整合最新主线并进行发行验收。

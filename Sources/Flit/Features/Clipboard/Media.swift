@@ -69,7 +69,7 @@ enum Media {
     return "\(w) × \(h)"
   }
 
-  static func png(_ data: Data, maxSize: Int? = nil) throws -> Data {
+  static func decode(_ data: Data, maxSize: Int?) throws -> CGImage {
     guard dimensions(data) != nil, let source = CGImageSourceCreateWithData(data as CFData, nil) else {
       throw HistoryError.removed
     }
@@ -79,14 +79,20 @@ enum Media {
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceCreateThumbnailWithTransform: true,
         kCGImageSourceThumbnailMaxPixelSize: maxSize,
+        kCGImageSourceShouldCacheImmediately: true,
       ]
       image = CGImageSourceCreateThumbnailAtIndex(source, 0, opts as CFDictionary)
     } else {
       image = CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
+    guard let image else { throw HistoryError.removed }
+    return image
+  }
+
+  static func png(_ data: Data, maxSize: Int? = nil) throws -> Data {
+    let image = try decode(data, maxSize: maxSize)
     let result = NSMutableData()
-    guard let image,
-      let out = CGImageDestinationCreateWithData(result, UTType.png.identifier as CFString, 1, nil)
+    guard let out = CGImageDestinationCreateWithData(result, UTType.png.identifier as CFString, 1, nil)
     else {
       throw HistoryError.removed
     }

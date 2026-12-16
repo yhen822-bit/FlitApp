@@ -69,6 +69,7 @@ final class Results {
     if preview != nil { preview = entries.first { $0.id == current?.id } }
     return kept != nil
   }
+  var hoverImage: ((String, Bool) -> Void)?
   var closePreview: (() -> Void)?
   var preview: Clip?
   var storage: Storage?
@@ -321,7 +322,9 @@ struct ResultsView: View {
     }.padding(.horizontal, 12).frame(height: PanelMetrics.row - 2)
       .background(ChoiceSurface(selected: selected, hovered: hovering == index))
       .padding(.vertical, 1).contentShape(Rectangle())
-      .onHover { inside in
+      .onContinuousHover { phase in
+        let inside = phase != .ended
+        if item.clipImage { model.hoverImage?(item.id, inside) }
         if inside { hovering = index } else if hovering == index { hovering = nil }
       }
       .onTapGesture { model.activate(item, at: index) }

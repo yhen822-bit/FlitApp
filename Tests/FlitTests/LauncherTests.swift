@@ -343,3 +343,23 @@ import Testing
     #expect(surface.tintOpacity(dark: dark, increasedContrast: true) >= 0.85)
   }
 }
+
+@MainActor @Test func sidePreviewPlacement() {
+  let secondary = CGRect(x: -1600, y: -900, width: 1600, height: 860)
+  let list = CGRect(x: -1140, y: -700, width: 680, height: 520)
+  #expect(SidePreview.frame(beside: list, in: secondary)
+    == CGRect(x: -448, y: -420, width: 320, height: 240))
+  #expect(SidePreview.frame(beside: list.offsetBy(dx: 400, dy: 0), in: secondary)
+    == CGRect(x: -1072, y: -420, width: 320, height: 240))
+  #expect(SidePreview.frame(beside: list, in: secondary.insetBy(dx: 130, dy: 0)) == nil)
+  #expect(SidePreview.frame(beside: list, in: secondary.insetBy(dx: 0, dy: 320)) == nil)
+}
+
+@Test func boundedSideImage() throws {
+  let bitmap = try ShotImage.bitmap(2048, 512)
+  let cg = try #require(bitmap.makeImage())
+  let bytes = try #require(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]))
+  let small = try Media.decode(bytes, maxSize: 640)
+  #expect(small.width == 640 && small.height == 160)
+  #expect(throws: HistoryError.self) { try Media.decode(Data(), maxSize: 640) }
+}

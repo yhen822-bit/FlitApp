@@ -28,6 +28,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   let windowActions = WindowActions()
   let results = Results()
   let search = NSTextField()
+  private let side = SidePreview()
   private let panel = SearchPanel(
     contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless],
     backing: .buffered, defer: false)
@@ -98,6 +99,9 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     backdrop.addSubview(search)
     list.sizingOptions = []
     backdrop.addSubview(list)
+    results.hoverImage = { [weak self] id, inside in
+      self?.side.hover(id, inside: inside, at: NSEvent.mouseLocation)
+    }
     results.closePreview = { [weak self] in
       self?.results.preview = nil
       self?.layout()
@@ -205,6 +209,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   private var parameters: ParameterSession?
 
   func hide() {
+    side.clear()
     parameters = nil
     results.history = false
     results.targetTitle = ""
@@ -225,6 +230,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   func beginCapture() {
     guard visible else { return }
     generation += 1
+    side.clear()
     panel.captureActive = true
     restoreKey = panel.isKeyWindow
     pendingEnter = false
@@ -237,7 +243,21 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     restoreKey = false
   }
 
+  func windowDidBecomeKey(_ notification: Notification) { refreshSide() }
+  func windowDidChangeScreen(_ notification: Notification) { refreshSide() }
+
+  private func refreshSide() {
+    guard panel.isKeyWindow, !panel.captureActive, results.showsFilters,
+      results.preview == nil, searchTask == nil, let store = results.storage,
+      let screen = panel.screen,
+      let frame = SidePreview.frame(beside: panel.frame, in: screen.visibleFrame)
+    else { side.clear(); return }
+    let row = results.current
+    side.select(row?.clipImage == true ? row?.id : nil, parent: panel, frame: frame, store: store)
+  }
+
   func windowDidResignKey(_ notification: Notification) {
+    side.clear()
     guard !panel.captureActive else { return }
     let token = generation
     Task { [weak self] in
@@ -373,6 +393,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     search.frame = CGRect(x: 56, y: center - 15, width: width - 126, height: 30)
     magnifier.frame = CGRect(x: 20, y: center - 13, width: 26, height: 26)
     settingsButton.frame = CGRect(x: width - 54, y: center - 18, width: 36, height: 36)
+    refreshSide()
     list.frame = CGRect(x: 0, y: 0, width: width, height: max(0, height - header))
   }
 
@@ -487,6 +508,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         event.keyCode == kVK_UpArrow ? -1 : 1,
         groups: results.rows.map(\.group), jump: command)
       if results.preview != nil { results.preview = selectedClip() }
+      if results.history { refreshSide() }
     case kVK_Return, kVK_ANSI_KeypadEnter: execute(results.selection.index)
     case kVK_ANSI_K where command: actions()
     case kVK_ANSI_Comma where command:
@@ -779,6 +801,7 @@ extension Launcher {
   }
 
   private func updateHistory(_ query: String, restoring index: Int, keeping id: String?) {
+    side.clear()
     let model = state.clipboard
     results.message = model.message ?? (model.config.paused ? Strings.pause : nil)
     if results.actionMode, let clip = selectedClip() {
@@ -885,6 +908,7 @@ extension Launcher {
       previousIndex = results.selection.index
     }
     if action == .rename {
+      side.clear()
       renaming = clip
       search.placeholderString = Strings.rename
       search.stringValue = clip.name
@@ -1002,6 +1026,110 @@ extension Launcher {
     hide()
   }
 
+  private func checkSidePreview(_ board: NSPasteboard, togglePreview: NSEvent) async throws {
+    guard board !== NSPasteboard.general else { throw HistoryError.removed }
+    func send(_ code: Int) throws {
+      let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+        context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+        keyCode: UInt16(code))!
+      guard handle(key) else { throw HistoryError.removed }
+    }
+    var samples: [Data] = []
+    for (w, h) in [(1200, 600), (480, 960)] {
+      let context = try ShotImage.bitmap(w, h)
+      context.setFillColor(red: 0.12, green: w > h ? 0.55 : 0.25, blue: 0.85, alpha: 1)
+      let rect = CGRect(x: 0, y: 0, width: w, height: h)
+      context.fill(rect)
+      context.setStrokeColor(gray: 1, alpha: 1)
+      context.stroke(rect.insetBy(dx: 16, dy: 16), width: 10)
+      context.setFillColor(red: 1, green: 0.74, blue: 0.14, alpha: 1)
+      context.fillEllipse(in: CGRect(x: rect.midX - 160, y: rect.midY - 160, width: 320, height: 320))
+      guard let cg = context.makeImage(),
+        let data = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])
+      else { throw HistoryError.removed }
+      samples.append(data)
+      try ScreenshotController.copy(data)
+      try await Task.sleep(for: .milliseconds(500))
+    }
+    results.filterChanged?(.image)
+    try await Task.sleep(for: .milliseconds(350))
+    guard results.rows.count == 3 else { throw HistoryError.removed }
+    guard let screen = panel.screen,
+      SidePreview.frame(beside: panel.frame, in: screen.visibleFrame) != nil
+    else {
+      guard side.displayed == nil, handle(togglePreview), results.preview != nil,
+        handle(togglePreview) else { throw HistoryError.removed }
+      print("PASS: narrow screen fallback to Command-Y")
+      return
+    }
+    var frame = panel.frame
+    let first = results.rows[0].id
+    let second = results.rows[1].id
+    let point = CGPoint(x: -50000, y: -50000)
+    func verify(_ id: String, name: String) throws {
+      guard side.displayed == id, panel.frame == frame, panel.isKeyWindow,
+        search.currentEditor() != nil, results.current?.id == first,
+        let child = panel.childWindows?.first(where: { $0.frame.width == 320 }),
+        child.isVisible, !child.canBecomeKey, child.ignoresMouseEvents,
+        let view = child.contentView else { throw HistoryError.removed }
+      if let dir = ProcessInfo.processInfo.environment["FLIT_MODE_PREVIEW"],
+        let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])?.write(
+          to: URL(fileURLWithPath: dir).appending(path: name + ".png"))
+      }
+    }
+    try verify(first, name: "portrait")
+    let appearance = panel.appearance
+    panel.appearance = NSAppearance(named: .darkAqua)
+    refreshSide()
+    try await Task.sleep(for: .milliseconds(150))
+    try verify(first, name: "dark")
+    panel.appearance = appearance
+    refreshSide()
+    side.hover(second, inside: true, at: point)
+    try await Task.sleep(for: .milliseconds(100))
+    guard side.displayed == first else { throw HistoryError.removed }
+    try await Task.sleep(for: .milliseconds(400))
+    try verify(second, name: "landscape")
+    side.hover(second, inside: false, at: point)
+    try await Task.sleep(for: .milliseconds(200))
+    try verify(first, name: "restored")
+    side.hover(second, inside: true, at: point)
+    for _ in 0..<6 { try send(kVK_DownArrow); try send(kVK_UpArrow) }
+    side.hover(second, inside: true, at: NSEvent.mouseLocation)
+    try await Task.sleep(for: .milliseconds(450))
+    try verify(first, name: "keyboard")
+    guard handle(togglePreview), results.preview?.id == first, side.displayed == nil,
+      handle(togglePreview) else { throw HistoryError.removed }
+    side.hover(second, inside: true, at: point)
+    results.filterChanged?(.text)
+    try await Task.sleep(for: .milliseconds(400))
+    guard side.displayed == nil, results.current?.clipImage == false else { throw HistoryError.removed }
+    results.filterChanged?(.image)
+    try await Task.sleep(for: .milliseconds(300))
+    try send(kVK_DownArrow)
+    try send(kVK_DownArrow)
+    guard let last = selectedClip(), last.id != first, last.id != second else { throw HistoryError.removed }
+    await state.clipboard.mutate(.delete, clip: last)
+    try await Task.sleep(for: .milliseconds(300))
+    frame = panel.frame
+    guard results.rows.count == 2, side.displayed == second else { throw HistoryError.removed }
+    try send(kVK_UpArrow)
+    try await Task.sleep(for: .milliseconds(250))
+    guard side.displayed == first else { throw HistoryError.removed }
+    side.hover(second, inside: true, at: point)
+    try await Task.sleep(for: .milliseconds(500))
+    try verify(second, name: "before-return")
+    board.clearContents()
+    try send(kVK_Return)
+    try await Task.sleep(for: .milliseconds(300))
+    guard !visible, side.displayed == nil, board.data(forType: .png) == samples.last
+    else { throw HistoryError.removed }
+    print("PASS: side preview, hover delay, keyboard priority, focus, Command-Y and Return target")
+  }
+
   func checkHistorySelection(_ board: NSPasteboard) async throws {
     showHistory()
     defer { hide() }
@@ -1046,6 +1174,7 @@ extension Launcher {
     else { throw HistoryError.removed }
     showHistory()
     guard results.showsFilters, results.filter == .all else { throw HistoryError.removed }
+    try await checkSidePreview(board, togglePreview: key)
     print("PASS: copied screenshot recorded once, history filters isolated from launcher")
   }
 
