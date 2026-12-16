@@ -594,11 +594,11 @@ extension Launcher {
     update()
     execute(0)
     precondition(pendingEnter)
-    state.commands.setVisible(false, for: WindowCommand.left.row)
+    state.commands.setVisible(false, for: .windows)
     precondition(!pendingEnter && results.rows.isEmpty)
     for _ in 0..<100 where searchTask != nil { try? await Task.sleep(for: .milliseconds(10)) }
-    precondition(visible && searchTask == nil && !results.rows.contains { $0.id == WindowCommand.left.id })
-    state.commands.setVisible(true, for: WindowCommand.left.row)
+    precondition(visible && searchTask == nil && !results.rows.contains { $0.windowCommand != nil })
+    state.commands.setVisible(true, for: .windows)
     for _ in 0..<100 where searchTask != nil { try? await Task.sleep(for: .milliseconds(10)) }
     precondition(results.rows.contains { $0.id == WindowCommand.left.id })
     hide()

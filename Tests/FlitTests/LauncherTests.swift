@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 
 @testable import Flit
@@ -204,15 +205,15 @@ import Testing
   #expect(Set(ids).count == ids.count)
   var changes = 0
   commands.changed = { changes += 1 }
-  for row in LauncherCommands.all {
-    commands.setVisible(false, for: row)
-    commands.setVisible(false, for: row)
+  for feature in LauncherFeature.allCases {
+    commands.setVisible(false, for: feature)
+    commands.setVisible(false, for: feature)
     let restored = LauncherCommands(defaults: defaults)
-    #expect(restored.visible.map(\.id) == ids.filter { $0 != row.id })
-    commands.setVisible(true, for: row)
+    #expect(restored.visible.map(\.id) == ids.filter { !feature.rows.map(\.id).contains($0) })
+    commands.setVisible(true, for: feature)
     #expect(LauncherCommands(defaults: defaults).visible.map(\.id) == ids)
   }
-  #expect(changes == 2 * ids.count)
+  #expect(changes == 2 * LauncherFeature.allCases.count)
   #expect(defaults.bool(forKey: "compact"))
 }
 
@@ -229,10 +230,88 @@ import Testing
     Fuzzy.search([app, link] + commands.visible, query: "left half").map(\.id)
   }
   #expect(matches().contains(WindowCommand.left.id))
-  for row in LauncherCommands.all { commands.setVisible(false, for: row) }
+  for feature in LauncherFeature.allCases { commands.setVisible(false, for: feature) }
   #expect(LauncherCommands(defaults: defaults).visible.isEmpty)
   #expect(matches() == [app.id, link.id])
-  commands.setVisible(true, for: WindowCommand.left.row)
+  commands.setVisible(true, for: .windows)
   #expect(matches() == [app.id, link.id, WindowCommand.left.id])
   #expect(Fuzzy.search(commands.visible, query: "左半屏").first?.id == WindowCommand.left.id)
+}
+
+@Test @MainActor func launcherLegacyFeatureVisibility() throws {
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let legacy = ["window.left", "window.thirdMiddle", "capture", "unknown"]
+  defaults.set(legacy, forKey: "hiddenLauncherCommands")
+  let commands = LauncherCommands(defaults: defaults)
+  #expect(commands.visibility(.windows) == .mixed)
+  #expect(commands.visibility(.capture) == .hidden)
+  #expect(!commands.isVisible(WindowCommand.left.row))
+  #expect(commands.isVisible(WindowCommand.right.row))
+  commands.setVisible(false, for: .links)
+  #expect(LauncherCommands(defaults: defaults).visibility(.windows) == .mixed)
+  commands.setVisible(false, for: .windows)
+  let restored = LauncherCommands(defaults: defaults)
+  #expect(restored.visibility(.windows) == .hidden)
+  #expect(restored.visible.allSatisfy { $0.windowCommand == nil })
+  restored.setVisible(true, for: .windows)
+  let shown = LauncherCommands(defaults: defaults)
+  #expect(shown.visible.compactMap(\.windowCommand) == WindowCommand.allCases)
+  #expect(shown.visibility(.links) == .hidden)
+  #expect(shown.visibility(.capture) == .hidden)
+  #expect(defaults.stringArray(forKey: "hiddenLauncherCommands") == legacy)
+}
+
+@Test @MainActor func launcherGroupPreview() async throws {
+  guard let path = ProcessInfo.processInfo.environment["FLIT_GROUP_PREVIEW"] else { return }
+  try #require(Preferences.testSuite != nil)
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  defaults.set(["window.left", "capture"], forKey: "hiddenLauncherCommands")
+  let commands = LauncherCommands(defaults: defaults)
+  let bounds = CGRect(x: 0, y: 0, width: 590, height: 360)
+  let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  defer { window.close() }
+  let view = NSHostingView(rootView: Form {
+    LauncherVisibilitySection(commands: commands)
+  }.formStyle(.grouped))
+  window.contentView = view
+  view.frame = bounds
+  try await Task.sleep(for: .milliseconds(300))
+  view.layoutSubtreeIfNeeded()
+  let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+  view.cacheDisplay(in: view.bounds, to: rep)
+  let data = try #require(rep.representation(using: .png, properties: [:]))
+  try data.write(to: URL(fileURLWithPath: path))
+}
+
+@Test @MainActor func launcherHiddenGroupMigration() throws {
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  defaults.set(WindowCommand.allCases.map(\.id), forKey: "hiddenLauncherCommands")
+  let migrated = LauncherCommands(defaults: defaults)
+  #expect(migrated.visibility(.windows) == .hidden)
+  // Simulate a catalog with commands absent from the old preference list.
+  defaults.removeObject(forKey: "hiddenLauncherCommands")
+  let restored = LauncherCommands(defaults: defaults)
+  #expect(restored.visibility(.windows) == .hidden)
+  #expect(restored.visible.map(\.id) == ["settings", "create", "history", "capture"])
+  restored.setVisible(true, for: .windows)
+  #expect(LauncherCommands(defaults: defaults).visibility(.windows) == .shown)
+}
+
+@Test @MainActor func launcherStaleRowActivation() {
+  let model = Results()
+  var executions: [Int] = []
+  model.execute = { executions.append($0) }
+  model.rows = [.capture]
+  model.activate(.settings, at: 0)
+  model.activate(WindowCommand.left.row, at: 1)
+  #expect(executions.isEmpty)
+  model.activate(.capture, at: 0)
+  #expect(executions == [0])
 }

@@ -74,6 +74,11 @@ final class Results {
   var storage: Storage?
   var message: String?
   var execute: ((Int) -> Void)?
+  func activate(_ item: ResultRow, at index: Int) {
+    guard rows.indices.contains(index), rows[index].id == item.id else { return }
+    execute?(index)
+  }
+
   var actions: (() -> Void)?
   var current: ResultRow? {
     rows.indices.contains(selection.index) ? rows[selection.index] : nil
@@ -322,10 +327,10 @@ struct ResultsView: View {
       .onHover { inside in
         if inside { hovering = index } else if hovering == index { hovering = nil }
       }
-      .onTapGesture { model.execute?(index) }
+      .onTapGesture { model.activate(item, at: index) }
       .accessibilityElement(children: .combine)
       .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-      .accessibilityAction { model.execute?(index) }
+      .accessibilityAction { model.activate(item, at: index) }
   }
 }
 
@@ -356,35 +361,76 @@ private struct WindowGlyph: View {
   }
 }
 
+enum LauncherFeature: String, CaseIterable {
+  case settings, links, clipboard, capture, windows
+
+  var title: String {
+    switch self {
+    case .settings: Strings.settingsTitle
+    case .links: Strings.linkCommands
+    case .clipboard: Strings.clips
+    case .capture: Strings.capture
+    case .windows: Strings.window
+    }
+  }
+
+  var rows: [ResultRow] {
+    switch self {
+    case .settings: [.settings]
+    case .links: [.create]
+    case .clipboard: [.history]
+    case .capture: [.capture]
+    case .windows: WindowCommand.allCases.map(\.row)
+    }
+  }
+}
+
 @MainActor @Observable
 final class LauncherCommands {
-  static let all: [ResultRow] =
-    [.settings, .create, .history, .capture] + WindowCommand.allCases.map(\.row)
+  enum Visibility { case shown, hidden, mixed }
 
-  private static let key = "hiddenLauncherCommands"
+  private static let key = "launcherFeatureVisibility"
   private let defaults: UserDefaults
-  private var hidden: Set<String>
+  private let legacyHidden: Set<String>
+  private var overrides: [String: Bool]
   var changed: (() -> Void)?
 
   init(defaults: UserDefaults = Preferences.current) {
     self.defaults = defaults
-    hidden = Set(defaults.stringArray(forKey: Self.key) ?? [])
+    let hidden = Set(defaults.stringArray(forKey: "hiddenLauncherCommands") ?? [])
+    legacyHidden = hidden
+    var choices = defaults.dictionary(forKey: Self.key) as? [String: Bool] ?? [:]
+    // Remember fully hidden groups even if a later version adds more commands.
+    for feature in LauncherFeature.allCases where choices[feature.rawValue] == nil {
+      if !feature.rows.isEmpty && feature.rows.allSatisfy({ hidden.contains($0.id) }) {
+        choices[feature.rawValue] = false
+      }
+    }
+    overrides = choices
+    if !choices.isEmpty { defaults.set(choices, forKey: Self.key) }
   }
 
-  var visible: [ResultRow] { Self.all.filter { isVisible($0) } }
+  private func visibleRows(_ feature: LauncherFeature) -> [ResultRow] {
+    if let enabled = overrides[feature.rawValue] { return enabled ? feature.rows : [] }
+    return feature.rows.filter { !legacyHidden.contains($0.id) }
+  }
+
+  var visible: [ResultRow] { LauncherFeature.allCases.flatMap { visibleRows($0) } }
 
   func isVisible(_ row: ResultRow) -> Bool {
-    row.group != Strings.commands || !hidden.contains(row.id)
+    row.group != Strings.commands || visible.contains { $0.id == row.id }
   }
 
-  func setVisible(_ visible: Bool, for row: ResultRow) {
-    guard row.group == Strings.commands, visible != isVisible(row) else { return }
-    if visible {
-      hidden.remove(row.id)
-    } else {
-      hidden.insert(row.id)
-    }
-    defaults.set(hidden.sorted(), forKey: Self.key)
+  func visibility(_ feature: LauncherFeature) -> Visibility {
+    let count = visibleRows(feature).count
+    if count == 0 { return .hidden }
+    return count == feature.rows.count ? .shown : .mixed
+  }
+
+  func setVisible(_ visible: Bool, for feature: LauncherFeature) {
+    guard visibility(feature) != (visible ? .shown : .hidden) else { return }
+    overrides[feature.rawValue] = visible
+    defaults.set(overrides, forKey: Self.key)
     changed?()
   }
 }

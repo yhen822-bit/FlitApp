@@ -472,3 +472,14 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 未采集真实桌面或个人剪贴板。待在独立授权测试机用实体快捷键验证双屏、刘海、真实 ScreenCaptureKit 导出和滚轮事件。打开启动器选中非首项并钉两张图，快捷键截图框选三者，确认无浮层入图；取消或完成后核对查询、焦点和位置。再分别测试启动器命令主动收起、钉图遮挡滚动边缘、滚动中切走焦点及正常停止预览。
 - 最终 swift build、FLIT_TEST_TRASH=1 swift test 均退出 0，Debug 105/105（25.738 秒）。FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict、file、plutil 退出 0，arm64、LSUIElement 为 true。打包应用 --smoke-test --check-history 与另一轮窗口测试并行时，完成历史选中刷新后退出 1，未定位具体原因。清理临时数据后用独立 TMPDIR 串行复测退出 0，确认焦点交接、查询、选中项、窗口位置、主动关闭、历史和菜单。两次冒烟失败均未修改原有断言。
 - FLIT_TEST_TRASH=1 swift test -c release 退出 0，Release 105/105（25.494 秒）。验证后移除本工作区生成的测试 app，保留 build/coexist 合成预览及 SwiftPM 构建缓存。未安装、推送、合并或发布。
+
+## 2026-12-16 · 启动器按功能显示内置命令
+
+- 基于 1a785e5。保留原命令排序，按 Flit 设置、快捷链接管理、剪贴板、截图、窗口管理划分。每组一个开关，快捷链接管理只管新建命令。未改快捷键、菜单和应用或链接数据。无新依赖。
+- launcherFeatureVisibility 保存整组选择，按功能生成命令列表，新命令随组显示。未切换时沿用 hiddenLauncherCommands，整组隐藏自动迁移。部分显示时开关为开，提示关闭后整组隐藏，再开整组显示。旧键原样保留，旧版本不会读取新选择。
+- 沿用可见性变更时的搜索失效、清空结果、撤销待执行回车和退出失效操作菜单逻辑。点击或辅助功能触发时额外核对行号对应的结果 ID，避免误执行替换行。
+- swift build 退出 0。首次 swift test 编译时补充旧行回归，编译器报告 LauncherTests.swift 输入变更，退出 1。完成修改后 swift build 复测退出 0。
+- mkdir -p build 后运行 FLIT_GROUP_PREVIEW="$PWD/build/launcher-groups.png" swift test --filter launcherGroupPreview。已检查合成视图，五组、截图关闭、窗口管理部分显示与说明均完整。离屏窗口开关为非活跃灰色。未采集真实桌面或个人剪贴板。
+- FLIT_TEST_TRASH=1 下 swift test（同时设置 FLIT_GROUP_PREVIEW）及 swift test -c release 退出 0，分别 109/109（25.560 秒）、109/109（25.456 秒）。覆盖旧版混合与整组隐藏迁移、持久化、搜索同名应用和链接、旧行点击及快捷键注册。
+- FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict build/Flit.app 退出 0，file 确认 arm64，LSUIElement 为 true。build/Flit.app/Contents/MacOS/Flit --smoke-test --check-history 两次均通过空查询、命令操作菜单、待执行回车取消和恢复搜索。首次在三次合成剪贴板匹配后、历史选择检查通过前退出 1，未输出具体错误。相同命令复测退出 0，历史选择、截图记录、筛选隔离、菜单设置及退出均通过。偶发失败原因未确认，后续关注历史刷新时序。清理失败冒烟的临时库和测试偏好及本次打包的应用副本。
+- 未人工验证实体全局快捷键、在用安装升级与实际点击设置开关。可按 README 用独立测试账号复核。未安装、推送、合并或发布。

@@ -218,19 +218,7 @@ struct SettingsView: View {
       } header: {
         SectionTitle(text: Strings.launcherSection, symbol: "magnifyingglass")
       }
-      Section {
-        ForEach(LauncherCommands.all) { command in
-          Toggle(command.title, isOn: Binding(
-            get: { state.commands.isVisible(command) },
-            set: { state.commands.setVisible($0, for: command) }
-          ))
-          .toggleStyle(.switch)
-        }
-      } header: {
-        SectionTitle(text: Strings.showInLauncher, symbol: "command")
-      } footer: {
-        Text(Strings.commandVisibilityHint)
-      }
+      LauncherVisibilitySection(commands: state.commands)
     }.formStyle(.grouped)
   }
 
@@ -341,6 +329,32 @@ private struct WidthEditor: View {
         }.disabled(stored == fallback.stored && draft == nil)
       }.controlSize(.small)
       if parsed == nil { Text(Strings.widthError).font(.caption).foregroundStyle(.red) }
+    }
+  }
+}
+
+struct LauncherVisibilitySection: View {
+  let commands: LauncherCommands
+
+  var body: some View {
+    Section {
+      ForEach(LauncherFeature.allCases, id: \.self) { feature in
+        Toggle(isOn: Binding(
+          get: { commands.visibility(feature) != .hidden },
+          set: { commands.setVisible($0, for: feature) }
+        )) {
+          Text(feature.title)
+          if commands.visibility(feature) == .mixed {
+            Text(Strings.partialVisibility).font(.caption).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
+        }
+        .toggleStyle(.switch)
+      }
+    } header: {
+      SectionTitle(text: Strings.showInLauncher, symbol: "command")
+    } footer: {
+      Text(Strings.commandVisibilityHint)
     }
   }
 }
