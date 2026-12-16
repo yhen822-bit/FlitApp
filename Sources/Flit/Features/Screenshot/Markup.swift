@@ -127,15 +127,20 @@ struct ShotImage: Sendable {
     for mark in marks { mark.draw(in: ctx, image: self) }
   }
 
-  func png(_ marks: [Mark], selection: CGRect? = nil) throws -> Data {
+  func flattened(_ marks: [Mark], selection: CGRect? = nil) throws -> CGImage {
     let crop = (selection ?? bounds).integral.intersection(bounds)
     guard !crop.isEmpty else { throw CocoaError(.fileWriteUnknown) }
     let ctx = try Self.bitmap(Int(crop.width), Int(crop.height))
     ctx.translateBy(x: -crop.minX, y: -crop.minY)
     draw(marks, in: ctx)
+    guard let output = ctx.makeImage() else { throw CocoaError(.fileWriteUnknown) }
+    return output
+  }
+
+  func png(_ marks: [Mark], selection: CGRect? = nil) throws -> Data {
+    let output = try flattened(marks, selection: selection)
     let data = NSMutableData()
-    guard let output = ctx.makeImage(),
-      let destination = CGImageDestinationCreateWithData(
+    guard let destination = CGImageDestinationCreateWithData(
         data, UTType.png.identifier as CFString, 1, nil)
     else { throw CocoaError(.fileWriteUnknown) }
     CGImageDestinationAddImage(destination, output, nil)

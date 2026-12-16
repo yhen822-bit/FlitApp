@@ -250,7 +250,7 @@ final class SelectionView: NSView {
   func positionTools() {
     hint = nil
     let size = CGSize(
-      width: min(scrolling ? 288 : 556, bounds.width - 16), height: state.tool == .text || state.palette ? 84 : 48)
+      width: min(scrolling ? 288 : 588, bounds.width - 16), height: state.tool == .text || state.palette ? 84 : 48)
     toolbar?.frame = ShotLayout.toolbar(size, selection: selection, bounds: bounds)
   }
 
@@ -360,13 +360,15 @@ final class SelectionView: NSView {
     panel.nameFieldStringValue = "Flit-" + String(Int(Date.now.timeIntervalSince1970)) + ".png"
     NSApp.activate()
     if panel.runModal() == .OK, let url = panel.url {
-      export(url)
+      export(.save(url))
     } else if controller != nil {
       controller?.setHidden(false)
       window?.makeKey()
     }
   }
-  func export(_ url: URL? = nil) {
+  enum Destination: Sendable { case copy, save(URL), pin }
+
+  func export(_ destination: Destination = .copy) {
     guard exportID == nil, controller != nil, !selection.isEmpty else { return }
     let id = UUID()
     exportID = id
@@ -374,14 +376,25 @@ final class SelectionView: NSView {
     let rect = crop
     Task {
       do {
-        let data = try await Task.detached(priority: .userInitiated) { [image] in
-          let data = try image.png(marks, selection: rect)
-          if let url { try data.write(to: url, options: .atomic) }
-          return data
-        }.value
-        guard exportID == id, controller != nil else { return }
-        if url == nil { try ScreenshotController.copy(data) }
-        controller?.finish()
+        switch destination {
+        case .pin:
+          let output = try await Task.detached(priority: .userInitiated) { [image] in
+            try image.flattened(marks, selection: rect)
+          }.value
+          guard exportID == id, let controller, let window else { return }
+          let frame = window.convertToScreen(convert(selection, to: nil))
+          controller.finish()
+          controller.pins.show(output, at: frame)
+        case .copy, .save:
+          let data = try await Task.detached(priority: .userInitiated) { [image] in
+            let data = try image.png(marks, selection: rect)
+            if case .save(let url) = destination { try data.write(to: url, options: .atomic) }
+            return data
+          }.value
+          guard exportID == id, controller != nil else { return }
+          if case .copy = destination { try ScreenshotController.copy(data) }
+          controller?.finish()
+        }
       } catch {
         guard exportID == id, controller != nil else { return }
         exportID = nil
@@ -438,6 +451,7 @@ private struct ShotToolbar: View {
         if state.view?.editing != true {
           icon("viewfinder", Strings.selectAgain) { state.view?.reset() }
         }
+        icon("pin", Strings.pinShot) { state.view?.export(.pin) }
         icon("square.and.arrow.down", Strings.save) { state.view?.save() }
         icon("xmark", Strings.cancel) { state.view?.controller?.finish() }
         icon("checkmark", Strings.copy, selected: true) { state.view?.export() }

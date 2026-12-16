@@ -101,49 +101,51 @@ import Testing
   #expect((next.contentView as? SelectionView)?.controller === controller)
 }
 
-@Test @MainActor func scaledSelectionAndCancelledCopy() async throws {
-  try #require(Preferences.testSuite != nil)
-  _ = NSApplication.shared
-  let bitmap = try ShotImage.bitmap(1280, 720)
-  bitmap.setFillColor(CGColor(gray: 1, alpha: 1))
-  bitmap.fill(CGRect(x: 0, y: 0, width: 1280, height: 720))
-  let image = try ShotImage(#require(bitmap.makeImage()))
-  let controller = ScreenshotController()
-  defer { controller.finish() }
-  let panel = controller.prepare(image, frame: CGRect(x: -960, y: 10, width: 960, height: 540))
-  let view = try #require(panel.contentView as? SelectionView)
-  func event(_ type: NSEvent.EventType, _ x: Int, _ y: Int, clicks: Int = 1) throws -> NSEvent {
-    try #require(NSEvent.mouseEvent(
-      with: type, location: CGPoint(x: x, y: y), modifierFlags: [], timestamp: 1,
-      windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: clicks,
-      pressure: 1))
+@Suite(.serialized) struct ScreenshotBoardTests {
+  @Test @MainActor func scaledSelectionAndCancelledCopy() async throws {
+    try #require(Preferences.testSuite != nil)
+    _ = NSApplication.shared
+    let bitmap = try ShotImage.bitmap(1280, 720)
+    bitmap.setFillColor(CGColor(gray: 1, alpha: 1))
+    bitmap.fill(CGRect(x: 0, y: 0, width: 1280, height: 720))
+    let image = try ShotImage(#require(bitmap.makeImage()))
+    let controller = ScreenshotController()
+    defer { controller.finish() }
+    let panel = controller.prepare(image, frame: CGRect(x: -960, y: 10, width: 960, height: 540))
+    let view = try #require(panel.contentView as? SelectionView)
+    func event(_ type: NSEvent.EventType, _ x: Int, _ y: Int, clicks: Int = 1) throws -> NSEvent {
+      try #require(NSEvent.mouseEvent(
+        with: type, location: CGPoint(x: x, y: y), modifierFlags: [], timestamp: 1,
+        windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: clicks,
+        pressure: 1))
+    }
+    func select() throws {
+      view.mouseDown(with: try event(.leftMouseDown, 840, 465))
+      view.mouseDragged(with: try event(.leftMouseDragged, 120, 120))
+      view.mouseUp(with: try event(.leftMouseUp, 120, 120))
+      #expect(view.crop == CGRect(x: 160, y: 160, width: 960, height: 460))
+    }
+    try select()
+    let board = Board.current
+    let before = board.changeCount
+    view.export()
+    view.reset()
+    try select()
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(board.changeCount == before)
+    #expect(view.controller === controller)
+    view.state.tool = .arrow
+    view.mouseDown(with: try event(.leftMouseDown, 250, 220))
+    view.mouseDragged(with: try event(.leftMouseDragged, 520, 340))
+    view.mouseUp(with: try event(.leftMouseUp, 520, 340))
+    #expect(view.state.history.marks.count == 1)
+    view.mouseDown(with: try event(.leftMouseDown, 340, 250, clicks: 2))
+    for _ in 0..<100 where view.controller != nil { try await Task.sleep(for: .milliseconds(30)) }
+    #expect(view.controller == nil)
+    let data = try #require(board.data(forType: .png))
+    let png = try #require(NSBitmapImageRep(data: data))
+    #expect(png.pixelsWide == 960 && png.pixelsHigh == 460)
+    let color = try #require(png.colorAt(x: 350, y: 246)?.usingColorSpace(.deviceRGB))
+    #expect(color.redComponent > 0.7 && color.greenComponent < 0.5)
   }
-  func select() throws {
-    view.mouseDown(with: try event(.leftMouseDown, 840, 465))
-    view.mouseDragged(with: try event(.leftMouseDragged, 120, 120))
-    view.mouseUp(with: try event(.leftMouseUp, 120, 120))
-    #expect(view.crop == CGRect(x: 160, y: 160, width: 960, height: 460))
-  }
-  try select()
-  let board = Board.current
-  let before = board.changeCount
-  view.export()
-  view.reset()
-  try select()
-  try await Task.sleep(for: .milliseconds(300))
-  #expect(board.changeCount == before)
-  #expect(view.controller === controller)
-  view.state.tool = .arrow
-  view.mouseDown(with: try event(.leftMouseDown, 250, 220))
-  view.mouseDragged(with: try event(.leftMouseDragged, 520, 340))
-  view.mouseUp(with: try event(.leftMouseUp, 520, 340))
-  #expect(view.state.history.marks.count == 1)
-  view.mouseDown(with: try event(.leftMouseDown, 340, 250, clicks: 2))
-  for _ in 0..<100 where view.controller != nil { try await Task.sleep(for: .milliseconds(30)) }
-  #expect(view.controller == nil)
-  let data = try #require(board.data(forType: .png))
-  let png = try #require(NSBitmapImageRep(data: data))
-  #expect(png.pixelsWide == 960 && png.pixelsHigh == 460)
-  let color = try #require(png.colorAt(x: 350, y: 246)?.usingColorSpace(.deviceRGB))
-  #expect(color.redComponent > 0.7 && color.greenComponent < 0.5)
 }

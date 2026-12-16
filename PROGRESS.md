@@ -418,3 +418,11 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - swift build 退出 0。初版 swift test --filter shotHint 2 项通过。补充合成点击时，未显示的面板能验证悬停，SwiftUI 按钮没有执行动作，面板直接派送、增加时间间隔和直接投递子视图三次退出 1。将自有测试窗口放在所有显示器之外并正常排序，复测退出 0。逐个验证实际控件命中、移开隐藏、焦点不变和边缘定位，合成点击切换椭圆并展开色板。原缩放及双击拷贝测试显式选择箭头以继续检查原箭头像素，另测默认矩形导出红色轮廓及空白内部。
 - 已查看合成预览。先 mkdir -p build/hint-preview，再执行 FLIT_HINT_PREVIEW="$PWD/build/hint-preview" swift test --filter shotHint 可生成 rectangle.png、palette.png。未采集真实桌面。实体鼠标跨屏操作、系统帮助延迟和实际屏幕录制未实测。
 - FLIT_HINT_PREVIEW="$PWD/build/hint-preview" FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 和 FLIT_TEST_TRASH=1 swift test -c release 均退出 0。swift build、Debug 90/90（25.583 秒）、Release 90/90（25.490 秒）、scripts/build-app.sh 和隔离冒烟通过，含真实色块合成点击切换蓝色、双击复制、准星与滚动拼接回归。file 确认 arm64，codesign --verify --strict 退出 0。未安装、推送、合并或发布。
+
+## 2026-12-16 · 截图钉在桌面
+
+- 基于 5af4b32，保留此前截图改动。区域标注、滚动预览和已有 PNG 共用工具栏，保存按钮左侧新增图钉和「钉在桌面」悬停提示，常规工具栏宽度增加 32 点。后台复用 PNG 的裁剪和标注合成，直接传递内存 CGImage，完成前核对会话，取消不产生新浮窗。未钉图片的双击复制和保存路径保留。
+- PinnedShots 独立管理无边框、非激活、不可成为主窗口或键盘焦点的 floating 面板。每张保留完整像素，初始按原选区或预览的屏幕点大小显示。按下带到最前，位移达到 4 点拖动，双击释放时仅关闭未拖动的目标，移除视图与持有引用。按指针最近的可用屏幕调整位置，屏幕布局变化时重新限制边界。下一次截图前隐藏钉图，结束或取消时恢复，避免干扰取图和滚动命中。
+- swift build 退出 0。首次专项测试退出 1，长图预览的分数坐标被 AppKit 向两侧取整，窗口宽度乘三与高度差 4 点。改为先取整窗口尺寸及原点，再以原图比例绘制；复测 pinMultipleShots、pinPlacement、shotHintControls 三项通过，图像比例误差小于 0.001。与双击复制测试串行使用独立测试剪贴板。屏幕外合成窗口实测区域和长图两处按钮、中文提示、标注像素、两图并存、单独移动、双击拖动不关闭、单图关闭后释放内容、取消异步钉图、旧图隐藏恢复与剪贴板计数不变。
+- mkdir -p build/pin-preview 后运行 FLIT_PIN_PREVIEW="$PWD/build/pin-preview" swift test --filter pinMultipleShots 可生成 toolbar.png、pinned.png、long.png 与 together.png。多图预览由真实浮窗布局和图片在合成背景上重绘。未采集用户桌面。实际跨屏拖动、系统焦点切换、全屏空间、显示器热插拔和 ScreenCaptureKit 隐藏效果尚未实测。钉图不持久化，多张大图会按完整像素占用内存。
+- FLIT_PIN_PREVIEW="$PWD/build/pin-preview" FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 与 FLIT_TEST_TRASH=1 swift test -c release 均退出 0。swift build、Debug 92/92（25.600 秒）、Release 92/92（25.523 秒）、scripts/build-app.sh、输入和菜单设置等隔离冒烟通过。file 确认 arm64，codesign --verify --strict 退出 0。未推送、合并、发布或安装。

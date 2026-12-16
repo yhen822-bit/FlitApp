@@ -61,6 +61,7 @@ private final class CapturePanel: NSPanel {
 
 @MainActor
 final class ScreenshotController: NSObject {
+  let pins: PinnedShots
   private var panels: [CapturePanel] = []
   private var previousPointer: NSCursor?
   var capturing: Bool { selecting || !panels.isEmpty }
@@ -73,11 +74,12 @@ final class ScreenshotController: NSObject {
   private let makeSource: SourceFactory
   private let reportFailure: @MainActor (String) -> Void
 
-  init(makeSource: @escaping SourceFactory = {
+  init(pins: PinnedShots = PinnedShots(), makeSource: @escaping SourceFactory = {
     try await ScrollCapture(screen: $0, selection: $1, windows: $2)
   }, reportFailure: @escaping @MainActor (String) -> Void = {
     Dialog.message(Strings.scrollShot, detail: $0)
   }) {
+    self.pins = pins
     self.makeSource = makeSource
     self.reportFailure = reportFailure
   }
@@ -105,6 +107,7 @@ final class ScreenshotController: NSObject {
       return
     }
     selecting = true
+    pins.suspend(true)
     Task {
       defer { selecting = false }
       do {
@@ -311,5 +314,6 @@ final class ScreenshotController: NSObject {
     }
     panels.removeAll()
     releasePointer()
+    pins.suspend(false)
   }
 }
