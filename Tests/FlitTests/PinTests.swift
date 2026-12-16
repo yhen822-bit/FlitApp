@@ -69,6 +69,7 @@ extension ScreenshotBoardTests {
       let image = try long ? page(600, 1800) : page(1920, 1200)
       let window = controller.prepare(image, frame: area, editing: long)
       window.orderFrontRegardless()
+      #expect(controller.blocksRestart)
       #expect(pins.capturing && pins.panels.allSatisfy { $0.isVisible })
       #expect(pins.panels.map(\.frame) == frames)
       let view = try #require(window.contentView as? SelectionView)
@@ -95,6 +96,7 @@ extension ScreenshotBoardTests {
       window.sendEvent(try mouse(window, .leftMouseUp, point))
       for _ in 0..<100 where controller.capturing { try await Task.sleep(for: .milliseconds(20)) }
       #expect(!controller.capturing && view.controller == nil)
+      #expect(controller.blocksRestart)
       #expect(pins.panels.count == (long ? 2 : 1))
       let panel = try #require(pins.panels.last)
       #expect(!panel.canBecomeKey && !panel.isKeyWindow && panel.level == .floating)
@@ -176,6 +178,7 @@ extension ScreenshotBoardTests {
     #expect(!first.isVisible && first.contentView == nil)
     #expect(pins.panels.count == 1 && second.isVisible)
     second.close()
+    #expect(!controller.blocksRestart)
     #expect(pins.panels.isEmpty && Board.current.changeCount == count)
     #expect(history.entries.isEmpty)
   }

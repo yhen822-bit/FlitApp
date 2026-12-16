@@ -1,5 +1,10 @@
 import AppKit
 
+enum Preferences {
+  static let testSuite: String? = nil
+  static var current: UserDefaults { .standard }
+}
+
 @main
 enum Fixture {
   @MainActor static func main() {
@@ -23,6 +28,62 @@ enum Fixture {
       Task {
         try await Task.sleep(for: .seconds(6))
         application.terminate(nil)
+      }
+      application.run()
+      return
+    }
+    if let mode = CommandLine.arguments.dropFirst(2).first {
+      let application = NSApplication.shared
+      alarm(60)
+      Task {
+        let automatic = mode != "manual"
+        preferences.set("preserved", forKey: "fixture")
+        preferences.set(false, forKey: "automaticUpdates")
+        preferences.removeObject(forKey: "installWhenIdle")
+        let model = Updates()
+        precondition(!model.automatic && !model.autoInstall)
+        var probes = 0
+        model.canRestart = { background in
+          precondition(background == automatic && application.modalWindow == nil)
+          probes += 1
+          // Busy, then briefly idle, then busy again at the second check.
+          if !automatic { return true }
+          if mode == "tamper" && probes == 1 {
+            let folder = try! FileManager.default.contentsOfDirectory(at: root,
+              includingPropertiesForKeys: nil).first { $0.lastPathComponent.hasPrefix(".flit-") }!
+            try! Data().write(to: folder.appending(path: "Flit.app/Contents/Info.plist"))
+          }
+          return (mode == "auto" || mode == "tamper") && probes != 1 && probes != 3
+        }
+        if automatic {
+          model.autoInstall = true
+          precondition(model.automatic && Updates().autoInstall)
+        } else {
+          model.check()
+          await model.task?.value
+          precondition(model.release != nil && !model.busy)
+          model.download()
+        }
+        let task = model.task!
+        model.download()
+        model.tick()
+        precondition(task == model.task)
+        preferences.synchronize()
+        if mode == "cancel" || mode == "disable" {
+          while model.busy && !model.waiting { try await Task.sleep(for: .milliseconds(50)) }
+          precondition(model.waiting && probes > 0)
+          if mode == "cancel" { task.cancel() } else { model.autoInstall = false }
+          await task.value
+          precondition(!model.busy && model.status == "已取消" && model.release != nil)
+          preferences.removePersistentDomain(forName: Bundle.main.bundleIdentifier!)
+          exit(0)
+        }
+        await task.value
+        if mode == "tamper" && model.status == UpdateFailure.invalid.rawValue {
+          preferences.removePersistentDomain(forName: Bundle.main.bundleIdentifier!)
+          exit(0)
+        }
+        fatalError(model.status)
       }
       application.run()
       return

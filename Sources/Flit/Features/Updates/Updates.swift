@@ -34,7 +34,24 @@ final class Updates {
   var automatic = Preferences.current.object(forKey: "automaticUpdates") as? Bool ?? true {
     didSet {
       Preferences.current.set(automatic, forKey: "automaticUpdates")
-      if automatic { tick() } else if background { task?.cancel() }
+      if automatic {
+        tick()
+      } else {
+        autoInstall = false
+      }
+    }
+  }
+  var autoInstall = Preferences.current.bool(forKey: "installWhenIdle") {
+    didSet {
+      Preferences.current.set(autoInstall, forKey: "installWhenIdle")
+      if autoInstall {
+        if !automatic { automatic = true }
+        if !busy {
+          if release != nil { download(silent: true) } else { check(silent: true) }
+        }
+      } else if background {
+        task?.cancel()
+      }
     }
   }
   var last = Preferences.current.object(forKey: "updateCheck") as? Date
@@ -44,7 +61,9 @@ final class Updates {
   var task: Task<Void, Never>?
   var background = false
   var busy: Bool { task != nil }
-  var canRestart: () -> Bool = { false }
+  var canRestart: (Bool) -> Bool = { _ in false }
+  private var activeID: UUID?
+  private(set) var waiting = false
   var announce: (Bool) -> Void = { _ in }
 
   private var schedule: UpdateSchedule { UpdateSchedule(defaults: Preferences.current) }
@@ -84,6 +103,9 @@ final class Updates {
           status = "已是最新版本"
         }
         announce(release != nil)
+        if silent, autoInstall, let release, mayRequest(.downloads) {
+          await install(release)
+        }
       } catch { fail(error, checking: true) }
     }
   }
@@ -103,46 +125,62 @@ final class Updates {
     status = Task.isCancelled ? "已取消" : (error as? UpdateFailure ?? .network).rawValue
   }
 
-  func download() {
+  func download(silent: Bool = false) {
     guard !busy, let release, Preferences.testSuite == nil, mayRequest(.downloads) else { return }
-    progress = 0
-    status = "正在下载…"
-    let installer = Installer(app: Bundle.main.bundleURL, id: UUID())
+    background = silent
     task = Task {
       defer {
         task = nil
-        progress = nil
+        background = false
       }
-      do {
-        try await release.prepare(installer) { [weak self] value in
-          Task { @MainActor in
-            guard let self, let old = self.progress else { return }
-            self.progress = max(old, value)
-            if value >= 1 { self.status = "正在验证安装包…" }
-          }
+      await install(release)
+    }
+  }
+
+  private func install(_ release: Release) async {
+    let installer = Installer(app: Bundle.main.bundleURL, id: UUID())
+    activeID = installer.id
+    progress = 0
+    status = "正在下载…"
+    defer {
+      activeID = nil
+      waiting = false
+      progress = nil
+    }
+    do {
+      try Task.checkCancellation()
+      try await release.prepare(installer) { [weak self] value in
+        Task { @MainActor in
+          guard let self, self.activeID == installer.id, let old = self.progress else { return }
+          self.progress = max(old, value)
+          if value >= 1 { self.status = "正在验证安装包…" }
         }
-        var handedOff = false
-        defer { if !handedOff { Task.detached { installer.cleanup() } } }
+      }
+      progress = nil
+      waiting = true
+      status = background
+        ? "已验证。请保存工作，关闭钉图、设置和其他 Flit 面板，空闲后将自动重启 Flit。"
+        : "已验证。请完成编辑、截图和保存，关闭钉图和其他面板，返回此页即可重启 Flit。"
+      while true {
         try Task.checkCancellation()
-        progress = nil
-        guard canRestart() else {
-          status = "请完成编辑、截图及保存操作，关闭其他 Flit 面板后重试。"
-          return
+        if canRestart(background) {
+          // Revalidate after a potentially long wait, then check UI state without yielding.
+          try await Task.detached {
+            try installer.validate(installer.staged, version: release.version)
+          }.value
+          try Task.checkCancellation()
+          if canRestart(background) && (!background || (automatic && autoInstall)) { break }
         }
-        let alert = NSAlert()
-        alert.messageText = "安装 Flit " + release.version + " 并重新启动？"
-        alert.informativeText = "已验证安装包。请确认工作已保存，Flit 将在原位置更新。"
-        alert.addButton(withTitle: "安装并重启")
-        alert.addButton(withTitle: "稍后")
-        guard alert.runModal() == .alertFirstButtonReturn, canRestart(), !Task.isCancelled else {
-          status = "已推迟安装"
-          return
-        }
-        do { try installer.handoff(version: release.version) } catch { throw UpdateFailure.install }
-        handedOff = true
-        task = nil
-        NSApp.terminate(nil)
-      } catch { fail(error) }
+        try await Task.sleep(for: .seconds(1))
+      }
+      do { try installer.handoff(version: release.version) } catch { throw UpdateFailure.install }
+      task = nil
+      NSApp.terminate(nil)
+    } catch {
+      progress = nil
+      waiting = false
+      await Task.detached { installer.cleanup() }.value
+      fail(error)
     }
   }
 }
@@ -151,6 +189,7 @@ extension Release {
   func prepare(_ installer: Installer, progress: @escaping UpdateProgress) async throws {
     let sum = try await asset(".sha256").download()
     defer { try? FileManager.default.removeItem(at: sum) }
+    try Task.checkCancellation()
     let file = try await asset().download(progress: progress)
     defer { try? FileManager.default.removeItem(at: file) }
     try Task.checkCancellation()
@@ -170,6 +209,10 @@ struct UpdateSettings: View {
       Section {
         LabeledContent("当前版本", value: "Flit " + model.current)
         Toggle("每天自动检查更新", isOn: $model.automatic)
+        Toggle("自动下载并在空闲时安装", isOn: $model.autoInstall)
+          .disabled(model.busy && !model.autoInstall)
+        Text("启用后会同时开启每日检查。关闭设置和其他面板并完成保存后，仅重启 Flit。")
+          .foregroundStyle(.secondary)
         LabeledContent("最近检查", value: model.last?.formatted() ?? "尚未检查")
         HStack {
           Button(Updates.checkTitle) { model.check() }.disabled(model.busy)
@@ -186,7 +229,7 @@ struct UpdateSettings: View {
         Section("正式版 " + release.version) {
           Link("查看 GitHub 更新说明", destination: release.notes)
           HStack {
-            Button("下载更新") { model.download() }.buttonStyle(.borderedProminent)
+            Button("更新并重启") { model.download() }.buttonStyle(.borderedProminent)
             Button("稍后") {
               model.release = nil
               model.status = "已推迟更新"

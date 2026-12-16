@@ -62,6 +62,8 @@ private final class CapturePanel: NSPanel {
 @MainActor
 final class ScreenshotController: NSObject {
   weak var launcher: Launcher?
+  var exports = 0
+  var blocksRestart: Bool { capturing || exports > 0 || !pins.panels.isEmpty }
   let pins: PinnedShots
   private var panels: [CapturePanel] = []
   private var previousPointer: NSCursor?

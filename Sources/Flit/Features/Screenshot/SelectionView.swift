@@ -377,7 +377,10 @@ final class SelectionView: NSView {
     exportID = id
     let marks = state.history.marks
     let rect = crop
+    let owner = controller
+    owner?.exports += 1
     Task {
+      defer { owner?.exports -= 1 }
       do {
         switch destination {
         case .pin:

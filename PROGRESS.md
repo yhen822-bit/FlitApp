@@ -502,3 +502,13 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - swift build -c release、FLIT_UNIVERSAL=0 scripts/build-app.sh、FLIT_TEST_TRASH=1 swift test -c release、正式包直接执行 --smoke-test --system-only --check-history 均退出 0，Release 112/112（25.544 秒）。用 scripts/check-update.sh 的本地副本增加退出时注销临时夹具路径，退出 0，403、429、签名拒绝、缺包、启动失败回滚至 1.0.0、正常升级至 2.0.0 与偏好保留通过。
 - scripts/build-dmg.sh、hdiutil verify、shasum、只读挂载、严格签名、包目录比对均退出 0。旧包首次提取证书参数格式错误，随后一次挂载资源忙，改用 --extract-certificates=前缀并等待卸载后通过。与 0.2.9 叶证书逐字节相同。仅 Apple Silicon，macOS 14+，本地自签未公证。Flit-0.2.10-arm64.dmg SHA-256 为 2916c38d365cf6e4c2912c045a5193c3490b69f134c241651d9bb035bbaac00e。
 - 单屏 macOS 26.7.4，未实测 macOS 14–15、双屏、真实私人内容、实体全局热键和用户安装升级。下一步核对远端标签与 Latest，使用 Transfer.latest 从 0.2.9 匿名发现、回下载并复核挂载包。
+
+## 2026-12-17 · 0.2.11（18）一键更新与可选空闲安装
+
+- 基线 origin/main 6c047fa，公开 Latest 0.2.10（17）。复用 SwiftUI、AppKit、Security 和现有匿名下载、校验、原子交换、早期回滚，无新依赖。保留 automaticUpdates 键及默认值，新增 installWhenIdle 默认关闭。开启自动安装会同时开启每日检查，关闭每日检查同步关闭自动安装。检查按钮只检查，手动「更新并重启」单击即授权本次安装。
+- 以 Flit 内部操作判断空闲。两条路径等编辑、写入、截图和导出、所有钉图、启动器、模态与附属窗口、快捷键录制、剪贴板操作、窗口动作结束。手动需回到更新页，自动需关设置。每秒复查，空闲后后台再验暂存包，回主线程再判忙碌与取消再交接。单任务持有暂存包，按 ID 过滤迟到进度，取消或出错等待清理。后台不打开设置，回滚关闭自动安装并提示。正常下载失败可手动重试或等下次检查。
+- swift build、FLIT_TEST_TRASH=1 swift test 退出 0，初测 112/112，增加偏好迁移测试及截图、钉图断言后重测 113/113（25.478 秒）。Debug --smoke-test --system-only --check-history 退出 0，临时历史三条命中，选择、输入法、短码、截图焦点、设置与菜单退出通过。
+- 预检使用旧版 Info.plist 模板的隔离脚本退出 0。模拟 GitHub 使用回环 HTTP，独立随机 Bundle ID、临时目录及偏好，编译实际 Updates、Transfer、Installer。注入忙碌、短暂空闲、复核变忙、再次空闲，签名夹具实做原位交换与重启。手动直接调用按钮动作，未用鼠标点击。复查可运行 bash scripts/check-update.sh，在隔离账号打开钉图、编辑和保存，确认两种模式等待，关闭钉图后手动回更新页、自动关设置，再观察前台应用与重启次数。
+- swift build -c release、FLIT_UNIVERSAL=0 scripts/build-app.sh、FLIT_TEST_TRASH=1 swift test -c release 退出 0，Release 113/113（25.518 秒）。正式包 --smoke-test --system-only --check-history 退出 0，三条命中、选择和截图历史、设置与退出通过。bash scripts/check-update.sh 最终退出 0，403/429、签名拒绝、缺包、等待时取消和关闭选项、篡改后拒绝、早退回滚至 1.0.0、手动无二次确认和自动忙转闲升级至 2.0.0、每次一个 DMG 请求、偏好保留和暂存清理通过。
+- scripts/build-dmg.sh、hdiutil verify、shasum、只读挂载、严格签名、包目录比对、版本和架构核对退出 0。仅 arm64，最低 macOS 14，叶证书和公开 0.2.10 逐字节一致，自签未公证。Flit-0.2.11-arm64.dmg SHA-256 为 bd35465a444a7ac50983f86e3232aca6164bee3b73f3ee9a3df5bdda9ea5cdac。
+- 单屏 macOS 26.7.4，未实测 macOS 14–15、双屏、真实用户安装升级、跨应用焦点及系统授权变化。未修改用户安装、数据或权限。发布后核验主线、标签、Latest、旧版匿名发现与附件回下载。

@@ -5,7 +5,16 @@ identity=$(git config --local --get flit.signingIdentity)
 test -n "$identity"
 root=$(mktemp -d)
 root=$(cd "$root" && pwd -P)
-trap 'if [[ -n "${server:-}" ]]; then kill "$server"; wait "$server" 2>/dev/null || true; fi; rm -rf "$root"' EXIT
+cleanup() {
+  if [[ -n "${server:-}" ]]; then
+    kill "$server" 2>/dev/null || true
+    wait "$server" 2>/dev/null || true
+  fi
+  local services=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework
+  "$services/Support/lsregister" -u "$root/Flit.app" >/dev/null 2>&1 || true
+  rm -rf "$root"
+}
+trap cleanup EXIT
 src=Sources/Flit/Features/Updates
 cd "$root"
 mkdir -p download/v2.0.0
@@ -32,6 +41,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         assert 'Authorization' not in self.headers and 'Cookie' not in self.headers
         if os.path.exists('limited-download'):
             return self.limited(429)
+        if self.path.endswith('.dmg'):
+            with open('requests', 'a') as log:
+                print(self.path, file=log)
         super().do_GET()
 server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
 print(server.server_port)
@@ -42,7 +54,7 @@ cd - >/dev/null
 for i in {1..100}; do [[ -s "$root/port" ]] && break; sleep .1; done
 test -s "$root/port"
 sed "s@https://github.com/yhen822-bit/FlitApp/releases/@http://127.0.0.1:$(cat "$root/port")/@" "$src/Release.swift" >"$root/Release.swift"
-swiftc -swift-version 6 "$root/Release.swift" "$src/Installer.swift" scripts/UpdateFixture.swift -o "$root/bin"
+swiftc -swift-version 6 "$root/Release.swift" "$src/Installer.swift" "$src/Updates.swift" scripts/UpdateFixture.swift -o "$root/bin"
 cp build/Flit.app/Contents/Info.plist "$root/Info.plist"
 cd "$root"
 app=Flit.app
@@ -60,7 +72,7 @@ package() {
   hdiutil create -quiet -ov -fs HFS+ -format UDZO -srcfolder files "$file"
   echo "$(shasum -a 256 "$file" | cut -d' ' -f1)  Flit-2.0.0-arm64.dmg" >"$file.sha256"
 }
-upgrade() { "$app/Contents/MacOS/Flit" --upgrade; }
+upgrade() { "$app/Contents/MacOS/Flit" --upgrade "$@"; }
 package -
 for endpoint in check download; do
   touch "limited-$endpoint"
@@ -78,14 +90,31 @@ upgrade >log && exit 1
 grep -q unavailable log
 echo 'PASS signature rejection and missing download'
 package "$identity"
+for mode in cancel disable tamper; do
+  : >requests
+  upgrade "$mode"
+  test "$(wc -l <requests)" -eq 1
+  test -z "$(find . -name '.flit-*')"
+  test ! -e result
+  echo "PASS $mode while waiting and cleanup"
+done
 touch broken
-for expected in 1.0.0 2.0.0; do
-  upgrade
+ditto "$app" original
+for mode in auto manual auto; do
+  : >requests
+  expected=2.0.0
+  if [[ -f broken ]]; then expected=1.0.0; fi
+  upgrade "$mode"
+  test "$(wc -l <requests)" -eq 1
   for i in {1..150}; do [[ -f result ]] && break; sleep .1; done
   test "$(cat result)" = "$expected:preserved"
   sleep 7
   codesign --verify --strict "$app"
   test -z "$(find . -name '.flit-*')"
-  echo "PASS restart $expected and preferences"
+  echo "PASS $mode restart $expected and preferences"
+  if [[ $mode == manual ]]; then
+    mv "$app" installed
+    mv original "$app"
+  fi
   rm -f broken result
 done

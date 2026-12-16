@@ -174,6 +174,7 @@ struct PasteCheck {
 
 @MainActor @Observable
 final class Clipboard {
+  var pendingOperations = 0
   var ocrTask: Task<Void, Never>?
   var config = Preferences().read("clipboard", fallback: ClipConfig()) {
     didSet {
@@ -253,6 +254,8 @@ final class Clipboard {
     guard !ignore, !config.paused, board !== Board.current || count != Board.ownCount,
       let payload = Board.snapshot(board), count == board.changeCount
     else { return }
+    pendingOperations += 1
+    defer { pendingOperations -= 1 }
     await record(payload, in: store)
   }
 
@@ -264,7 +267,11 @@ final class Clipboard {
       !config.excludes(Bundle.main.bundleIdentifier ?? "org.yhen.flit"),
       data.count <= Board.limit else { return }
     let payload = ClipPayload(items: [["public.png": data]], text: "")
-    Task { await record(payload, in: store) }
+    pendingOperations += 1
+    Task {
+      defer { pendingOperations -= 1 }
+      await record(payload, in: store)
+    }
   }
 
   private func record(_ payload: ClipPayload, in store: Storage) async {
@@ -294,6 +301,8 @@ final class Clipboard {
     _ clip: Clip, action: ClipAction, front: Frontmost, dismiss: @escaping () -> Void,
     active: @escaping () -> Bool
   ) async {
+    pendingOperations += 1
+    defer { pendingOperations -= 1 }
     let app = front.target
     let captured = front.window
     let authorized = action != .copy && permissions.refresh()

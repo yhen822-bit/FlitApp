@@ -72,12 +72,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     state.updates.announce = { [weak updateItem] available in
       updateItem?.title = available ? "发现新版本…" : Updates.checkTitle
     }
-    state.updates.canRestart = { [weak self] in
+    state.updates.canRestart = { [weak self] background in
       guard let self else { return false }
-      return self.state.writes.isEmpty && !self.state.links.editing && !self.state.links.busy
-        && !self.state.shots.capturing && !self.launcher.visible && NSApp.modalWindow == nil
-        && self.settingsWindow?.attachedSheet == nil && self.settingsWindow?.isVisible == true
-        && self.state.settingsPage == .updates
+      guard self.state.writes.isEmpty && !self.state.links.editing && !self.state.links.busy
+        && !self.state.shots.blocksRestart && !self.launcher.visible && NSApp.modalWindow == nil
+        && self.settingsWindow?.attachedSheet == nil && self.state.keys.recording == nil
+        && self.launcher.windowActions.outstanding == 0
+        && self.state.clipboard.pendingOperations == 0 else { return false }
+      if background {
+        return self.settingsWindow?.isVisible != true && self.settingsWindow?.isMiniaturized != true
+      }
+      return self.settingsWindow?.isVisible == true && self.state.settingsPage == .updates
     }
     if Preferences.testSuite == nil {
       Task {
@@ -87,9 +92,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
       }
       if CommandLine.arguments.contains("--update-failed") {
-        state.updates.status = "更新未成功，已恢复旧版。请重新检查更新。"
-        state.settingsPage = .updates
-        settings()
+        state.updates.autoInstall = false
+        state.updates.status = "更新未成功，已恢复旧版并关闭自动安装。请重新检查更新。"
+        updateItem.title = "更新失败，已恢复旧版…"
       }
     }
     menu.addItem(.separator())

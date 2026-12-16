@@ -218,7 +218,9 @@ extension Clipboard {
       guard dialog.runModal() == .OK else { return }
       output = dialog.url
     }
+    pendingOperations += 1
     Task {
+      defer { pendingOperations -= 1 }
       do {
         guard let data = try await store?.payload(clip.id).imageData else {
           throw HistoryError.removed

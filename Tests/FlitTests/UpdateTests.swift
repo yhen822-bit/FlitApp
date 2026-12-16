@@ -124,3 +124,22 @@ private func published(_ tag: String, draft: Bool = false, beta: Bool = false) -
   #expect(!restored.due(now: limit.until))
   #expect(restored.due(now: now.addingTimeInterval(3600)))
 }
+
+@Test @MainActor func updateConsentMigration() throws {
+  try #require(Preferences.testSuite != nil)
+  let defaults = Preferences.current
+  defer {
+    defaults.removeObject(forKey: "automaticUpdates")
+    defaults.removeObject(forKey: "installWhenIdle")
+  }
+  for daily in [true, false] {
+    defaults.set(daily, forKey: "automaticUpdates")
+    let updates = Updates()
+    #expect(updates.automatic == daily)
+    #expect(!updates.autoInstall)
+    updates.autoInstall = true
+    #expect(Updates().automatic && Updates().autoInstall)
+    updates.automatic = false
+    #expect(!Updates().autoInstall && !Updates().automatic)
+  }
+}

@@ -198,6 +198,7 @@ final class WindowActions {
   var restrictedTo: pid_t?
   var fixtureInput: ((WindowCommand, CGRect) -> CGRect)?
   private(set) var hud: NSPanel?
+  private(set) var outstanding = 0
   private var pending: Task<Void, Never>?
   private var dismiss: Task<Void, Never>?
 
@@ -222,7 +223,9 @@ final class WindowActions {
     }
     // Serialize rapid presses across animation suspension points, preserving each capture.
     let previous = pending
+    outstanding += 1
     pending = Task {
+      defer { outstanding -= 1 }
       await previous?.value
       guard let window = await captured.value, !target.isTerminated,
         target.isActive || NSApp.isActive
