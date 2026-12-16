@@ -29,7 +29,7 @@ enum Fixture {
     }
     Task {
       do {
-        let release = try await Transfer.latest()
+        let release = try await Transfer.latest(current: "1.0.0")
         guard try release.newer(than: "1.0.0") else { exit(3) }
         let sum = try await release.asset(".sha256").download()
         defer { try? FileManager.default.removeItem(at: sum) }
@@ -43,6 +43,10 @@ enum Fixture {
         preferences.set("preserved", forKey: "fixture")
         preferences.synchronize()
         try installer.handoff(version: release.version)
+      } catch let limit as RateLimit {
+        guard limit.until.timeIntervalSinceNow > 110 else { exit(4) }
+        print(limit.endpoint == .latest ? "limited check" : "limited download")
+        exit(1)
       } catch {
         print(error)
         exit(1)

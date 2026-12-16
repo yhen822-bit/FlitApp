@@ -21,11 +21,11 @@ macOS 26 及以上的启动器和设置窗口使用清透型 Liquid Glass、内�
 从 0.2.4 或更早版本升级时，请按上文最后手动安装一次 0.2.5 或更高版本。退出旧版，核对安装包和签名，替换原位置的 Flit.app，保留原有偏好和应用数据。只接受更高的三段正式版本号。
 
 1. 更新仅从公开仓库 [FlitApp](https://github.com/yhen822-bit/FlitApp) 的 GitHub Releases 获取。无需登录、令牌或 gh。更新模块不会读取、发送或删除旧版保存在钥匙串的令牌。如曾专为 Flit 创建令牌且已不再使用，可自行在 GitHub 撤销。
-2. 「设置 → 软件更新」保留原有自动检查开关，默认开启。运行期间约每天检查一次，后台只更新菜单提示。也可从菜单栏点「检查更新…」。检查时间包括失败的尝试。匿名请求受 [GitHub 限流](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) 影响，遇到限制时按界面显示的时间稍后重试。
-3. 查看说明，点「下载更新」，可取消或稍后重试。完成编辑与截图，保存工作，在更新页确认「安装并重启」。取消安装后再次更新需要重新下载。
+2. 「设置 → 软件更新」保留原有自动检查开关，默认开启。运行期间约每天检查一次，后台只更新菜单提示。也可从菜单栏点「检查更新…」。检查时间包括失败的尝试。从 0.2.7 起首次使用公开页面时独立检查，不沿用旧 REST 配额的等待时间。公开页面和附件分别记录限流，重启后仍有效。到期后可手动重试，检查遇限时后台最早一小时后按每小时的定时器重试。下载不会自动重试。
+3. 点链接查看 GitHub 更新说明，点「下载更新」，可取消或稍后重试。完成编辑与截图，保存工作，在更新页确认「安装并重启」。取消安装后再次更新需要重新下载。
 4. 确保应用及所在目录可写、支持原子交换。只读磁盘映像、App Translocation 或受限目录需先手动移到可写位置。Flit 不请求管理员权限。重启失败或新进程在启动后约四秒内退出时尝试换回旧包，无法换回会提示备份位置。断电、强制结束、稍后崩溃和数据库迁移不在自动回滚范围内。自签名不等同于公证，系统安全检查和权限提示仍由 macOS 决定。
 
-发布时使用相同的签名证书和 Bundle ID，按 `scripts/build-dmg.sh` 的名称与校验文件格式上传两个附件，将正式版设为 Latest。参考 [GitHub 正式版接口](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) 和 [附件接口](https://docs.github.com/en/rest/releases/assets#get-a-release-asset)，使用匿名请求，资源跳转限定 GitHub HTTPS 下载域名并重建无授权请求。参照 [Apple 代码签名技术说明](https://developer.apple.com/library/archive/technotes/tn2206/_index.html)，使用 Security 框架严格验证应用签名，比较运行中应用、原路径应用与候选应用的叶证书 DER，并检查版本、标识与 arm64。临时签名、换证、含符号链接的应用包都无法自动安装。
+发布时使用相同的签名证书和 Bundle ID，按 `scripts/build-dmg.sh` 的名称与校验文件格式上传两个附件，将正式版设为 Latest。匿名检查 [最新正式版](https://github.com/yhen822-bit/FlitApp/releases/latest) 的 302 跳转，只接受本仓库的 v主版本.次版本.修订号 标签。按该标签定位 DMG 和 SHA-256 文件并检查大小，不调用 REST API。附件跳转仅接受 GitHub HTTPS 下载域名，使用新的无授权请求。参照 [Apple 代码签名技术说明](https://developer.apple.com/library/archive/technotes/tn2206/_index.html)，使用 Security 框架严格验证应用签名，比较运行中应用、原路径应用与候选应用的叶证书 DER，并检查版本、标识与 arm64。临时签名、换证、含符号链接的应用包都无法自动安装。
 
 本地验收先运行 `scripts/check.sh`，再用已配置的项目签名身份运行 `bash scripts/check-update.sh`。后者使用临时目录、独立应用标识、回环模拟发布并断言请求不带授权头或 Cookie。发布后运行 `build/Flit.app/Contents/MacOS/Flit --smoke-test --check-public-update`，用临时偏好验证实际更新页的匿名请求。实机验收时，检查自动开关、菜单检查、取消和重试、编辑中拒绝重启，以及重启后的版本、路径、快捷键、历史和系统授权。
 

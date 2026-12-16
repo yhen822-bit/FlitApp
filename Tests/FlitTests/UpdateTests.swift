@@ -4,7 +4,7 @@ import Testing
 @testable import Flit
 
 private func published(_ tag: String, draft: Bool = false, beta: Bool = false) -> Release {
-  Release(tag_name: tag, draft: draft, prerelease: beta, assets: [], body: nil)
+  Release(tag_name: tag, draft: draft, prerelease: beta, assets: [])
 }
 
 @Test func stableUpgradeOnly() throws {
@@ -74,18 +74,53 @@ private func published(_ tag: String, draft: Bool = false, beta: Bool = false) -
 }
 
 @Test func exactPublicReleaseEndpoints() throws {
-  let base = "https://api.github.com/repos/yhen822-bit/FlitApp/releases/"
-  for route in ["latest", "assets/42"] {
-    #expect(try Transfer.endpoint(route).absoluteString == base + route)
-  }
-  for route in [
-    "latest?x", "../FlitAppOther/releases/latest", "assets/0", "assets/1/../2",
-    "assets/%32", "//example.org", "assets/2#extra",
+  let base = "https://github.com/yhen822-bit/FlitApp/releases/"
+  #expect(Transfer.base == base)
+  #expect(try Transfer.tag(from: base + "tag/v1.2.3") == "v1.2.3")
+  for location in [
+    base + "tag/v1.2.3?x", base + "tag/v1.2.3#x", base + "tag/v1.2.3-rc",
+    base + "tag/v%31.2.3", base + "tag/v1.2.3/../v1.2.4",
+    "https://github.com/yhen822-bit/Other/releases/tag/v1.2.3",
+    "https://github.com@evil.org/yhen822-bit/FlitApp/releases/tag/v1.2.3",
+    "http://github.com/yhen822-bit/FlitApp/releases/tag/v1.2.3",
   ] {
-    #expect(throws: UpdateFailure.release) { try Transfer.endpoint(route) }
+    #expect(throws: UpdateFailure.release) { try Transfer.tag(from: location) }
   }
-  #expect(
-    Transfer.redirect(
-      URL(string: "https://api.github.com/repos/yhen822-bit/FlitAppOther/releases/assets/42"))
-      == nil)
+  let name = "Flit-1.2.3-arm64.dmg"
+  for route in ["assets/42", "download/v1.2.2/" + name, "download/v1.2.3/" + name + "?x"] {
+    let asset = Release.Asset(name: name, url: URL(string: base + route)!, size: 10)
+    let release = Release(tag_name: "v1.2.3", draft: false, prerelease: false, assets: [asset])
+    #expect(throws: UpdateFailure.release) { try release.asset() }
+  }
+  #expect(Transfer.redirect(URL(string: base + "assets/42")) == nil)
+}
+
+@Test func publicScheduleSurvivesRestart() throws {
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let now = Date(timeIntervalSince1970: 1000)
+  defaults.set(now, forKey: "updateCheck")
+  defaults.set(now.addingTimeInterval(5000), forKey: "updateRetryAfter")
+  let schedule = UpdateSchedule(defaults: defaults)
+  #expect(schedule.due(now: now))
+  schedule.started(now: now)
+  #expect(!schedule.due(now: now.addingTimeInterval(86399)))
+  #expect(schedule.due(now: now.addingTimeInterval(86400)))
+  let response = try #require(HTTPURLResponse(url: URL(string: Transfer.base)!,
+    statusCode: 429, httpVersion: nil, headerFields: ["Retry-After": "Thu, 01 Jan 1970 02:00:00 GMT"]))
+  let download = try #require(RateLimit(response, now: now))
+  #expect(download.until.timeIntervalSince1970 == 7200)
+  schedule.record(download, checking: false, now: now)
+  let restored = UpdateSchedule(defaults: try #require(UserDefaults(suiteName: suite)))
+  #expect(restored.limit(.downloads, now: now) != nil)
+  #expect(restored.limit(.latest, now: now) == nil)
+  #expect(!restored.due(now: download.until))
+  #expect(restored.limit(.downloads, now: download.until) == nil)
+  let limit = RateLimit(endpoint: .latest, until: now.addingTimeInterval(60))
+  restored.record(limit, checking: true, now: now)
+  #expect(!restored.due(now: now))
+  #expect(restored.limit(.latest, now: limit.until) == nil)
+  #expect(!restored.due(now: limit.until))
+  #expect(restored.due(now: now.addingTimeInterval(3600)))
 }

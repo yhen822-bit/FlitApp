@@ -370,3 +370,12 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 从公开主线 eb86d35 整合滚动截图和快捷链接短码，版本集中在打包脚本。无新依赖。FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 退出 0，swift build、swift test（77/77，25.376 秒）、Release 签名打包、输入、精确短码和菜单设置冒烟通过。
 - scripts/build-dmg.sh、hdiutil verify、SHA-256 校验和 bash scripts/check-update.sh 均退出 0。匿名回环下载、签名拒绝、404、故障恢复、重启及偏好保留通过。仅 arm64，最低 14.0，org.yhen.flit，与旧版签名叶证书一致，自签未公证。Flit-0.2.6-arm64.dmg 的 SHA-256 为 365ade699cf944a74d1cb81202a8fd40dc57d1c353ac879f7dad52a941698351。
 - 锁屏时未采集真实窗口。新旧版本独立运行 --smoke-test --render-test 均在权限预检通过后退出 1，未确认界面渲染检查失败的原因。常规冒烟与合成源控制器测试通过。仍需解锁后在独立测试窗口按 README 检查滚轮路由、系统采集、多屏与真实交互。
+
+## 2026-12-16 · Flit 0.2.7（14）本地自动更新修复
+
+- 基于 origin/main 93b66b0。v0.2.5 与 v0.2.6 的 Updates 目录无差异。旧检查和附件共用 REST，实测匿名 latest 返回 403（60/60，剩余 0），同一网络公开 latest 返回 302 至 v0.2.6。旧 updateRetryAfter 同时拦截手动检查和下载，失败时写 updateCheck 还会让后台等满一天。
+- 改用匿名 HEAD 检查固定仓库的正式版跳转，严格限定 vX.Y.Z，按标签和文件名检查附件大小，再按需下载。仅允许一次 GitHub 附件域名跳转，无 Cookie、授权或 REST 回退。保留大小、SHA-256 与文件名、叶证书、签名、应用身份、版本、arm64 和回滚校验。发布说明改用该标签的公开链接。依赖 GitHub 继续提供 302 和附件 Content-Length，异常响应按失败处理。
+- 保留最近尝试时间和自动检查开关。独立的公开检查计划首次运行可立即检查，以后每 24 小时一次。检查和附件分别持久化限流截止时间，手动操作到期可重试，检查受限后按现有小时定时器恢复，最少等待一小时且不早于服务器指定时间。下载仍需手动触发。旧 REST 时间戳保留，不阻止公开请求。
+- scripts/build-app.sh、bash scripts/check-update.sh 均退出 0。回环实测 HEAD 403、GET 429（错误正文大于校验文件）、签名拒绝、404、升级失败恢复 1.0.0、重启进入 2.0.0 并保留独立偏好。临时签名模拟包使用当前 Transfer 与 Installer、版本 0.2.5、相同应用标识及签名，匿名检查、下载和 prepare 退出 0，公开 0.2.6 SHA-256 为 365ade699cf944a74d1cb81202a8fd40dc57d1c353ac879f7dad52a941698351，验证暂存后清理，未执行真实替换。原版 0.2.5/6 二进制仍使用 REST，受限时需手动安装修复版。
+- FLIT_TEST_TRASH=1 FLIT_UNIVERSAL=0 scripts/check.sh 与 FLIT_TEST_TRASH=1 swift test -c release 退出 0。swift build、Debug 78/78（25.448 秒）、Release 78/78（25.435 秒）、签名打包、应用索引、中文输入、快捷链接、菜单设置冒烟通过。build/Flit.app/Contents/MacOS/Flit --smoke-test --check-public-update 退出 0，本地高于公开版时显示已是最新版本，无降级。
+- scripts/build-dmg.sh（含 hdiutil verify）、shasum -a 256 -c、只读挂载、codesign --verify --strict、cmp、卸载均退出 0。build/Flit-0.2.7-arm64.dmg 与同名 .sha256，SHA-256 为 933efd4498c6a6f9f17618670e7f5f54e6896aaa050e913627b4f6c275f82e8c。仅 arm64、org.yhen.flit、最低 14.0，自签未公证。未发布或安装。未实等 24 小时或在真实安装上点击升级，时间边界用独立偏好与模拟时间验证。后续可在隔离副本中按 README 手动验收。

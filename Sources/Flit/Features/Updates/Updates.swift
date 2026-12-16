@@ -1,5 +1,31 @@
 import SwiftUI
 
+struct UpdateSchedule {
+  let defaults: UserDefaults
+
+  func limit(_ endpoint: UpdateEndpoint, now: Date = Date()) -> RateLimit? {
+    guard let until = defaults.object(forKey: endpoint.key) as? Date, until > now else { return nil }
+    return RateLimit(endpoint: endpoint, until: until)
+  }
+
+  func due(now: Date = Date()) -> Bool {
+    // Legacy updateCheck includes REST failures. Start the public schedule independently.
+    let next = defaults.object(forKey: "publicUpdateNext") as? Date ?? .distantPast
+    return next <= now && limit(.latest, now: now) == nil
+  }
+
+  func started(now: Date = Date()) {
+    defaults.set(now.addingTimeInterval(86400), forKey: "publicUpdateNext")
+  }
+
+  func record(_ limit: RateLimit, checking: Bool, now: Date = Date()) {
+    defaults.set(limit.until, forKey: limit.endpoint.key)
+    if checking {
+      defaults.set(max(limit.until, now.addingTimeInterval(3600)), forKey: "publicUpdateNext")
+    }
+  }
+}
+
 @MainActor @Observable
 final class Updates {
   nonisolated static let title = "软件更新"
@@ -21,9 +47,11 @@ final class Updates {
   var canRestart: () -> Bool = { false }
   var announce: (Bool) -> Void = { _ in }
 
+  private var schedule: UpdateSchedule { UpdateSchedule(defaults: Preferences.current) }
+
   func tick() {
     guard automatic, !busy,
-      last.map({ Date().timeIntervalSince($0) >= 86400 }) ?? true
+      schedule.due()
     else { return }
     check(silent: true)
   }
@@ -32,8 +60,9 @@ final class Updates {
     let liveProbe = CommandLine.arguments.contains("--smoke-test")
       && CommandLine.arguments.contains("--check-public-update")
     guard !busy, Preferences.testSuite == nil || liveProbe else { return }
-    guard mayRequest() else { return }
+    guard mayRequest(.latest) else { return }
     background = silent
+    schedule.started()
     last = Date()
     Preferences.current.set(last, forKey: "updateCheck")
     status = "正在检查更新…"
@@ -43,7 +72,7 @@ final class Updates {
         background = false
       }
       do {
-        let result = try await Transfer.latest()
+        let result = try await Transfer.latest(current: current, blockedDownload: schedule.limit(.downloads))
         try Task.checkCancellation()
         if try result.newer(than: current) {
           _ = try result.asset()
@@ -55,29 +84,27 @@ final class Updates {
           status = "已是最新版本"
         }
         announce(release != nil)
-      } catch { fail(error) }
+      } catch { fail(error, checking: true) }
     }
   }
 
-  private func mayRequest() -> Bool {
-    guard let until = Preferences.current.object(forKey: "updateRetryAfter") as? Date,
-      until > Date()
-    else { return true }
-    status = "GitHub 暂时限制请求，请在 " + until.formatted() + " 后重试。"
+  private func mayRequest(_ endpoint: UpdateEndpoint) -> Bool {
+    guard let limit = schedule.limit(endpoint) else { return true }
+    status = "GitHub 暂时限制请求，请在 " + limit.until.formatted() + " 后重试。"
     return false
   }
 
-  private func fail(_ error: Error) {
+  private func fail(_ error: Error, checking: Bool = false) {
     if let limit = error as? RateLimit {
-      Preferences.current.set(limit.until, forKey: "updateRetryAfter")
-      _ = mayRequest()
+      schedule.record(limit, checking: checking)
+      _ = mayRequest(limit.endpoint)
       return
     }
     status = Task.isCancelled ? "已取消" : (error as? UpdateFailure ?? .network).rawValue
   }
 
   func download() {
-    guard !busy, let release, Preferences.testSuite == nil, mayRequest() else { return }
+    guard !busy, let release, Preferences.testSuite == nil, mayRequest(.downloads) else { return }
     progress = 0
     status = "正在下载…"
     let installer = Installer(app: Bundle.main.bundleURL, id: UUID())
@@ -157,7 +184,7 @@ struct UpdateSettings: View {
       }
       if let release = model.release {
         Section("正式版 " + release.version) {
-          Text(verbatim: release.body ?? "此版本未提供更新说明。").textSelection(.enabled)
+          Link("查看 GitHub 更新说明", destination: release.notes)
           HStack {
             Button("下载更新") { model.download() }.buttonStyle(.borderedProminent)
             Button("稍后") {
