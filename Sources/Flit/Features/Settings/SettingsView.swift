@@ -5,7 +5,11 @@ import SwiftUI
 final class AppState {
   let commands = LauncherCommands()
   let updates = Updates()
-  var settingsPage = SettingsPage.general
+  // Re-selecting either destination must scroll even when the page is already open.
+  var settingsPage = SettingsPage.general {
+    didSet { settingsRequest = UUID() }
+  }
+  private(set) var settingsRequest = UUID()
   var storage: Storage?
   var storageFailed = false
   let writes = PendingWrites()
@@ -24,11 +28,13 @@ final class AppState {
 
 enum SettingsPage: CaseIterable, Identifiable {
   case general, updates, launcher, apps, clipboard, capture, links, windows
+  // Keep the old update route as a deep link into General.
+  static let sidebar = allCases.filter { $0 != .updates }
+  var selection: Self { self == .updates ? .general : self }
   var id: Self { self }
   var label: (name: String, symbol: String) {
     switch self {
-    case .updates: (Updates.title, "arrow.triangle.2.circlepath")
-    case .general: (Strings.general, "gearshape.fill")
+    case .general, .updates: (Strings.general, "gearshape.fill")
     case .apps: (Strings.apps, "square.grid.2x2.fill")
     case .clipboard: (Strings.clips, "clipboard.fill")
     case .links: (Strings.links, "link")
@@ -59,8 +65,7 @@ struct SettingsView: View {
           .padding(.horizontal, 23).padding(.top, 18).padding(.bottom, 4)
         Group {
           switch state.settingsPage {
-          case .updates: UpdateSettings(model: state.updates)
-          case .general: general
+          case .general, .updates: general
           case .clipboard: ClipboardSettings(model: state.clipboard, keys: state.keys)
           case .links: LinkSettings(state: state)
           case .apps: AppSettings(catalog: state.catalog, keys: state.keys)
@@ -83,13 +88,13 @@ struct SettingsView: View {
         Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 34, height: 34)
         Text("Flit").font(.system(size: 19, weight: .semibold, design: .rounded))
       }.padding(.horizontal, 5).padding(.vertical, 10)
-      ForEach(SettingsPage.allCases) { page in
+      ForEach(SettingsPage.sidebar) { page in
         if page == .launcher {
           Divider().padding(.vertical, 5)
           Text(Strings.features).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             .padding(.leading, 12)
         }
-        let selected = state.settingsPage == page
+        let selected = state.settingsPage.selection == page
         Button {
           state.settingsPage = page
         } label: {
@@ -117,10 +122,8 @@ struct SettingsView: View {
           state.storageFailed
             ? Strings.storage : state.storage == nil ? Strings.loading : Strings.ready)
         Spacer()
-        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-          as? String
-        {
-          Text(version).monospacedDigit().help(Strings.version)
+        if state.settingsPage.selection != .general {
+          Text(state.updates.current).monospacedDigit().help(Strings.version)
         }
       }.font(.caption).foregroundStyle(.secondary).padding(10)
     }.padding(10).frame(width: 191)
@@ -128,12 +131,36 @@ struct SettingsView: View {
   }
 
   private var general: some View {
+    GeometryReader { viewport in
+      ScrollViewReader { proxy in
+        let revealUpdates = {
+          if state.settingsPage == .updates { proxy.scrollTo(SettingsPage.updates, anchor: .top) }
+        }
+        generalForm(height: viewport.size.height, notesResized: revealUpdates)
+          .onChange(of: state.settingsRequest, initial: true) {
+            if state.settingsPage == .general {
+              // Align the short first section to the bottom to include the form's top inset.
+              proxy.scrollTo(SettingsPage.general, anchor: .bottom)
+            } else {
+              revealUpdates()
+            }
+          }
+          // Wait for the form's clip view to adopt its new height before scrolling.
+          .task(id: viewport.size) {
+            await Task.yield()
+            if !Task.isCancelled { revealUpdates() }
+          }
+      }
+    }
+  }
+
+  private func generalForm(height: CGFloat, notesResized: @escaping () -> Void) -> some View {
     Form {
       Section {
         LoginItemControl()
       } header: {
         SectionTitle(text: Strings.startup, symbol: "power")
-      }
+      }.id(SettingsPage.general)
       Section {
         let access = state.clipboard.permissions
         VStack(spacing: 12) {
@@ -165,6 +192,19 @@ struct SettingsView: View {
       if state.storageFailed {
         Label(Strings.failed, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
       }
+      Section {
+        UpdateSettings(model: state.updates, notesHeight: min(240, max(72, height - 304)),
+          notesResized: notesResized) {
+          state.settingsPage = .updates
+          state.updates.check()
+        }
+      } header: {
+        HStack {
+          SectionTitle(text: Updates.title, symbol: "arrow.triangle.2.circlepath")
+          Spacer()
+          Text("当前版本 " + state.updates.current).monospacedDigit().foregroundStyle(.secondary)
+        }
+      }.id(SettingsPage.updates)
     }.formStyle(.grouped)
   }
 
@@ -201,6 +241,7 @@ struct SettingsView: View {
       } header: {
         SectionTitle(text: Strings.launcherSection, symbol: "magnifyingglass")
       }
+      LauncherLayoutSection()
       LauncherVisibilitySection(commands: state.commands)
     }.formStyle(.grouped)
   }

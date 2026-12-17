@@ -554,3 +554,39 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 以 798668e 准备本地候选。复查远端只有 main，Latest 仍为 0.2.13，未发现开放 PR。FLIT_RESIZE_PREVIEW="$PWD/build/preview" swift test --skip-build --filter resize 退出 0，7/7。bash scripts/check-update.sh 退出 0，覆盖回环 403/429、拒签与缺包、取消、关闭自动安装、篡改、启动失败回滚 1.0.0、手动和自动更新 2.0.0、偏好保留及暂存清理。
 - 隔离程序直接调用 Transfer.latest、ReleaseNotes 和 Release.Asset.download，从 0.2.12 匿名发现 0.2.13，正文读取和两件附件回下载校验退出 0。scripts/build-dmg.sh、hdiutil verify、只读挂载、shasum、codesign --verify --strict、包目录与证书比对退出 0。候选为 org.yhen.flit，LSUIElement 为 true，仅 arm64，最低 macOS 14。签名叶证书与公开 0.2.13 逐字节一致，本地自签未公证。Flit-0.2.14-arm64.dmg 候选 SHA-256 为 a530152f147a771425a61d5f87a52ed63abff7ea35859773075be99116d3fc08。
 - 锁屏期间暂停发布。解锁后串行复测 FLIT_TEST_TRASH=1 swift test、FLIT_TEST_TRASH=1 swift test -c release、.build/debug/Flit --smoke-test --system-only --check-history 和 FLIT_UNIVERSAL=0 scripts/build-app.sh 后的 build/Flit.app/Contents/MacOS/Flit --smoke-test --system-only --check-history。再次核对 origin/main、版本和并发发布。全部验收通过后重验包和证书，快进主线，发布中文正式版，仅上传 DMG 与 .sha256。再从 0.2.13 核对匿名发现、内联说明、回下载校验、挂载验签与标签。真实滚轮、实际多屏交互和 macOS 14 的光标降级未手验，复查步骤见 README。
+
+## 2026-12-17 · 将软件更新并入通用
+
+- 基于 origin/main fecc5eb。侧栏保留通用与六个功能页，通用依次显示启动、权限、软件更新。当前版本在更新分区标题旁显示一次，其他页保留侧栏版本。沿用每日检查、空闲安装、最近检查、进度、取消、重试、稍后与重启流程和原偏好键，未增加依赖。
+- 旧 .updates 路由和菜单检查选中通用并滚到更新分区。重复定位、缩放和说明载入后仍可看到操作按钮。普通打开或重选通用回到顶部。为保留手动重启时更新界面可见的条件，切页、最小化、关闭或滚离更新按钮时等待，手动滚到按钮处也可继续。后台安装仍要求关闭设置。
+- swift build 退出 0。swift test --filter 和 swift test -c release --filter 选取设置、更新、登录和权限用例，分别 18/18（2.199 秒）、18/18（2.396 秒），退出 0。新增路由和离屏滚动回归，使用独立偏好、模拟权限与内存说明。FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict 和 lipo -archs 退出 0，仅 arm64，LSUIElement 为 true，最低 macOS 14，版本仍为 0.2.13（20）。
+- 隔离宿主使用临时标识、独立数据库和偏好，模拟已授权和未授权。初测缩窗后按钮滚出视口、返回顶部偏移 20 点。默认滚动锚点在短内容时出现负偏移，监听整个 Section 会丢掉系统分隔线。改为定位首尾分区并监听窗口和说明高度，复测普通打开偏移 0，未授权时更新入口偏移 304 点。模拟窗口鼠标事件验证每日与空闲开关联动、偏好回读、稍后、通用和页内检查。首次同步投递开关按下和松开时等待鼠标跟踪，停止测试宿主后改为预先排入松开事件，复测退出 0。
+- 锁屏下当前进程单窗捕捉报 -3811，改用 cacheDisplay 生成 build/general-previews/ 的 9 张离屏图。浅色 812 × 636、深色最小内容区 720 × 510，说明区分别 232 和 138 点。696 点合成说明可滚到末行，外层位置不变，检查、取消、更新并重启和稍后均可见。离屏控件为未激活样式，未验证玻璃合成。bash scripts/check-update.sh 退出 0，独立回环夹具验证 403/429、签名和缺包拒绝、等待时取消和关闭选项、篡改拒绝、回滚到 1.0.0、手动与自动升级至 2.0.0、偏好保留和暂存清理。
+- 扩大回归 swift test --skip refreshWithinThirtySeconds 退出 1，避开用户应用目录扫描，废纸篓用例按默认设置跳过。116 项通过，仅 scrollControllerFromSelectionToPNG 在 ScrollTests.swift:181 四次未取得关键窗口，单跑及相同机器上的 fecc5eb 隔离副本均复现。打包应用 --smoke-test --system-only --check-history 退出 133，已通过系统应用索引、输入法、命令、紧凑模式与短码，未到历史与设置阶段。当前与基线 Debug 同样退出 133，均停在 Launcher.swift:567 截图焦点断言。未改动截图代码或放宽测试。
+- 临时宿主、基线副本、打包应用副本与冒烟临时数据库已清理。未安装、改权限、调整版本、推送或发布。与截图改动整合后，在解锁桌面重跑上述焦点测试与联合冒烟，按 README 复查物理点击、最小化恢复和触控板滚动。macOS 14 与真实安装升级待验。
+
+## 2026-12-17 · 启动器位置和可见候选行数（事项 33）
+
+- 基于公开 origin/main fecc5eb。原布局以屏幕可用区中线向上最多 270 点定位顶边，按前 9 条估高，480 点上限通常只能完整显示 6 条同组候选。主搜索改用 40 点行高，分组标题各 28 点另计，按默认两组估算初始位置，为最多三个分组预留展开空间。固定搜索框中心，按边界限制位置，放不下时仅显示完整行。保留常用应用 8 项上限、数据、排序、快捷键和选屏逻辑。历史和侧边预览保留旧定位，动作与参数沿用 48 点行高及原高度上限。
+- 「设置 → 启动器 → 位置与行数」提供滑块和步进按钮。水平和垂直偏移按可用宽高计算，范围各为 ±50%，候选为 1–20 行。独立 launcherLayout 偏好逐字段校验，立即保存，每次唤起读取一次。恢复默认只清除此键。无新增依赖。
+- 使用临时宿主、独立偏好及合成应用和链接，读取实际 NSPanel、搜索框和 NSClipView。1512 × 889 可用区左下角 (0, 60)，空查询 29 项，中心 (756, 547) → (756, 609)，上移 62 点（6.97%），完整显示 6 → 10 条。三组搜索 11 项，显示 5 → 10 条。第 11 条滚动 40 点，从动作菜单返回后仍选中。输入前后搜索框 Y 为 873，紧凑模式为 807。620 × 520 可用区左下角 (450, 200)，空查询中心 (760, 438) → (760, 466)，6 → 8 条，搜索 5 → 6 条，搜索框 Y 保持 676。设置 20 行后，小屏仍显示 8 项，负坐标 2000 × 1400 可用区完整显示 20 项并可选第 21 项。
+- 单窗捕捉在锁屏下返回 -3811，使用 cacheDisplay 合成实色面板及坐标标线。首次临时宿主批编译缺少目标文件，改为完整模块编译后退出 0。模拟设置控件点击，右移 19%、下移 10%、7 行立即保存，切页和重新唤起读回，输入时保持不动。恢复默认后复核。离屏滑块缓存未即时重绘，检查控件真实值并重新进入页面后生成设置图。对比图与坐标见 build/launcher-preview 下 regular.png、small.png、regular-search.png、small-search.png、regular-11.png、custom.png、metrics.csv 和 settings 目录。
+- 初测手动滚动后同首项过滤残留 52 点偏移，改为每次主搜索更新时滚到选中项。新增 1 行测试首次退出 1，原 210 点最小高度留下 2 点余量，改为空状态单独使用该高度。swift build 退出 0，swift test --filter 及对应 -c release 均退出 0，启动器、排名、短码和预览专项各 27/27，含 1、4、10、20 行同组与跨组滚动。FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict、lipo 和 Info.plist 检查退出 0，仅 arm64，0.2.13（20），最低 macOS 14，LSUIElement 为 true。
+- 锁屏单屏 macOS 26.7.4。追加设置前 FLIT_TEST_TRASH=1 swift test 和 -c release 均退出 1，分别 120/121。追加后 Debug 全量退出 1，123/124。仅 scrollControllerFromSelectionToPNG 在 ScrollTests.swift:181 四次无关键窗口，基线隔离复跑相同。正式包 --smoke-test --system-only --check-history 退出 133，已通过输入法、方向键选中第 11/29 条、命令可见性、紧凑位置和短码。基线和当前 Debug 同样停在 checkCaptureFocus。独立诊断确认截图与启动器均未取得键盘焦点，启动器可见且位置未动。专用粘贴板的独立历史检查三条命中、身份跟随、截图入库与筛选隔离通过，检查侧边预览时面板未获得焦点，退出 1。未修改截图逻辑或放宽断言。
+- 已清理冒烟临时库。并发测试中部分同名格式的随机测试偏好无法确定归属，未批量删除。未安装、改版号、改权限或推送。整合后在解锁桌面串行复跑上述全量测试和联合冒烟，按 README T1 在双屏、不同 Dock 方位和紧凑模式下手验焦点及位置。macOS 14、实体按键及多屏尚未实测。
+
+### 事项 32 与 33 的临时整合
+
+- 在独立临时分支合并 1e23aba（启动器）与 b96dcf0（通用更新）。仅 PROGRESS.md 追加位置冲突，保留双方文档、设置与测试。供事项 31 直接合并此整合提交，包含下面的缩窗修正。
+- 集成宿主隔离偏好和数据库，模拟授权、更新和鼠标事件。实测在启动器设置右移 19%、下移 10%、7 行，点击通用并切换每日检查和空闲安装，再返回启动器，偏好保持不变。唤起有 21 项命令的面板为 (703, 248, 680, 448)，第 8 项可选，搜索框 Y 为 662。恢复默认后面板为 (416, 339, 680, 568)，更新开关仍同时关闭。点击检查更新进入通用的更新分区，未联网或安装。
+- 首次联测宿主退出 1。已授权、长说明、从 812 × 636 缩至 720 × 510 时按钮滚出视口，独立窗口复现 3/3，普通离屏测试未复现。实测外层滚动位置为 132，仍按旧视口高度 568 计算。整合分支延后至视口完成布局再定位，复测 3/3 为 258，按钮可见。补充已授权透明窗口与原未授权用例，切回启动器后重启条件仍关闭。交互复跑退出 0。浅色、深色共 8 张预览在 build/launcher-preview/integrated，含 launcher-default、launcher-custom、launcher-reset、launcher-small-dark、general、general-idle、updates 和 updates-small-dark。
+- 缩窗修正前后 swift build 与 FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict、架构和版本校验均退出 0，仅 arm64，0.2.13（20）。FLIT_TEST_TRASH=1 swift test --filter 专项 Debug 和 Release 均退出 0，各 45/45。全量两种构建各 125/126，退出 1，仍只有 ScrollTests.swift:181 四次无法取得关键窗口。打包冒烟 --smoke-test --system-only --check-history 两次均在通过短码后退出 133，症状和基线一致。待解锁后复跑焦点、联合冒烟和实体双屏操作。
+- 临时宿主、基线、测试应用与可识别的临时数据库已清理。未更新版号、安装、推送或发布。
+
+### 0.2.14（21）三项整合与离线复核
+
+- 在截图分支 c59fcdc 合入完整提交 535fbf2，保留 1e23aba 启动器自定义、b96dcf0 通用更新、整合时的缩窗修复及 798668e 截图调整。只有 PROGRESS.md 追加位置冲突，保留两边记录。逐文件比对双方改动的源码、测试和打包脚本与各自父提交一致，README.md 和 SPEC.md 保留全部新增内容。无新依赖。
+- swift build、swift build -c release --disable-automatic-resolution 和 FLIT_UNIVERSAL=0 scripts/build-app.sh 退出 0。FLIT_TEST_TRASH=1 swift test --disable-automatic-resolution --skip 'scrollControllerFromSelectionToPNG|refreshWithinThirtySeconds' 和对应 -c release 退出 0，Debug 131/131（5.853 秒）、Release 131/131（5.625 秒）。本轮限定离线隔离测试，留待解锁后跑完整套件，未改动焦点断言。暂留的两项分别需要系统键盘焦点和扫描本机应用目录。
+- 临时 Swift 宿主链接整合后的 Debug 模块，独立 UUID 偏好、专用粘贴板、合成行与更新说明、模拟授权，三轮退出 0，含明暗外观。更新入口从 812 × 636 缩至 720 × 510，表单偏移 234 → 258 点，重启按钮保持可见。负坐标屏幕模拟右移 19%、下移 10%、7 行，21 条同组候选的面板为 680 × 448，选第 8 条滚动 40 点。仅缓存此合成列表，调整标注后的选区并拷贝 1064 × 420 像素。缩小再扩大滚动选区验证启动条件，取消不改粘贴板。期间截图占用标记生效，结束后保留候选、几何与更新偏好。重置位置和行数后为 680 × 568，返回通用仍定位到更新分区。
+- bash scripts/check-update.sh 退出 0，回环测试覆盖 403/429、签名和缺包拒绝、取消与关闭自动安装、篡改拒绝、早退回滚到 1.0.0、手动和自动更新至 2.0.0、偏好保留与暂存清理。scripts/build-dmg.sh、hdiutil verify、只读挂载、严格验签、包目录比对、SHA-256 校验均退出 0。org.yhen.flit 0.2.14（21），LSUIElement 为 true，仅 arm64，最低 macOS 14。叶证书与前一候选逐字节一致，摘要与上轮实测公开 0.2.13 一致，仍为自签未公证。整合后的 build/Flit-0.2.14-arm64.dmg 已替换旧候选，SHA-256 为 1072f9db5edde01afc14781926a1e3b30d9b9c28b67617b1180f5f6dfb3df4bd。
+- 已卸载映像并清理测试宿主、打包应用和多余磁盘映像。本次仅本地合并，不推送、打标签、发布、安装或更改权限。收到解锁通知后串行跑两种配置的未筛选全量测试，重新打包后跑 Debug 和正式包 --smoke-test --system-only --check-history，核对滚动控制栏和启动器焦点、设置入口及历史。真实多屏、物理操作与 macOS 14 仍待手验。发版前需复核主线、版本和最终包，发布后再验标签、匿名更新、内联说明及回下载。
