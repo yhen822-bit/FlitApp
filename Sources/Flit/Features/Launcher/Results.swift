@@ -49,7 +49,13 @@ struct Selection {
 
 @MainActor @Observable
 final class Results {
-  var rows: [ResultRow] = []
+  private(set) var scrollRevision = 0
+  var rows: [ResultRow] = [] {
+    didSet {
+      // A new search can keep the first ID and selection after a manual scroll.
+      if mainSearch || rows.first?.id != oldValue.first?.id { scrollRevision += 1 }
+    }
+  }
   var selection = Selection()
   var enteringParameter = false
   var hasHistory = false
@@ -57,6 +63,8 @@ final class Results {
   var targetTitle = ""
   var renaming = false
   var history = false
+  var mainSearch: Bool { !history && !actionMode && !enteringParameter && !renaming }
+  var rowHeight: CGFloat { mainSearch ? LauncherLayout.row : PanelMetrics.row }
   static let filterHeight: CGFloat = 48
   var showsFilters: Bool { history && !actionMode && !renaming }
   var filter = HistoryFilter.all
@@ -162,7 +170,7 @@ struct ResultsView: View {
       }.padding(.vertical, PanelMetrics.inset).onChange(of: model.selection.index) { _, index in
         proxy.scrollTo(index)
       }
-      .onChange(of: model.rows.first?.id) { _, _ in
+      .onChange(of: model.scrollRevision) { _, _ in
         hovering = nil
         proxy.scrollTo(model.selection.index, anchor: .top)
       }
@@ -319,7 +327,7 @@ struct ResultsView: View {
           .layoutPriority(model.history ? 2 : 0)
       }
       if selected && differentiate { Image(systemName: "checkmark") }
-    }.padding(.horizontal, 12).frame(height: PanelMetrics.row - 2)
+    }.padding(.horizontal, 12).frame(height: model.rowHeight - 2)
       .background(ChoiceSurface(selected: selected, hovered: hovering == index))
       .padding(.vertical, 1).contentShape(Rectangle())
       .onContinuousHover { phase in

@@ -201,6 +201,7 @@ struct SettingsView: View {
       } header: {
         SectionTitle(text: Strings.launcherSection, symbol: "magnifyingglass")
       }
+      LauncherLayoutSection()
       LauncherVisibilitySection(commands: state.commands)
     }.formStyle(.grouped)
   }

@@ -39,6 +39,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   private let magnifier = NSImageView()
   private lazy var list = NSHostingView(rootView: ResultsView(model: results))
   private var anchor: CGRect = .zero
+  private var layoutPreferences = LauncherPreferences()
   private var generation = 0
   private var previousQuery = ""
   private var previousIndex = 0
@@ -147,6 +148,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     generation += 1
     let token = generation
     front.capture()
+    layoutPreferences = LauncherPreferences.read()
     let placement = Preferences.current.integer(forKey: "screen")
     let screens = NSScreen.screens
     let pointer = screens.first { $0.frame.contains(NSEvent.mouseLocation) }
@@ -357,26 +359,19 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     layout()
   }
 
-  private var compact: Bool {
-    Preferences.current.bool(forKey: "compact") && !results.history && !results.actionMode
-      && parameters == nil && renaming == nil
-      && search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-  }
+  private var compact: Bool { Preferences.current.bool(forKey: "compact") }
 
   private func layout() {
-    let width = min(anchor.width - 20, 680)
-    let visibleRows = results.rows.prefix(9)
-    list.isHidden = compact
-    let header = list.isHidden ? 60 : PanelMetrics.header
-    let filters = results.showsFilters ? Results.filterHeight : 0
-    let height =
-      list.isHidden
-      ? header
-      : PanelMetrics.height(
-        groups: visibleRows.map(\.group), preview: results.preview != nil,
-        available: anchor.height - 20 - filters) + filters
     results.enteringParameter = parameters != nil
     results.hasHistory = !state.clipboard.entries.isEmpty
+    let layout = LauncherLayout(
+      in: anchor, results: results, compact: compact,
+      emptyQuery: search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      preferences: layoutPreferences)
+    list.isHidden = layout.collapsed
+    let header = layout.header
+    let width = layout.frame.width
+    let height = layout.frame.height
     magnifier.image = NSImage(
       systemSymbolName:
         results.actionMode
@@ -384,11 +379,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         : results.history ? "clipboard" : parameters != nil ? "link" : "magnifyingglass",
       accessibilityDescription: search.placeholderString)?
       .withSymbolConfiguration(.init(pointSize: 21, weight: .medium))
-    let top = min(anchor.maxY - 10, anchor.midY + min(270, anchor.height * 0.37))
-    let y = round(max(anchor.minY + 10, top - height))
-    panel.setFrame(
-      NSRect(x: anchor.midX - width / 2, y: y, width: width, height: height).integral, display: true
-    )
+    panel.setFrame(layout.frame, display: true)
     let center = height - header / 2
     search.frame = CGRect(x: 56, y: center - 15, width: width - 126, height: 30)
     magnifier.frame = CGRect(x: 20, y: center - 13, width: 26, height: 26)
@@ -612,6 +603,11 @@ extension Launcher {
     precondition(!visible, "Second Esc")
     print("PASS: first character and two-stage Escape")
     toggle()
+    let total = state.catalog.favorites.count + state.commands.visible.count
+    precondition(results.rows.count == total && total > 10)
+    for _ in 0..<10 { key(kVK_DownArrow, "\u{F701}") }
+    precondition(results.selection.index == 10)
+    print("PASS: Down selects candidate 11 of \(total) without truncation")
     results.selection.index = results.rows.firstIndex { $0.id == ResultRow.settings.id }!
     actions()
     precondition(results.actionMode)
@@ -639,13 +635,16 @@ extension Launcher {
     defer { preferences.removeObject(forKey: "compact") }
     toggle()
     precondition(list.isHidden && results.rows.isEmpty && panel.frame.height == 60)
+    let fieldY = panel.frame.minY + search.frame.midY
     key(kVK_Return, "\r")
     precondition(visible)
     key(kVK_ANSI_S, "s")
     for _ in 0..<100 where list.isHidden { try? await Task.sleep(for: .milliseconds(10)) }
     precondition(!list.isHidden && panel.frame.height > 60 && !results.rows.isEmpty)
+    precondition(panel.frame.minY + search.frame.midY == fieldY)
     key(kVK_Escape, "\u{1B}")
     precondition(list.isHidden && results.rows.isEmpty)
+    precondition(panel.frame.minY + search.frame.midY == fieldY)
     hide()
     print("PASS: compact launcher collapse, expand and clear")
 

@@ -7,11 +7,15 @@ enum PanelMetrics {
   static let section: CGFloat = 28
   static let inset: CGFloat = 12
   static let radius: CGFloat = 28
+  static let chrome = header + footer + 2 * inset
 
   static func height(groups: [String], preview: Bool, available: CGFloat) -> CGFloat {
     let limit = min(available, 480)
-    guard !preview else { return limit }
-    var total = header + footer + 2 * inset
+    return preview ? limit : listHeight(groups: groups, row: row, limit: limit)
+  }
+
+  static func listHeight(groups: [String], row: CGFloat, limit: CGFloat) -> CGFloat {
+    var total = chrome
     var previous: String?
     for group in groups {
       let next = total + row + (previous == group ? 0 : section)
@@ -19,7 +23,7 @@ enum PanelMetrics {
       total = next
       previous = group
     }
-    return min(limit, max(210, total))
+    return min(limit, total == chrome ? 210 : total)
   }
 }
 

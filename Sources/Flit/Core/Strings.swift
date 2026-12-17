@@ -65,8 +65,19 @@ extension Strings {
   static let clear = "清除"
   static let reset = "恢复默认"
   static let record = "录制"
-  static let screen = "显示位置"
+  static let screen = "所在屏幕"
   static let screens = ["鼠标所在屏", "前台窗口所在屏", "主屏"]
+  static let launcherLayout = "位置与行数"
+  static let horizontalOffset = "水平偏移"
+  static let verticalOffset = "垂直偏移"
+  static let visibleRows = "候选行数"
+  static let layoutHint = "偏移按所选屏幕的可用宽高计算。下次唤起生效，空间不足时自动调整位置和行数。"
+  static func offset(_ value: Int, horizontal: Bool) -> String {
+    if value == 0 { return horizontal ? "居中 0%" : "原位 0%" }
+    let direction = horizontal ? (value < 0 ? "左移" : "右移") : (value < 0 ? "下移" : "上移")
+    return "\(direction) \(abs(value))%"
+  }
+  static func rowCount(_ value: Int) -> String { "\(value) 行" }
   static let shortcuts = "快捷键"
 }
 
