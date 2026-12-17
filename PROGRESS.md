@@ -548,3 +548,9 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 初次用 NSPanel.sendEvent 传递合成事件，三个用例退出 1，非活跃面板丢失第一次按下。SelectionView 接受首次点击后，三个原样复测退出 0。按 README 运行明暗离屏预览，四图在 build/preview，八个点、标注、遮罩和 1184 × 600 标签可见。离屏缓存不合成系统玻璃材质。另测负坐标面板、贴边、窄条、窗口选择、拖动反向及键盘互斥。用临时粘贴板、文件及钉图，比对 2 倍图上半点边界的 1134 × 630 输出与合并原图后独立裁剪结果，逐像素一致。
 - swift build、swift build -c release、FLIT_UNIVERSAL=0 scripts/build-app.sh 均退出 0。首轮 Debug 122/123。补充工具栏和尺寸标签避让用例后，FLIT_TEST_TRASH=1 swift test 和 FLIT_TEST_TRASH=1 swift test -c release 均退出 1，分别 123/124（27.420 秒）、123/124（27.261 秒）。七项新增测试全部通过。仅 scrollControllerFromSelectionToPNG 的四次 activeScrollControls 焦点断言失败，返回 nil。最终选区传递、锁定后拒绝旧事件、停止、取消和长图像素断言通过。
 - 系统报告 CGSSessionScreenIsLocked=Yes。原主线隔离源码同一测试退出 1，四次同样失败。独立空白非激活 NSPanel 可见但无法成为键盘窗口。Debug 和原主线 Debug 分别运行 --smoke-test --system-only --check-history，均在输入法、启动器、短码通过后退出 133，Launcher.swift 第 567 行截图焦点组合断言失败。候选应用同样在短码后退出 133，未输出具体断言。保留原检查，未改系统授权和本机安装，未采集真实桌面或剪贴板。
+
+### 0.2.14（21）候选包
+
+- 以 798668e 准备本地候选。复查远端只有 main，Latest 仍为 0.2.13，未发现开放 PR。FLIT_RESIZE_PREVIEW="$PWD/build/preview" swift test --skip-build --filter resize 退出 0，7/7。bash scripts/check-update.sh 退出 0，覆盖回环 403/429、拒签与缺包、取消、关闭自动安装、篡改、启动失败回滚 1.0.0、手动和自动更新 2.0.0、偏好保留及暂存清理。
+- 隔离程序直接调用 Transfer.latest、ReleaseNotes 和 Release.Asset.download，从 0.2.12 匿名发现 0.2.13，正文读取和两件附件回下载校验退出 0。scripts/build-dmg.sh、hdiutil verify、只读挂载、shasum、codesign --verify --strict、包目录与证书比对退出 0。候选为 org.yhen.flit，LSUIElement 为 true，仅 arm64，最低 macOS 14。签名叶证书与公开 0.2.13 逐字节一致，本地自签未公证。Flit-0.2.14-arm64.dmg 候选 SHA-256 为 a530152f147a771425a61d5f87a52ed63abff7ea35859773075be99116d3fc08。
+- 锁屏期间暂停发布。解锁后串行复测 FLIT_TEST_TRASH=1 swift test、FLIT_TEST_TRASH=1 swift test -c release、.build/debug/Flit --smoke-test --system-only --check-history 和 FLIT_UNIVERSAL=0 scripts/build-app.sh 后的 build/Flit.app/Contents/MacOS/Flit --smoke-test --system-only --check-history。再次核对 origin/main、版本和并发发布。全部验收通过后重验包和证书，快进主线，发布中文正式版，仅上传 DMG 与 .sha256。再从 0.2.13 核对匿名发现、内联说明、回下载校验、挂载验签与标签。真实滚轮、实际多屏交互和 macOS 14 的光标降级未手验，复查步骤见 README。
