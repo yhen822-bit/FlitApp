@@ -540,3 +540,13 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - swift build、swift build -c release、FLIT_UNIVERSAL=0 scripts/build-app.sh、FLIT_TEST_TRASH=1 swift test 和 FLIT_TEST_TRASH=1 swift test -c release 退出 0，Debug 117/117（25.550 秒）、Release 117/117（25.574 秒）。公开 0.2.12 DMG 通过 SHA-256 及严格验签，首次提取证书参数少等号退出 1，改用 --extract-certificates= 前缀重试成功，叶证书与本版逐字节相同。
 - bash scripts/check-update.sh 退出 0，覆盖 403/429、签名拒绝、缺包、取消和关闭自动安装、篡改、早退回滚到 1.0.0、手动和自动升级到 2.0.0、偏好保留与暂存清理。正式包 --smoke-test --system-only --check-history 退出 0，历史三条命中、侧边预览、截图、设置与退出通过。
 - scripts/build-dmg.sh、hdiutil verify、只读挂载、严格验签、目录比对及版本架构检查退出 0。仅 arm64，macOS 14 起，本地自签未公证。Flit-0.2.13-arm64.dmg SHA-256 为 5e2e1ba27035686ae00e3cfaa71367123f77bbbc91d3ddf70655dc722a0ecfcb。发布后核对 Latest、主线和标签、匿名发现、正文与附件回下载。未修改本机安装、用户数据或权限。
+
+## 2026-12-17 · 将软件更新并入通用
+
+- 基于 origin/main fecc5eb。侧栏保留通用与六个功能页，通用依次显示启动、权限、软件更新。当前版本在更新分区标题旁显示一次，其他页保留侧栏版本。沿用每日检查、空闲安装、最近检查、进度、取消、重试、稍后与重启流程和原偏好键，未增加依赖。
+- 旧 .updates 路由和菜单检查选中通用并滚到更新分区。重复定位、缩放和说明载入后仍可看到操作按钮。普通打开或重选通用回到顶部。为保留手动重启时更新界面可见的条件，切页、最小化、关闭或滚离更新按钮时等待，手动滚到按钮处也可继续。后台安装仍要求关闭设置。
+- swift build 退出 0。swift test --filter 和 swift test -c release --filter 选取设置、更新、登录和权限用例，分别 18/18（2.199 秒）、18/18（2.396 秒），退出 0。新增路由和离屏滚动回归，使用独立偏好、模拟权限与内存说明。FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict 和 lipo -archs 退出 0，仅 arm64，LSUIElement 为 true，最低 macOS 14，版本仍为 0.2.13（20）。
+- 隔离宿主使用临时标识、独立数据库和偏好，模拟已授权和未授权。初测缩窗后按钮滚出视口、返回顶部偏移 20 点。默认滚动锚点在短内容时出现负偏移，监听整个 Section 会丢掉系统分隔线。改为定位首尾分区并监听窗口和说明高度，复测普通打开偏移 0，未授权时更新入口偏移 304 点。模拟窗口鼠标事件验证每日与空闲开关联动、偏好回读、稍后、通用和页内检查。首次同步投递开关按下和松开时等待鼠标跟踪，停止测试宿主后改为预先排入松开事件，复测退出 0。
+- 锁屏下当前进程单窗捕捉报 -3811，改用 cacheDisplay 生成 build/general-previews/ 的 9 张离屏图。浅色 812 × 636、深色最小内容区 720 × 510，说明区分别 232 和 138 点。696 点合成说明可滚到末行，外层位置不变，检查、取消、更新并重启和稍后均可见。离屏控件为未激活样式，未验证玻璃合成。bash scripts/check-update.sh 退出 0，独立回环夹具验证 403/429、签名和缺包拒绝、等待时取消和关闭选项、篡改拒绝、回滚到 1.0.0、手动与自动升级至 2.0.0、偏好保留和暂存清理。
+- 扩大回归 swift test --skip refreshWithinThirtySeconds 退出 1，避开用户应用目录扫描，废纸篓用例按默认设置跳过。116 项通过，仅 scrollControllerFromSelectionToPNG 在 ScrollTests.swift:181 四次未取得关键窗口，单跑及相同机器上的 fecc5eb 隔离副本均复现。打包应用 --smoke-test --system-only --check-history 退出 133，已通过系统应用索引、输入法、命令、紧凑模式与短码，未到历史与设置阶段。当前与基线 Debug 同样退出 133，均停在 Launcher.swift:567 截图焦点断言。未改动截图代码或放宽测试。
+- 临时宿主、基线副本、打包应用副本与冒烟临时数据库已清理。未安装、改权限、调整版本、推送或发布。与截图改动整合后，在解锁桌面重跑上述焦点测试与联合冒烟，按 README 复查物理点击、最小化恢复和触控板滚动。macOS 14 与真实安装升级待验。
