@@ -176,9 +176,23 @@ private final class StripeSource: ScrollSource {
         clickCount: 1, pressure: 1))
     }
     view.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 150, y: 200)))
-    view.mouseUp(with: try mouse(.leftMouseUp, CGPoint(x: 233, y: 320)))
+    let final = CGPoint(x: 233, y: 320)
+    if scenario == .bottom {
+      let initial = CGPoint(x: 318, y: 365)
+      view.mouseUp(with: try mouse(.leftMouseUp, initial))
+      view.mouseDown(with: try mouse(.leftMouseDown, initial))
+      view.mouseDragged(with: try mouse(.leftMouseDragged, final))
+      view.startScroll()
+      #expect(controller.scrollTask == nil)
+    }
+    view.mouseUp(with: try mouse(.leftMouseUp, final))
     view.startScroll()
     #expect(ScreenshotController.activeScrollControls == CGWindowID(panel.windowNumber))
+    // Late events from the old selection cannot alter a running capture.
+    view.mouseDown(with: try mouse(.leftMouseDown, final))
+    view.mouseDragged(with: try mouse(.leftMouseDragged, .zero))
+    view.mouseUp(with: try mouse(.leftMouseUp, .zero))
+    #expect(view.selection == CGRect(x: 150, y: 200, width: 83, height: 120))
     let job = try #require(controller.scrollTask)
     await job.value
     #expect(source.selection == CGRect(x: 150, y: 200, width: 83, height: 120))

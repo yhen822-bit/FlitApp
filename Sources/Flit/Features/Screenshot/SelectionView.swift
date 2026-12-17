@@ -4,14 +4,48 @@ import UniformTypeIdentifiers
 
 enum ShotLayout {
   static func toolbar(_ size: CGSize, selection: CGRect, bounds: CGRect) -> CGRect {
-    let gap: CGFloat = 8
-    let x = max(bounds.minX + gap, min(selection.maxX - size.width, bounds.maxX - size.width - gap))
-    let below = selection.minY - gap - size.height
-    let above = selection.maxY + gap
-    let y =
-      below >= bounds.minY + gap
-      ? below : (above + size.height <= bounds.maxY - gap ? above : bounds.minY + gap)
+    let area = bounds.insetBy(dx: 8, dy: 8)
+    let gap: CGFloat = 12
+    var x = max(area.minX, min(selection.maxX - size.width, area.maxX - size.width))
+    var y = selection.minY - gap - size.height
+    if y < area.minY {
+      y = selection.maxY + gap
+      if y + size.height > area.maxY {
+        // Even a full-height selection needs a reachable bottom edge.
+        y = min(area.maxY - size.height, selection.minY + gap)
+        if selection.maxX + gap + size.width <= area.maxX {
+          x = selection.maxX + gap
+        } else if selection.minX - gap - size.width >= area.minX {
+          x = selection.minX - gap - size.width
+        }
+      }
+    }
     return CGRect(origin: CGPoint(x: x, y: y), size: size)
+  }
+
+  static func badge(_ size: CGSize, selection: CGRect, bounds: CGRect, toolbar: CGRect?) -> CGRect {
+    let gap: CGFloat = 12
+    let area = bounds.insetBy(dx: 4, dy: 4)
+    let x = max(area.minX, min(selection.minX, area.maxX - size.width))
+    let y = min(area.maxY - size.height, max(area.minY, selection.maxY - size.height))
+    let inside = CGRect(x: selection.minX + gap, y: selection.maxY - gap - size.height,
+      width: size.width, height: size.height)
+    var candidates = [
+      CGPoint(x: x, y: selection.maxY + gap),
+      CGPoint(x: x, y: selection.minY - gap - size.height),
+      CGPoint(x: selection.maxX + gap, y: y),
+      CGPoint(x: selection.minX - gap - size.width, y: y),
+    ]
+    if selection.insetBy(dx: gap, dy: gap).contains(inside) { candidates.append(inside.origin) }
+    if let toolbar {
+      candidates.append(CGPoint(x: x, y: toolbar.maxY + gap))
+      candidates.append(CGPoint(x: x, y: toolbar.minY - gap - size.height))
+    }
+    for origin in candidates {
+      let rect = CGRect(origin: origin, size: size)
+      if area.contains(rect), toolbar?.intersects(rect) != true { return rect }
+    }
+    return CGRect(x: x, y: y, width: size.width, height: size.height)
   }
 }
 
@@ -21,6 +55,7 @@ final class DrawingState {
   var ink = Color.red
   var width: CGFloat = 4
   var palette = false
+  var scrollSizeValid = false
   var text = ""
   var history = MarkHistory()
   weak var view: SelectionView?
@@ -43,6 +78,7 @@ final class SelectionView: NSView {
   weak var controller: ScreenshotController?
   private(set) var selection = CGRect.zero
   private var start: CGPoint?
+  private var resize: SelectionResize?
   private var draft: Mark?
   private var windowMode = false
   private var exportID: UUID?
@@ -63,6 +99,7 @@ final class SelectionView: NSView {
   }
 
   func startScroll() {
+    guard scrolling, toolbar != nil, resize == nil, state.scrollSizeValid else { return }
     controller?.startScroll(self)
   }
   private var scale: CGFloat { image.bounds.width / imageFrame.width }
@@ -100,8 +137,16 @@ final class SelectionView: NSView {
   }
   required init?(coder: NSCoder) { nil }
   override var acceptsFirstResponder: Bool { true }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  private func handle(at point: CGPoint) -> SelectionHandle? {
+    guard !editing, toolbar != nil, controller != nil, exportID == nil else { return nil }
+    return SelectionHandle.hit(point, in: selection)
+  }
 
   func pointer(at point: CGPoint) -> NSCursor {
+    if let resize { return ShotCursor.resize(resize.handle) }
+    if let draft { return draft.tool == .text ? .iBeam : .crosshair }
     if let modes, !modes.isHidden, modes.frame.contains(point) {
       return modes.pointer(at: modes.convert(point, from: self))
     }
@@ -110,6 +155,7 @@ final class SelectionView: NSView {
       let hit = toolbar.hitTest(point)
       return hit is NSTextView || hit is NSTextField ? .iBeam : .arrow
     }
+    if let handle = handle(at: point) { return ShotCursor.resize(handle) }
     if scrolling || !selection.contains(point) { return .arrow }
     return state.tool == .text ? .iBeam : .crosshair
   }
@@ -117,7 +163,7 @@ final class SelectionView: NSView {
   func refreshPointer(at location: CGPoint) {
     guard window?.isVisible == true, controller != nil else { return }
     let point = convert(location, from: nil)
-    guard bounds.contains(point) else { return }
+    guard resize != nil || bounds.contains(point) else { return }
     let cursor = pointer(at: point)
     if NSCursor.current !== cursor { cursor.set() }
   }
@@ -180,25 +226,28 @@ final class SelectionView: NSView {
     draft?.draw(in: ctx, image: image)
     ctx.restoreGState()
     ctx.setStrokeColor(NSColor.systemBlue.cgColor)
-    ctx.stroke(selection.insetBy(dx: -0.75, dy: -0.75), width: 1.5)
-    let label =
-      "\(Int(crop.width)) × \(Int(crop.height))"
-      + (toolbar == nil || scrolling ? "" : "  ·  " + (review ? Strings.scrollReview : Strings.doubleCopy))
+    ctx.stroke(selection.insetBy(dx: -0.75, dy: -0.75)
+      .intersection(bounds.insetBy(dx: 0.75, dy: 0.75)), width: 1.5)
+    if !editing, toolbar != nil {
+      SelectionHandle.draw(in: ctx, selection: selection, bounds: bounds, active: resize?.handle)
+    }
+    var label = "\(Int(crop.width)) × \(Int(crop.height))"
+    if toolbar != nil {
+      if !scrolling { label += "  ·  " + (review ? Strings.scrollReview : Strings.doubleCopy) }
+      else if !state.scrollSizeValid { label += "  ·  " + Strings.scrollMinimum }
+    }
     let badge = NSAttributedString(
       string: label,
       attributes: [
         .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
         .foregroundColor: NSColor.white,
       ])
-    let rect = CGRect(
-      x: min(selection.minX + 8, bounds.maxX - badge.size().width - 12),
-      y: min(bounds.maxY - 30, selection.maxY + 8), width: badge.size().width,
-      height: badge.size().height)
-    if toolbar?.frame.intersects(rect) != true {
-      NSColor.black.withAlphaComponent(0.7).setFill()
-      NSBezierPath(roundedRect: rect.insetBy(dx: -7, dy: -4), xRadius: 6, yRadius: 6).fill()
-      badge.draw(in: rect)
-    }
+    let size = CGSize(width: min(bounds.width - 8, ceil(badge.size().width) + 14),
+      height: ceil(badge.size().height) + 8)
+    let rect = ShotLayout.badge(size, selection: selection, bounds: bounds, toolbar: toolbar?.frame)
+    NSColor.black.withAlphaComponent(0.7).setFill()
+    NSBezierPath(roundedRect: rect, xRadius: 6, yRadius: 6).fill()
+    badge.draw(with: rect.insetBy(dx: 7, dy: 4), options: [.truncatesLastVisibleLine, .usesLineFragmentOrigin])
     hint?.draw()
   }
 
@@ -237,6 +286,7 @@ final class SelectionView: NSView {
     state.history = MarkHistory()
     draft = nil
     start = nil
+    resize = nil
     windowMode = false
     needsDisplay = true
   }
@@ -252,9 +302,13 @@ final class SelectionView: NSView {
   }
   func positionTools() {
     hint = nil
+    if scrolling {
+      state.scrollSizeValid = (try? ScrollTarget.local(selection, size: bounds.size)) != nil
+    }
     let size = CGSize(
       width: min(scrolling ? 288 : 588, bounds.width - 16), height: state.tool == .text || state.palette ? 84 : 48)
     toolbar?.frame = ShotLayout.toolbar(size, selection: selection, bounds: bounds)
+    needsDisplay = true
   }
 
   override func mouseMoved(with event: NSEvent) {
@@ -263,23 +317,34 @@ final class SelectionView: NSView {
     hoverWindow(convert(event.locationInWindow, from: nil))
   }
   private func hoverWindow(_ point: CGPoint) {
-    selection = (windows.first { $0.contains(point) } ?? bounds).intersection(bounds)
+    select(windows.first { $0.contains(point) } ?? bounds)
+  }
+
+  private func select(_ rect: CGRect) {
+    let clipped = rect.intersection(bounds)
+    selection = scrolling ? ScrollTarget.aligned(clipped) : clipped
     needsDisplay = true
   }
+
   override func mouseDown(with event: NSEvent) {
-    guard exportID == nil else { return }
+    guard exportID == nil, controller != nil else { return }
+    let p = convert(event.locationInWindow, from: nil)
+    guard toolbar?.frame.contains(p) != true else { return }
     controller?.choose(self)
     window?.makeFirstResponder(self)
-    let p = convert(event.locationInWindow, from: nil)
     if toolbar == nil {
       if windowMode {
         hoverWindow(p)
         windowMode = false
-        showTools()
+        completeSelection()
       } else {
         modes?.isHidden = true
         start = p
       }
+    } else if let handle = handle(at: p) {
+      resize = SelectionResize(handle: handle, original: selection, press: p)
+      refreshPointer(at: event.locationInWindow)
+      needsDisplay = true
     } else if !scrolling && selection.contains(p) {
       if event.clickCount == 2 {
         export()
@@ -291,24 +356,37 @@ final class SelectionView: NSView {
     }
   }
   override func mouseDragged(with event: NSEvent) {
+    guard controller != nil else { return }
     let p = convert(event.locationInWindow, from: nil)
-    if let start {
-      selection = CGRect(x: start.x, y: start.y, width: p.x - start.x, height: p.y - start.y)
-        .standardized.intersection(bounds)
+    if let resize {
+      select(resize.rect(at: p, in: bounds))
+      positionTools()
+    } else if let start {
+      select(CGRect(x: start.x, y: start.y, width: p.x - start.x, height: p.y - start.y).standardized)
     } else if let first = draft?.points.first {
       if state.tool == .pen {
         draft?.points.append(pixels(p))
       } else {
         draft?.points = [first, pixels(p)]
       }
+      needsDisplay = true
     }
-    needsDisplay = true
   }
+
+  private func completeSelection() {
+    if min(selection.width, selection.height) >= SelectionHandle.minimum { showTools() }
+    else { reset() }
+  }
+
   override func mouseUp(with event: NSEvent) {
-    if start != nil {
+    guard controller != nil else { return }
+    if resize != nil {
+      mouseDragged(with: event)
+      resize = nil
+    } else if start != nil {
       mouseDragged(with: event)
       start = nil
-      if selection.width >= 2 && selection.height >= 2 { showTools() } else { reset() }
+      completeSelection()
     } else if let mark = draft {
       if mark.tool == .text {
         if !mark.text.isEmpty {
@@ -327,7 +405,7 @@ final class SelectionView: NSView {
       controller?.finish()
       return true
     }
-    guard exportID == nil else { return true }
+    guard exportID == nil, resize == nil else { return true }
     if window?.firstResponder is NSTextView { return false }
     if event.keyCode == kVK_Space && toolbar == nil && start == nil {
       windowMode.toggle()
@@ -356,7 +434,7 @@ final class SelectionView: NSView {
   }
 
   func save() {
-    guard exportID == nil, controller != nil else { return }
+    guard !scrolling, exportID == nil, resize == nil, controller != nil else { return }
     controller?.setHidden(true)
     let panel = NSSavePanel()
     panel.allowedContentTypes = [.png]
@@ -372,7 +450,7 @@ final class SelectionView: NSView {
   enum Destination: Sendable { case copy, save(URL), pin }
 
   func export(_ destination: Destination = .copy) {
-    guard exportID == nil, controller != nil, !selection.isEmpty else { return }
+    guard !scrolling, exportID == nil, resize == nil, controller != nil, !selection.isEmpty else { return }
     let id = UUID()
     exportID = id
     let marks = state.history.marks
@@ -419,7 +497,8 @@ private struct ShotToolbar: View {
   var body: some View {
     if state.view?.scrolling == true {
       HStack {
-        Button(Strings.scrollStart) { state.view?.startScroll() }.buttonStyle(.borderedProminent).shotHint(Strings.scrollStart)
+        Button(Strings.scrollStart) { state.view?.startScroll() }
+          .buttonStyle(.borderedProminent).disabled(!state.scrollSizeValid).shotHint(Strings.scrollStart)
         Button(Strings.selectAgain) { state.view?.reset() }.shotHint(Strings.selectAgain)
         Button(Strings.cancel) { state.view?.controller?.finish() }.shotHint(Strings.cancel)
       }.frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -6,6 +6,7 @@ extension Strings {
   static let scrollShot = "滚动截图"
   static let scrollHint = "框选同一窗口中的滚动内容，避开固定栏、滚动条和动画"
   static let scrollStart = "开始滚动"
+  static let scrollMinimum = "请扩大到至少 64 × 96 点"
   static let scrollStop = "停止并预览"
   static let scrolling = "正在滚动…"
   static let scrollReview = "已停止或连续未检测到变化，可能已到底。请核对长图后再复制或保存。"
@@ -54,11 +55,16 @@ struct ScrollTarget: Equatable {
     }
   }
 
+  // Preview and capture must agree on which whole display points are inside.
+  static func aligned(_ selection: CGRect) -> CGRect {
+    CGRect(x: ceil(selection.minX), y: ceil(selection.minY),
+      width: max(0, floor(selection.maxX) - ceil(selection.minX)),
+      height: max(0, floor(selection.maxY) - ceil(selection.minY)))
+  }
+
   static func local(_ selection: CGRect, size: CGSize) throws -> CGRect {
-    // Round inward before converting bottom-left AppKit coordinates to display points.
-    let rect = CGRect(x: ceil(selection.minX), y: ceil(size.height - selection.maxY),
-      width: floor(selection.maxX) - ceil(selection.minX),
-      height: floor(selection.maxY) - ceil(selection.minY))
+    var rect = aligned(selection)
+    rect.origin.y = size.height - rect.maxY
     guard rect.width >= 64, rect.height >= 96, CGRect(origin: .zero, size: size).contains(rect)
     else { throw ScrollFailure.target }
     return rect

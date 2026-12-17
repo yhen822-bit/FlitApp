@@ -540,3 +540,11 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - swift build、swift build -c release、FLIT_UNIVERSAL=0 scripts/build-app.sh、FLIT_TEST_TRASH=1 swift test 和 FLIT_TEST_TRASH=1 swift test -c release 退出 0，Debug 117/117（25.550 秒）、Release 117/117（25.574 秒）。公开 0.2.12 DMG 通过 SHA-256 及严格验签，首次提取证书参数少等号退出 1，改用 --extract-certificates= 前缀重试成功，叶证书与本版逐字节相同。
 - bash scripts/check-update.sh 退出 0，覆盖 403/429、签名拒绝、缺包、取消和关闭自动安装、篡改、早退回滚到 1.0.0、手动和自动升级到 2.0.0、偏好保留与暂存清理。正式包 --smoke-test --system-only --check-history 退出 0，历史三条命中、侧边预览、截图、设置与退出通过。
 - scripts/build-dmg.sh、hdiutil verify、只读挂载、严格验签、目录比对及版本架构检查退出 0。仅 arm64，macOS 14 起，本地自签未公证。Flit-0.2.13-arm64.dmg SHA-256 为 5e2e1ba27035686ae00e3cfaa71367123f77bbbc91d3ddf70655dc722a0ecfcb。发布后核对 Latest、主线和标签、匿名发现、正文与附件回下载。未修改本机安装、用户数据或权限。
+
+## 2026-12-17 · 截图选区调整
+
+- 基线为 origin/main fecc5eb 和公开 Latest 0.2.13（20）。复用 AppKit、SwiftUI 与原图像素坐标，无新依赖。框选、空格选窗口和滚动开始前均可从四边或四角调整。每次从按下位置计算位移，对边或对角固定，越界限制在原屏幕内。最小尺寸沿用 2 × 2 点。边线向外响应 10 点、向内最多 5 点，窄条保留中间区域。八个控制点随短边缩小。macOS 15 起使用系统方向光标，14 保留水平、垂直光标并绘制两种对角光标。
+- 调整时刷新遮罩、像素标签、工具栏，拖动中不触发导出、滚动或标注，Esc 可取消。保留标注和撤销栈，沿用原图渲染和裁剪。滚动预览与采集共用向内取整规则，不足 64 × 96 点时禁用开始并提示。启动后锁定选区，保留原有目标、遮挡、中心命中及控制栏焦点验证。PNG 编辑和长图预览保持固定。
+- 初次用 NSPanel.sendEvent 传递合成事件，三个用例退出 1，非活跃面板丢失第一次按下。SelectionView 接受首次点击后，三个原样复测退出 0。按 README 运行明暗离屏预览，四图在 build/preview，八个点、标注、遮罩和 1184 × 600 标签可见。离屏缓存不合成系统玻璃材质。另测负坐标面板、贴边、窄条、窗口选择、拖动反向及键盘互斥。用临时粘贴板、文件及钉图，比对 2 倍图上半点边界的 1134 × 630 输出与合并原图后独立裁剪结果，逐像素一致。
+- swift build、swift build -c release、FLIT_UNIVERSAL=0 scripts/build-app.sh 均退出 0。首轮 Debug 122/123。补充工具栏和尺寸标签避让用例后，FLIT_TEST_TRASH=1 swift test 和 FLIT_TEST_TRASH=1 swift test -c release 均退出 1，分别 123/124（27.420 秒）、123/124（27.261 秒）。七项新增测试全部通过。仅 scrollControllerFromSelectionToPNG 的四次 activeScrollControls 焦点断言失败，返回 nil。最终选区传递、锁定后拒绝旧事件、停止、取消和长图像素断言通过。
+- 系统报告 CGSSessionScreenIsLocked=Yes。原主线隔离源码同一测试退出 1，四次同样失败。独立空白非激活 NSPanel 可见但无法成为键盘窗口。Debug 和原主线 Debug 分别运行 --smoke-test --system-only --check-history，均在输入法、启动器、短码通过后退出 133，Launcher.swift 第 567 行截图焦点组合断言失败。候选应用同样在短码后退出 133，未输出具体断言。保留原检查，未改系统授权和本机安装，未采集真实桌面或剪贴板。
