@@ -82,7 +82,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if background {
         return self.settingsWindow?.isVisible != true && self.settingsWindow?.isMiniaturized != true
       }
-      return self.settingsWindow?.isVisible == true && self.state.settingsPage == .updates
+      return self.settingsWindow?.isVisible == true && self.settingsWindow?.isMiniaturized == false
+        && self.state.settingsPage.selection == .general && self.state.updates.restartButtonVisible
     }
     if Preferences.testSuite == nil {
       Task {
@@ -187,9 +188,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await state.updates.task?.value
             print("Update check: \(state.updates.status)")
           }
-          precondition(state.settingsPage == .updates && !state.updates.busy)
+          precondition(state.settingsPage == .updates && state.settingsPage.selection == .general
+            && !state.updates.busy)
           try await Task.sleep(for: .milliseconds(300))
-          state.settingsPage = .general
+          settings()
+          precondition(state.settingsPage == .general)
           if CommandLine.arguments.contains("--render-test") {
             try await launcher.renderTest(settingsWindow: settingsWindow!)
           }
@@ -271,7 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   @objc func checkUpdates() {
     guard settingsWindow?.attachedSheet == nil else { return }
     state.settingsPage = .updates
-    settings()
+    showSettingsWindow()
     state.updates.check()
   }
 
@@ -292,6 +295,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   @objc func settings() {
+    if state.settingsPage.selection == .general { state.settingsPage = .general }
+    showSettingsWindow()
+  }
+
+  private func showSettingsWindow() {
     state.clipboard.permissions.refresh()
     launcher.hide()
     if settingsWindow == nil {

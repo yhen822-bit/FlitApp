@@ -57,12 +57,14 @@ final class Updates {
   var last = Preferences.current.object(forKey: "updateCheck") as? Date
   let notes = ReleaseNotes()
   var release: Release?
+  var availableStatus: String { release.map { "发现正式版 " + $0.version } ?? "" }
   var status = ""
   var progress: Double?
   var task: Task<Void, Never>?
   var background = false
   var busy: Bool { task != nil }
   var canRestart: (Bool) -> Bool = { _ in false }
+  var restartButtonVisible = false
   private var activeID: UUID?
   private(set) var waiting = false
   var announce: (Bool) -> Void = { _ in }
@@ -98,7 +100,7 @@ final class Updates {
           _ = try result.asset()
           _ = try result.asset(".sha256")
           release = result
-          status = "发现正式版 " + result.version
+          status = availableStatus
         } else {
           release = nil
           status = "已是最新版本"
@@ -161,7 +163,7 @@ final class Updates {
       waiting = true
       status = background
         ? "已验证。请保存工作，关闭钉图、设置和其他 Flit 面板，空闲后将自动重启 Flit。"
-        : "已验证。请完成编辑、截图和保存，关闭钉图和其他面板，返回此页即可重启 Flit。"
+        : "已验证。完成编辑、截图和保存后，关闭钉图和其他面板，返回软件更新即可重启 Flit。"
       while true {
         try Task.checkCancellation()
         if canRestart(background) {
@@ -204,50 +206,54 @@ extension Release {
 
 struct UpdateSettings: View {
   @Bindable var model: Updates
+  let notesHeight: CGFloat
+  let notesResized: () -> Void
+  let check: () -> Void
 
   var body: some View {
-    GeometryReader { proxy in
-      // Reserve room for the controls, including the wrapped help text on narrow windows.
-      settings(notesHeight: min(240, max(54, proxy.size.height - 390)))
+    Toggle("每天自动检查更新", isOn: $model.automatic)
+    Toggle(isOn: $model.autoInstall) {
+      Text("自动下载并在空闲时安装")
+      Text("同时开启每日检查。关闭设置和其他面板并完成保存后，仅重启 Flit。")
     }
-  }
-
-  private func settings(notesHeight: CGFloat) -> some View {
-    Form {
-      Section {
-        LabeledContent("当前版本", value: "Flit " + model.current)
-        Toggle("每天自动检查更新", isOn: $model.automatic)
-        Toggle("自动下载并在空闲时安装", isOn: $model.autoInstall)
-          .disabled(model.busy && !model.autoInstall)
-        Text("启用后会同时开启每日检查。关闭设置和其他面板并完成保存后，仅重启 Flit。")
-          .font(.callout).foregroundStyle(.secondary)
-        LabeledContent("最近检查", value: model.last?.formatted() ?? "尚未检查")
-        HStack {
-          Button(Updates.checkTitle) { model.check() }.disabled(model.busy)
-          if model.busy {
-            ProgressView().controlSize(.small)
-            Button("取消") { model.task?.cancel() }
-          }
+    .disabled(model.busy && !model.autoInstall)
+    LabeledContent("最近检查", value: model.last?.formatted() ?? "尚未检查")
+    HStack {
+      Button(Updates.checkTitle, action: check).disabled(model.busy)
+      if model.busy {
+        if let value = model.progress {
+          ProgressView(value: value).frame(width: 80)
+        } else {
+          ProgressView().controlSize(.small)
+        }
+        Button("取消") { model.task?.cancel() }
+      }
+      Spacer()
+      Text(model.status).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    if let release = model.release {
+      ReleaseNotesView(notes: model.notes, tag: release.tag_name, height: notesHeight)
+        .id(release.tag_name)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { _ in notesResized() }
+      HStack {
+        Button("更新并重启") { model.download() }.buttonStyle(.borderedProminent)
+        Button("稍后") {
+          model.release = nil
+          model.status = "已推迟更新"
+          model.announce(false)
+        }
+        if model.status != model.availableStatus {
           Spacer()
-          Text(model.status).foregroundStyle(.secondary)
-        }
-        if let value = model.progress { ProgressView(value: value) }
-      }
-      if let release = model.release {
-        Section("正式版 " + release.version) {
-          ReleaseNotesView(notes: model.notes, tag: release.tag_name,
-            height: notesHeight)
-            .id(release.tag_name)
-          HStack {
-            Button("更新并重启") { model.download() }.buttonStyle(.borderedProminent)
-            Button("稍后") {
-              model.release = nil
-              model.status = "已推迟更新"
-              model.announce(false)
-            }
-          }.disabled(model.busy)
+          Text("正式版 " + release.version).foregroundStyle(.secondary)
         }
       }
-    }.formStyle(.grouped)
+      .disabled(model.busy)
+      .onGeometryChange(for: Bool.self) { proxy in
+        guard let viewport = proxy.bounds(of: .scrollView) else { return false }
+        return viewport.contains(CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2))
+      } action: { model.restartButtonVisible = $0 }
+      .onDisappear { model.restartButtonVisible = false }
+    }
   }
 }
