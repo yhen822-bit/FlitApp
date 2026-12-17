@@ -164,13 +164,22 @@ final class AppCatalog {
     favorites = Array(Fuzzy.search(candidates, query: "", ranking: ranking).prefix(8))
   }
   var changed: (() -> Void)?
-  var extra: [String] = Preferences().read("directories", fallback: [])
+  var extra: [String]
   private var refreshTask: Task<Void, Never>?
 
   var ranking = Ranking() { didSet { rebuild() } }
   var storage: Storage?
   private let writes: PendingWrites
-  init(writes: PendingWrites = PendingWrites()) { self.writes = writes }
+  private let systemOnly: Bool
+  init(
+    writes: PendingWrites = PendingWrites(),
+    systemOnly: Bool = CommandLine.arguments.contains("--smoke-test")
+      && CommandLine.arguments.contains("--system-only")
+  ) {
+    self.writes = writes
+    self.systemOnly = systemOnly
+    extra = systemOnly ? [] : Preferences().read("directories", fallback: [])
+  }
 
   func attach(_ store: Storage) async throws {
     ranking = try await store.load(Ranking.self, scope: "apps")["ranking"] ?? Ranking()
@@ -211,13 +220,14 @@ final class AppCatalog {
   }
 
   func refresh() async {
-    let fixture = CommandLine.arguments.contains("--smoke-test")
-      && CommandLine.arguments.contains("--system-only")
-    let paths = fixture ? [] : NSWorkspace.shared.runningApplications.compactMap {
-      $0.bundleURL?.standardizedFileURL
-    }
-    let roots = fixture ? [URL(fileURLWithPath: "/System/Applications")]
-      : AppIndex.roots + extra.map { URL(fileURLWithPath: $0) }
+    let paths =
+      systemOnly
+      ? []
+      : NSWorkspace.shared.runningApplications.compactMap {
+        $0.bundleURL?.standardizedFileURL
+      }
+    let base = systemOnly ? [URL(fileURLWithPath: "/System/Applications")] : AppIndex.roots
+    let roots = base + extra.map { URL(fileURLWithPath: $0) }
     let fresh = await index.scan(roots: roots, running: Set(paths))
     guard !Task.isCancelled, fresh != apps else { return }
     apps = fresh

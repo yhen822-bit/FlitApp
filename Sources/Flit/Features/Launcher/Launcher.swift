@@ -213,6 +213,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   func hide() {
     side.clear()
     parameters = nil
+    results.parameterShortcut = nil
     results.history = false
     results.targetTitle = ""
     results.preview = nil
@@ -311,6 +312,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
   func update(restoring index: Int = 0, keeping id: String? = nil) {
     guard parameters == nil, renaming == nil else { return }
+    // The previous rows may stay visible while a fuzzy search is in flight.
+    results.parameterShortcut = nil
     let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     request += 1
     let token = request
@@ -338,6 +341,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       results.rows = compact ? [] : state.catalog.favorites + commands
     } else if let match = state.links.match(query) {
       results.rows = [match]
+      offerParameterShortcut(for: match)
     } else {
       let links = state.links.rows
       let work = Task.detached(priority: .userInitiated) {
@@ -349,7 +353,12 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         guard token == request else { return }
         searchTask = nil
         results.rows = rows
-        results.selection.index = min(index, max(0, rows.count - 1))
+        if let id, let restored = rows.firstIndex(where: { $0.id == id }) {
+          results.selection.index = restored
+          offerParameterShortcut(for: rows[restored])
+        } else {
+          results.selection.index = min(index, max(0, rows.count - 1))
+        }
         layout()
         if pendingEnter { execute(0) }
       }
@@ -459,13 +468,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
           submit(session)
           return
         }
-        if !results.actionMode {
-          previousQuery = search.stringValue
-          previousIndex = index
-        }
-        results.actionMode = false
-        parameters = session
-        display(session)
+        beginParameters(session)
       } else {
         hide()
         state.links.perform(action, item: item, apps: state.catalog.apps)
@@ -494,10 +497,22 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     if results.history && historyKey(event) { return true }
     let command = event.modifierFlags.contains(.command)
     switch Int(event.keyCode) {
+    case kVK_Space:
+      guard results.mainSearch, searchTask == nil, let shortcut = results.parameterShortcut,
+        event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
+        let editor = search.currentEditor() as? NSTextView, editor === panel.firstResponder,
+        editor.string == shortcut.query,
+        editor.selectedRange() == NSRange(location: editor.string.utf16.count, length: 0),
+        results.current?.id == "link:" + shortcut.item.id, state.links.items.contains(shortcut.item)
+      else { return false }
+      beginParameters(ParameterSession(shortcut.item, shortcut.template, false))
     case kVK_UpArrow, kVK_DownArrow:
       results.selection.move(
         event.keyCode == kVK_UpArrow ? -1 : 1,
         groups: results.rows.map(\.group), jump: command)
+      if results.mainSearch, searchTask == nil, let row = results.current {
+        offerParameterShortcut(for: row)
+      }
       if results.preview != nil { results.preview = selectedClip() }
       if results.history { refreshSide() }
     case kVK_Return, kVK_ANSI_KeypadEnter: execute(results.selection.index)
@@ -665,6 +680,25 @@ extension Launcher {
     precondition(visible && parameters?.item == fixture)
     hide()
     print("PASS: exact quicklink shortcode selects, Return requests arguments")
+
+    toggle()
+    key(kVK_ANSI_S, "s")
+    key(kVK_ANSI_S, "s")
+    key(kVK_Space, " ")
+    precondition(parameters?.item == fixture && search.stringValue.isEmpty)
+    precondition(search.currentEditor() === panel.firstResponder)
+    key(kVK_ANSI_A, "a")
+    key(kVK_Space, " ")
+    key(kVK_ANSI_B, "b")
+    await Task.yield()
+    precondition(search.stringValue == "a b" && parameters?.values == ["a b"])
+    key(kVK_Escape, "\u{1B}")
+    precondition(visible && parameters == nil && search.stringValue == "ss")
+    key(kVK_ANSI_X, "x")
+    key(kVK_Space, " ")
+    precondition(parameters == nil && search.stringValue == "ssx ")
+    hide()
+    print("PASS: shortcode + Space, immediate first key, word spaces, Escape and stale result")
   }
 }
 
@@ -685,7 +719,30 @@ private final class ParameterSession {
 
 extension Launcher {
   private func link(_ row: ResultRow) -> Quicklink? {
-    state.links.items.first { row.id == "link:" + $0.id }
+    guard row.id.hasPrefix("link:") else { return nil }
+    return state.links.items.first { row.id == "link:" + $0.id }
+  }
+
+  // Only an exact shortcode or deliberate navigation opts into Space.
+  private func offerParameterShortcut(for row: ResultRow) {
+    guard let item = link(row), !item.hidden, let template = try? Template(item.link),
+      !template.arguments.isEmpty
+    else {
+      results.parameterShortcut = nil
+      return
+    }
+    results.parameterShortcut = (search.stringValue, item, template)
+  }
+
+  private func beginParameters(_ session: ParameterSession) {
+    if !results.actionMode {
+      previousQuery = search.stringValue
+      previousIndex = results.selection.index
+    }
+    results.actionMode = false
+    results.parameterShortcut = nil
+    parameters = session
+    display(session)
   }
 
   private func display(_ session: ParameterSession) {
@@ -757,7 +814,10 @@ extension Launcher {
       parameters = nil
       search.placeholderString = Strings.search
       search.stringValue = previousQuery
-      update(restoring: previousIndex)
+      // A selected default value must not leave the restored query selected.
+      search.currentEditor()?.selectedRange = NSRange(
+        location: previousQuery.utf16.count, length: 0)
+      update(restoring: previousIndex, keeping: "link:" + session.item.id)
     case kVK_Tab:
       session.index =
         (session.index + (event.modifierFlags.contains(.shift) ? count - 1 : 1)) % count

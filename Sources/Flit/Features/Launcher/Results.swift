@@ -57,6 +57,7 @@ final class Results {
     }
   }
   var selection = Selection()
+  var parameterShortcut: (query: String, item: Quicklink, template: Template)?
   var enteringParameter = false
   var hasHistory = false
   var actionMode = false
@@ -223,6 +224,7 @@ struct ResultsView: View {
     if model.renaming { return Strings.save }
     if model.actionMode || model.enteringParameter { return Strings.run }
     if model.history { return Strings.paste }
+    if model.parameterShortcut != nil { return Strings.enterArguments }
     return model.current?.windowCommand == nil ? Strings.openItem : Strings.run
   }
 
@@ -265,6 +267,7 @@ struct ResultsView: View {
         } label: {
           HStack(spacing: 6) {
             Text(primaryAction)
+            if model.mainSearch && model.parameterShortcut != nil { KeyCap(Strings.spaceKey) }
             KeyCap("↵")
           }.foregroundStyle(.primary).padding(5).contentShape(Rectangle())
         }.buttonStyle(HoverButton())

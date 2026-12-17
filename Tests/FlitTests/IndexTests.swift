@@ -83,7 +83,7 @@ import Testing
   let root = fm.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
   try fm.createDirectory(at: root, withIntermediateDirectories: true)
   defer { try? fm.removeItem(at: root) }
-  let catalog = AppCatalog()
+  let catalog = AppCatalog(systemOnly: true)
   catalog.extra = [root.path]
   let id = "org.example.flit.fixture." + UUID().uuidString
   catalog.start()
