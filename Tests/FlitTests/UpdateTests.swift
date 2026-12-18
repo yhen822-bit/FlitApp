@@ -105,8 +105,8 @@ private func published(_ tag: String, draft: Bool = false, beta: Bool = false) -
   let schedule = UpdateSchedule(defaults: defaults)
   #expect(schedule.due(now: now))
   schedule.started(now: now)
-  #expect(!schedule.due(now: now.addingTimeInterval(86399)))
-  #expect(schedule.due(now: now.addingTimeInterval(86400)))
+  #expect(!schedule.due(now: now.addingTimeInterval(14399)))
+  #expect(schedule.due(now: now.addingTimeInterval(14400)))
   let response = try #require(HTTPURLResponse(url: URL(string: Transfer.base)!,
     statusCode: 429, httpVersion: nil, headerFields: ["Retry-After": "Thu, 01 Jan 1970 02:00:00 GMT"]))
   let download = try #require(RateLimit(response, now: now))
@@ -194,4 +194,84 @@ private func published(_ tag: String, draft: Bool = false, beta: Bool = false) -
   #expect(notes.state(for: "v0.2.13") == .loading)
   #expect(notes.state(for: "v0.2.14") == .ready("新版本"))
   #expect(notes.state(for: tag) == .ready("更新内容"))
+}
+
+@Test func legacyDayMovesToFourHoursOnce() throws {
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let start = Date(timeIntervalSince1970: 1_800_000_000)
+  let schedule = UpdateSchedule(defaults: defaults)
+  #expect(UpdateSchedule.interval == 14_400 && UpdateSchedule.legacyInterval == 86_400)
+
+  // A fresh install only records the cadence.
+  schedule.migrate(now: start)
+  #expect(defaults.double(forKey: "updateCadence") == UpdateSchedule.interval)
+  #expect(schedule.next == nil && schedule.due(now: start))
+
+  // 0.2.16 scheduled a day ahead: the next check now follows the last check by four hours.
+  func legacy(next: Date, last: Date?) {
+    defaults.removeObject(forKey: "updateCadence")
+    defaults.removeObject(forKey: "updateCheck")
+    defaults.set(next, forKey: "publicUpdateNext")
+    if let last { defaults.set(last, forKey: "updateCheck") }
+  }
+  legacy(next: start.addingTimeInterval(86_400), last: start)
+  schedule.migrate(now: start.addingTimeInterval(1800))
+  #expect(schedule.next == start.addingTimeInterval(14_400))
+  #expect(!schedule.due(now: start.addingTimeInterval(14_399)))
+  #expect(schedule.due(now: start.addingTimeInterval(14_400)))
+
+  // Without a recorded check there is nothing to count from: the time stays.
+  legacy(next: start.addingTimeInterval(86_400), last: nil)
+  schedule.migrate(now: start.addingTimeInterval(1800))
+  #expect(schedule.next == start.addingTimeInterval(86_400))
+
+  // A shorter time and a server limit are left alone; the migration runs once.
+  legacy(next: start.addingTimeInterval(7200), last: start)
+  schedule.migrate(now: start)
+  #expect(schedule.next == start.addingTimeInterval(7200))
+  legacy(next: start.addingTimeInterval(86_400), last: start)
+  defaults.set(start.addingTimeInterval(7200), forKey: UpdateEndpoint.latest.key)
+  schedule.migrate(now: start)
+  #expect(schedule.next == start.addingTimeInterval(86_400))
+  defaults.removeObject(forKey: UpdateEndpoint.latest.key)
+  schedule.migrate(now: start)
+  #expect(schedule.next == start.addingTimeInterval(86_400))
+}
+
+@Test func transientFailuresBackOffWithinTheInterval() throws {
+  let suite = UUID().uuidString
+  let defaults = try #require(UserDefaults(suiteName: suite))
+  defer { defaults.removePersistentDomain(forName: suite) }
+  let start = Date(timeIntervalSince1970: 1_800_000_000)
+  let schedule = UpdateSchedule(defaults: defaults)
+  var delays: [TimeInterval] = []
+  for count in 1...10 { delays.append(schedule.failed(pending: count % 2 == 0, now: start)) }
+  #expect(delays == [60, 120, 240, 480, 960, 1920, 3840, 7680, 14_400, 14_400])
+  #expect(schedule.failures == 10)
+  #expect(schedule.pendingRetry == start.addingTimeInterval(14_400))
+  #expect(UpdateStamp.wait(60) == "1 分钟" && UpdateStamp.wait(7680) == "128 分钟")
+  #expect(UpdateStamp.wait(14_400) == "4 小时")
+
+  // A launch or wake retries a transient failure at once and forgets the count.
+  schedule.retryNow(now: start.addingTimeInterval(60))
+  #expect(schedule.failures == 0 && schedule.pendingRetry == nil)
+  #expect(schedule.next == start.addingTimeInterval(60) && schedule.due(now: start.addingTimeInterval(60)))
+  // Without a failure behind it, the schedule does not move.
+  schedule.started(now: start.addingTimeInterval(60))
+  schedule.retryNow(now: start.addingTimeInterval(120))
+  #expect(schedule.next == start.addingTimeInterval(60 + 14_400))
+  schedule.failed(pending: false, now: start.addingTimeInterval(120))
+  #expect(schedule.failures == 1 && schedule.next == start.addingTimeInterval(180))
+  schedule.recovered()
+  #expect(schedule.failures == 0 && schedule.next == start.addingTimeInterval(180))
+  schedule.failed(pending: true, now: start.addingTimeInterval(120))
+  schedule.record(
+    RateLimit(endpoint: .latest, until: start.addingTimeInterval(300)), checking: true,
+    now: start.addingTimeInterval(120))
+  #expect(schedule.failures == 0)
+  #expect(schedule.next == start.addingTimeInterval(3720))
+  #expect(!schedule.due(now: start.addingTimeInterval(3719)))
+  #expect(schedule.due(now: start.addingTimeInterval(3720)))
 }

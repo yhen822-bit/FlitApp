@@ -81,17 +81,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         && self.state.settingsPage.selection == .general && self.state.updates.restartButtonVisible
     }
     if Preferences.testSuite == nil {
-      Task {
-        while !Task.isCancelled {
-          self.state.updates.tick()
-          try await Task.sleep(for: .seconds(3600))
-        }
-      }
+      state.updates.upgraded = { [weak self] version in self?.noticeUpdated(version) }
       if CommandLine.arguments.contains("--update-failed") {
-        state.updates.autoInstall = false
-        state.updates.status = "更新未成功，已恢复旧版并关闭自动安装。请重新检查更新。"
+        state.updates.failedLaunch()
         updateItem.title = "更新失败，已恢复旧版…"
       }
+      state.updates.start()
     }
     menu.addItem(.separator())
     menu.addItem(
@@ -217,6 +212,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     if let update = state.updates.task {
+      // Quitting keeps a verified, waiting copy for the next launch.
+      state.updates.suspend()
       update.cancel()
       Task {
         await update.value
@@ -270,6 +267,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     state.settingsPage = .updates
     showSettingsWindow()
     state.updates.check()
+  }
+
+  // A quiet confirmation under the status item: no focus, no dialog and no new permission.
+  private func noticeUpdated(_ version: String) {
+    let panel = NSPanel(
+      contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered,
+      defer: false)
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.level = .floating
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    panel.hidesOnDeactivate = false
+    let view = NSHostingView(
+      rootView: HStack(spacing: 12) {
+        SymbolTile(symbol: "checkmark", color: .green, size: 28)
+        Text("已更新到 Flit \(version)").font(.system(size: 14, weight: .medium))
+      }.padding(.horizontal, 17).padding(.vertical, 13).flitGlass(radius: 23)
+        .onTapGesture { [weak panel] in panel?.orderOut(nil) })
+    panel.contentView = view
+    panel.setContentSize(view.fittingSize)
+    if let button = item.button, let window = button.window {
+      let bar = window.convertToScreen(button.convert(button.bounds, to: nil))
+      panel.setFrameOrigin(
+        NSPoint(x: bar.midX - panel.frame.width / 2, y: bar.minY - panel.frame.height - 8))
+    } else {
+      panel.center()
+    }
+    panel.orderFrontRegardless()
+    Task {
+      try? await Task.sleep(for: .seconds(10))
+      if !Task.isCancelled { panel.orderOut(nil) }
+    }
   }
 
   @objc func toggleLauncher() { launcher.toggle() }

@@ -5,6 +5,7 @@ enum UpdateFailure: String, Error {
   case unavailable = "未找到公开版本或附件，请稍后重试。"
   case release = "正式版信息或安装包不完整，请稍后重试。"
   case network = "下载失败，请检查网络后重试。"
+  case connection = "暂时无法连接更新服务器，请检查网络。"
   case checksum = "安装包校验失败，已停止更新。"
   case invalid = "签名、版本、架构或应用标识不匹配，已停止更新。"
   case path = "无法写入安装位置。请从可写的应用程序目录运行，勿直接从磁盘映像启动。"
@@ -249,6 +250,27 @@ final class Transfer: NSObject, URLSessionDownloadDelegate {
     _ = try ready.asset()
     _ = try ready.asset(".sha256")
     return ready
+  }
+}
+
+extension Release {
+  func checksum() async throws -> Data {
+    let file = try await asset(".sha256").download()
+    defer { try? FileManager.default.removeItem(at: file) }
+    return try Data(contentsOf: file)
+  }
+
+  func prepare(_ installer: Installer, progress: @escaping UpdateProgress) async throws {
+    let sum = try await checksum()
+    try Task.checkCancellation()
+    let file = try await asset().download(progress: progress)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Task.checkCancellation()
+    try verify(file, checksum: sum)
+    try Task.checkCancellation()
+    do { try installer.prepare(image: file, release: self) } catch let error as UpdateFailure {
+      throw error
+    } catch { throw UpdateFailure.install }
   }
 }
 

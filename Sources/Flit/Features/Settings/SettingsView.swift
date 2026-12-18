@@ -4,7 +4,8 @@ import SwiftUI
 @MainActor @Observable
 final class AppState {
   let commands = LauncherCommands()
-  let updates = Updates()
+  // A test or preview supplies an updater on private preferences.
+  var updates = Updates()
   // Re-selecting either destination must scroll even when the page is already open.
   var settingsPage = SettingsPage.general {
     didSet { settingsRequest = UUID() }

@@ -6,6 +6,9 @@ struct Installer: Sendable {
   let id: UUID
   var folder: URL { app.deletingLastPathComponent().appending(path: ".flit-" + id.uuidString) }
   var staged: URL { folder.appending(path: "Flit.app") }
+  // The verified image stays beside the copy so a later launch can hash it again.
+  var package: URL { folder.appending(path: "package.dmg") }
+  private var mount: URL { folder.appending(path: "image") }
   private var fm: FileManager { .default }
 
   static func run(_ path: String, _ arguments: [String]) throws -> String {
@@ -33,12 +36,12 @@ struct Installer: Sendable {
         attributes: [.posixPermissions: 0o700])
     } catch { throw UpdateFailure.path }
     do {
-      let mount = folder.appending(path: "image")
+      try fm.moveItem(at: image, to: package)
       _ = try Self.run(
         "/usr/bin/hdiutil",
         [
           "attach", "-readonly", "-nobrowse", "-noautoopen",
-          "-mountpoint", mount.path, image.path,
+          "-mountpoint", mount.path, package.path,
         ])
       do {
         let source = mount.appending(path: "Flit.app")
@@ -57,7 +60,15 @@ struct Installer: Sendable {
   }
 
   func cleanup() {
-    guard !fm.fileExists(atPath: folder.appending(path: "image").path) else { return }
+    guard !fm.fileExists(atPath: mount.path) else { return }
+    try? fm.removeItem(at: folder)
+  }
+
+  // Removes a copy that will not be installed, including an image left mounted by a crash.
+  func discard() {
+    if fm.fileExists(atPath: mount.path) {
+      _ = try? Self.run("/usr/bin/hdiutil", ["detach", "-force", mount.path])
+    }
     try? fm.removeItem(at: folder)
   }
 
@@ -117,12 +128,14 @@ struct Installer: Sendable {
 
   private var ticket: URL { folder.appending(path: "pending") }
 
-  func handoff(version: String) throws {
+  @discardableResult
+  func handoff(version: String) throws -> pid_t {
     try Data(version.utf8).write(to: ticket, options: .withoutOverwriting)
     let process = Process()
     process.executableURL = Bundle.main.executableURL
     process.arguments = ["--finish-update", id.uuidString, version, String(getpid())]
     try process.run()
+    return process.processIdentifier
   }
 
   func swap() throws {
