@@ -53,6 +53,188 @@ private struct LinkSearch {
     }
     try #require(revision != results.scrollRevision)
   }
+
+  func showWithoutTakingFocus() throws {
+    let panel = try #require(launcher.search.window)
+    panel.alphaValue = 0
+    panel.ignoresMouseEvents = true
+    panel.orderFrontRegardless()
+    try #require(launcher.visible && panel.firstResponder === editor)
+  }
+}
+
+@Test @MainActor func quicklinkFirstLoadRefreshesOpenQuery() async throws {
+  let search = try LinkSearch()
+  defer { search.launcher.hide() }
+  let links = search.launcher.state.links
+  let item = links.items[0]
+  links.items = []
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try await Storage.open(at: root)
+  try await store.save([item.id: item], scope: "links")
+  try search.showWithoutTakingFocus()
+  search.replace("zq")
+  try await search.waitForResults()
+  try #require(search.results.rows.isEmpty)
+  try await links.attach(store)
+  #expect(search.results.current?.id == "link:" + item.id)
+  #expect(search.editor.string == "zq")
+  #expect(search.key(kVK_Space) && search.results.enteringParameter)
+}
+
+@Test @MainActor func quicklinkReturnSurvivesUnrelatedIndexChanges() async throws {
+  let search = try LinkSearch()
+  defer { search.launcher.hide() }
+  try search.showWithoutTakingFocus()
+  let catalog = search.launcher.state.catalog
+  // No suspension between input, Return and the catalog notifications.
+  search.replace("zeta docs")
+  try #require(search.key(kVK_Return))
+  catalog.apps = [
+    IndexedApp(id: "sample", name: "Other", version: "1", url: Bundle.main.bundleURL, terms: ["other"])
+  ]
+  catalog.changed?()
+  catalog.changed?()
+  try await search.waitForResults()
+  #expect(search.results.enteringParameter && search.launcher.search.placeholderString == "term")
+  #expect(search.editor.string.isEmpty)
+}
+
+@Test @MainActor func quicklinkReturnCannotFollowChangedWinner() async throws {
+  let search = try LinkSearch()
+  defer { search.launcher.hide() }
+  try search.showWithoutTakingFocus()
+  let state = search.launcher.state
+  search.replace("zeta")
+  try #require(search.key(kVK_Return))
+  var better = state.links.items[0]
+  better.name = "Zeta"
+  better.shortcode = nil
+  state.links.items.append(better)
+  state.catalog.changed?()
+  try await search.waitForResults()
+  #expect(search.results.current?.title == "Zeta")
+  #expect(!search.results.enteringParameter && search.editor.string == "zeta")
+}
+
+@Test @MainActor func quicklinkPendingReturnRejectsReplacementWithSameName() async throws {
+  let search = try LinkSearch()
+  defer { search.launcher.hide() }
+  try search.showWithoutTakingFocus()
+  let state = search.launcher.state
+  search.replace("zeta docs")
+  try #require(search.key(kVK_Return))
+  state.links.items[0].link = #"https://example.invalid/?q={argument name="replacement"}"#
+  state.catalog.changed?()
+  try await search.waitForResults()
+  #expect(search.results.current?.title == "Zeta Docs")
+  #expect(!search.results.enteringParameter && search.editor.string == "zeta docs")
+}
+
+@Test @MainActor func quicklinkPendingReturnCancelledByInputOrComposition() async throws {
+  let search = try LinkSearch()
+  defer { search.launcher.hide() }
+  try search.showWithoutTakingFocus()
+  let state = search.launcher.state
+  search.replace("zeta docs")
+  try #require(search.key(kVK_Return))
+  state.catalog.changed?()
+  search.replace("zeta website")
+  try await search.waitForResults()
+  #expect(search.results.current?.title == "Zeta Website" && search.results.mainSearch)
+  search.replace("zeta docs")
+  try #require(search.key(kVK_Return))
+  state.catalog.changed?()
+  search.editor.setMarkedText(
+    "zeta docs", selectedRange: NSRange(location: 9, length: 0),
+    replacementRange: NSRange(location: 0, length: 9))
+  try await search.waitForResults()
+  #expect(search.editor.hasMarkedText() && search.results.mainSearch)
+  #expect(!search.key(kVK_Return) && !search.key(kVK_Space))
+}
+
+@Test @MainActor func quicklinkNewExactMatchDoesNotInheritReturn() async throws {
+  let search = try LinkSearch()
+  defer { search.launcher.hide() }
+  try search.showWithoutTakingFocus()
+  let links = search.launcher.state.links
+  search.replace("zeta")
+  try #require(search.key(kVK_Return))
+  links.items[1].shortcode = "zeta"
+  links.changed?()
+  try await search.waitForResults()
+  #expect(search.results.current?.title == "Zeta Website")
+  #expect(search.results.mainSearch && search.editor.string == "zeta")
+  #expect(search.key(kVK_Space) && search.editor.string == "sample")
+}
+
+@Test @MainActor func quicklinkPendingReturnCancelledByLossOfFocus() async throws {
+  let search = try LinkSearch()
+  defer { search.launcher.hide() }
+  try search.showWithoutTakingFocus()
+  search.replace("zeta")
+  try #require(search.key(kVK_Return))
+  search.launcher.state.catalog.changed?()
+  search.launcher.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+  try await search.waitForResults()
+  #expect(search.results.mainSearch && search.editor.string == "zeta")
+}
+
+@Test @MainActor func quicklinkPendingRowsCannotQueueClicks() async throws {
+  let search = try LinkSearch()
+  defer { search.launcher.hide() }
+  search.replace("zq")
+  let old = try #require(search.results.current)
+  search.replace("zeta website")
+  search.results.activate(old, at: 0)
+  try await search.waitForResults()
+  #expect(search.results.mainSearch && search.results.current?.title == "Zeta Website")
+}
+
+@Test @MainActor func quicklinkChangedTemplateInvalidatesSessionAndSpace() throws {
+  let search = try LinkSearch()
+  defer { search.launcher.hide() }
+  try search.showWithoutTakingFocus()
+  let links = search.launcher.state.links
+  search.replace("zq")
+  try #require(search.key(kVK_Space))
+  links.items[0].link = #"https://example.invalid/?q={argument name="new"}"#
+  links.changed?()
+  #expect(search.results.mainSearch && search.editor.string == "zq")
+  #expect(search.results.parameterShortcut?.template.arguments.first?.name == "new")
+  links.items[0].link = #"https://example.invalid/?q={argument name="bad" options=["a",,"b"]}"#
+  #expect(!search.key(kVK_Space))
+  links.changed?()
+  #expect(search.results.parameterShortcut == nil && !search.key(kVK_Space))
+}
+
+@Test @MainActor func quicklinkPreparedIndexReplacedAfterCommit() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let links = Links()
+  try await links.attach(Storage.open(at: root))
+  var item = Quicklink()
+  item.name = "Demo"
+  item.shortcode = "Demo"
+  item.link = #"https://example.org/s?&&&q={argument name="词"}"#
+  links.commit([item])
+  while links.busy { await Task.yield() }
+  let row = try #require(links.match(" DEMO "))
+  #expect(row.site?.absoluteString == "https://example.org/favicon.ico")
+  #expect(links.index.entries[row.id]?.template?.arguments.first?.name == "词")
+  item.link = "https://example.invalid/"
+  item.shortcode = "second"
+  item.iconName = "link"
+  links.commit([item])
+  while links.busy { await Task.yield() }
+  #expect(links.match("demo") == nil && links.match("second")?.id == row.id)
+  #expect(links.rows.first?.site == nil)
+  #expect(links.index.entries[row.id]?.template?.arguments.isEmpty == true)
+  item.hidden = true
+  links.commit([item])
+  while links.busy { await Task.yield() }
+  #expect(links.match("second") == nil && links.rows.isEmpty && links.index.entries.isEmpty)
 }
 
 @Test @MainActor func quicklinkSpaceFastShortcodeAndParameters() async throws {

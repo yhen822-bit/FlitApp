@@ -120,10 +120,11 @@ struct Template: Sendable {
       case "default": result.initial = try quoted()
       case "options":
         try take("[")
+        var seen = Set<String>()
         repeat {
           spaces()
           let value = try quoted()
-          guard !value.isEmpty, !result.options.contains(value) else { throw LinkError.invalid }
+          guard !value.isEmpty, seen.insert(value).inserted else { throw LinkError.invalid }
           result.options.append(value)
           spaces()
           if input.first == "]" {

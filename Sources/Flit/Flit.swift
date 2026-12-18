@@ -28,11 +28,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     item.button?.image = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Flit")
     item.button?.toolTip = "Flit"
     launcher.openSettings = { [weak self] in self?.settings() }
-    state.catalog.changed = { [weak self] in
-      guard let self, self.launcher.visible, !self.launcher.results.history,
-        !self.state.shots.capturing else { return }
-      self.launcher.update()
-    }
     if !CommandLine.arguments.contains("--smoke-test") { state.catalog.start() }
     CarbonRegistry.shared.action = { [weak self] name in
       guard let self, !self.state.shots.capturing, !self.state.keys.consumeRecording(name) else { return }
@@ -128,7 +123,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let store = try await Storage.open(at: root)
         state.storage = store
         try await state.catalog.attach(store)
-        state.links.changed = state.catalog.changed
         try await state.links.attach(store)
         if inspectUI {
           if Preferences.inspectionID == nil { inspectionFolder = root }

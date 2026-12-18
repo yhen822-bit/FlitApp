@@ -21,11 +21,49 @@ enum LinkAction: Int, CaseIterable {
   }
 }
 
+// Publish the visible rows, shortcuts and parsed templates together. A keystroke
+// must never parse a link, resolve a file URL or prepare a site's icon URL.
+struct LinkIndex: Sendable {
+  struct Entry: Sendable {
+    let item: Quicklink
+    let template: Template?
+  }
+
+  let items: [Quicklink]
+  private(set) var rows: [ResultRow] = []
+  private(set) var entries: [String: Entry] = [:]
+  private var codes: [String: Int] = [:]
+
+  init(_ items: [Quicklink]) {
+    self.items = items
+    for item in items where !item.hidden {
+      let code = item.codeKey
+      var row = ResultRow(
+        id: "link:" + item.id, title: item.name, subtitle: Strings.links,
+        symbol: item.iconName ?? "link", group: Strings.links, alias: code)
+      if item.iconName == nil { row.site = IconLoader.site(item.link) }
+      guard entries[row.id] == nil else { continue }
+      entries[row.id] = Entry(item: item, template: try? Template(item.link))
+      if let code, codes[code] == nil { codes[code] = rows.count }
+      rows.append(row)
+    }
+  }
+
+  func match(_ query: String) -> ResultRow? {
+    codes[Fuzzy.normalize(query)].map { rows[$0] }
+  }
+}
+
 @MainActor @Observable
 final class Links {
   weak var catalog: AppCatalog?
   var aliases: Set<String> { catalog.map { Set($0.ranking.aliases.values) } ?? [] }
-  var items: [Quicklink] = []
+  private(set) var index = LinkIndex([])
+  var items: [Quicklink] {
+    get { index.items }
+    // In-memory fixtures. Persistent changes always prepare the index off the main actor.
+    set { index = LinkIndex(newValue) }
+  }
   var changed: (() -> Void)?
   private let writes: PendingWrites
   init(writes: PendingWrites = PendingWrites()) { self.writes = writes }
@@ -34,26 +72,16 @@ final class Links {
   private var editor: NSWindow?
   private(set) var busy = false
 
-  func match(_ query: String) -> ResultRow? {
-    let key = Fuzzy.normalize(query)
-    return items.first { !$0.hidden && $0.codeKey == key }.map(row)
-  }
-
-  var rows: [ResultRow] { items.filter { !$0.hidden }.map(row) }
-
-  private func row(_ item: Quicklink) -> ResultRow {
-    var row = ResultRow(
-      id: "link:" + item.id, title: item.name, subtitle: Strings.links,
-      symbol: item.iconName ?? "link", group: Strings.links, alias: item.codeKey)
-    if item.iconName == nil { row.site = IconLoader.site(item.link) }
-    return row
-  }
+  func match(_ query: String) -> ResultRow? { index.match(query) }
+  var rows: [ResultRow] { index.rows }
 
   func attach(_ storage: Storage) async throws {
-    items = try await storage.load(Quicklink.self, scope: "links").values.sorted {
-      $0.name < $1.name
-    }
+    let saved = try await storage.load(Quicklink.self, scope: "links")
+    index = await Task.detached {
+      LinkIndex(saved.values.sorted { $0.name < $1.name })
+    }.value
     store = storage
+    changed?()
   }
 
   func commit(_ list: [Quicklink], close: Bool = false) {
@@ -68,7 +96,9 @@ final class Links {
       do {
         let values = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) })
         try await store.save(values, scope: "links", deleting: Array(old.subtracting(values.keys)))
-        items = list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        index = await Task.detached {
+          LinkIndex(list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
+        }.value
         if close { editor?.close() }
         changed?()
       } catch { Dialog.message(Strings.saveFailed) }

@@ -22,10 +22,28 @@ import Testing
   for input in [
     #"https://{argument name="x"}/"#, #"https://example.org/?{argument name="x"}=1"#,
     #"https://example.org/{argument name="x" default="3" options=["1","2"]}"#,
+    #"https://example.org/{argument name="x" options=["a",,"b"]}"#,
+    #"https://example.org/{argument name="x" options=["a","b",]}"#,
+    #"https://example.org/{argument name="x" options=["a","\u0061"]}"#,
+    #"https://example.org/{argument name="x" options=["a","b"]"#,
     #"https://example.org/{argument name="a"}{argument name="b"}{argument name="c"}{argument name="d"}"#,
     "https://example.org/{broken}", "bad", "https://example.org/{argument",
   ] {
     #expect(throws: (any Error).self) { try Template(input) }
+  }
+}
+
+@Test func largeTemplateOptionsKeepOrderAndRejectLateDuplicates() throws {
+  let options = (0..<10_000).reversed().map { "value-\($0)" }
+  func source(_ list: [String]) throws -> String {
+    let json = String(decoding: try JSONEncoder().encode(list), as: UTF8.self)
+    return #"https://example.org/?q={argument name="x" default="value-2" options=\#(json)}"#
+  }
+  let template = try Template(source(options))
+  #expect(template.arguments.first?.options == options)
+  #expect(try template.url(values: []).absoluteString == "https://example.org/?q=value-2")
+  #expect(throws: LinkError.invalid) {
+    try Template(source(options + ["value-1"]))
   }
 }
 

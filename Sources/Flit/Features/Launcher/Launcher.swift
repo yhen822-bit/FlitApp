@@ -2,6 +2,25 @@ import Carbon.HIToolbox
 import ScreenCaptureKit
 import SwiftUI
 
+// A bundle identifier or a link name can be reused for a different destination.
+private enum SearchTarget: Equatable {
+  case application(IndexedApp)
+  case link(Quicklink)
+  case command(String)
+
+  init?(_ row: ResultRow, apps: [IndexedApp], links: LinkIndex) {
+    if row.id.hasPrefix("app:") {
+      guard let app = apps.first(where: { "app:" + $0.id == row.id }) else { return nil }
+      self = .application(app)
+    } else if row.id.hasPrefix("link:") {
+      guard let entry = links.entries[row.id] else { return nil }
+      self = .link(entry.item)
+    } else {
+      self = .command(row.id)
+    }
+  }
+}
+
 private final class SearchPanel: NSPanel {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { false }
@@ -114,6 +133,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       self.panel.makeFirstResponder(self.search)
     }
     state.commands.changed = { [weak self] in self?.commandsChanged() }
+    state.catalog.changed = { [weak self] in self?.catalogChanged() }
+    state.links.changed = { [weak self] in self?.catalogChanged() }
     state.clipboard.changed = { [weak self] in
       guard let self, self.visible, self.results.history, !self.results.actionMode,
         self.renaming == nil
@@ -128,7 +149,11 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
     panel.initialFirstResponder = search
     panel.handle = { [weak self] in self?.handle($0) ?? false }
-    results.execute = { [weak self] in self?.execute($0) }
+    results.execute = { [weak self] index in
+      // A click on the previous results must not queue Return for a new search.
+      guard let self, !self.results.mainSearch || self.searchTask == nil else { return }
+      self.execute(index)
+    }
     results.actions = { [weak self] in self?.actions() }
   }
 
@@ -206,9 +231,20 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   private var searchTask: Task<[ResultRow], Never>?
   private var request = 0
   private var pendingEnter = false
+  private var refreshAfterSearch = false
+  private var expectedTarget: SearchTarget?
   private var actionTarget: ResultRow?
 
   private var parameters: ParameterSession?
+
+  private func cancelSearch() {
+    request += 1
+    searchTask?.cancel()
+    searchTask = nil
+    pendingEnter = false
+    refreshAfterSearch = false
+    expectedTarget = nil
+  }
 
   func hide() {
     side.clear()
@@ -220,9 +256,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     results.filter = .all
     renaming = nil
     search.isEditable = true
-    searchTask?.cancel()
-    searchTask = nil
-    request += 1
+    cancelSearch()
     generation += 1
     backdrop.layer?.removeAnimation(forKey: "show")
     backdrop.layer?.removeAnimation(forKey: "scale")
@@ -260,6 +294,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   func windowDidResignKey(_ notification: Notification) {
+    pendingEnter = false
     side.clear()
     guard !panel.captureActive else { return }
     let token = generation
@@ -295,6 +330,21 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     return state.catalog.apps.first { "app:" + $0.id == row.id }
   }
 
+  private func catalogChanged() {
+    guard visible, !results.history, !state.shots.capturing else { return }
+    if let session = parameters {
+      if !isCurrent(session) { restoreQuery(after: session) }
+      return
+    }
+    // Keep the original search just long enough to identify what Return meant.
+    // Coalesce notifications and check that destination against a fresh search.
+    if results.mainSearch, searchTask != nil, pendingEnter {
+      refreshAfterSearch = true
+      return
+    }
+    update()
+  }
+
   private func commandsChanged() {
     guard visible, !results.history, parameters == nil else { return }
     if results.actionMode {
@@ -314,12 +364,10 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     guard parameters == nil, renaming == nil else { return }
     // The previous rows may stay visible while a fuzzy search is in flight.
     results.parameterShortcut = nil
-    let query = search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-    request += 1
+    let input = search.stringValue
+    let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    cancelSearch()
     let token = request
-    searchTask?.cancel()
-    searchTask = nil
-    pendingEnter = false
     if id == nil {
       results.selection.index = 0
       results.preview = nil
@@ -343,29 +391,57 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       results.rows = [match]
       offerParameterShortcut(for: match)
     } else {
-      let links = state.links.rows
+      let apps = state.catalog.apps
+      let links = state.links.index
       let work = Task.detached(priority: .userInitiated) {
-        Fuzzy.search(candidates + links + commands, query: query, ranking: ranking)
+        Fuzzy.search(candidates + links.rows + commands, query: query, ranking: ranking)
       }
       searchTask = work
       Task {
         let rows = await work.value
         guard token == request else { return }
         searchTask = nil
-        results.rows = rows
-        if let id, let restored = rows.firstIndex(where: { $0.id == id }) {
-          results.selection.index = restored
-          offerParameterShortcut(for: rows[restored])
-        } else {
-          results.selection.index = min(index, max(0, rows.count - 1))
+        let restored = id.flatMap { key in rows.firstIndex { $0.id == key } }
+        let selected = restored ?? min(index, max(0, rows.count - 1))
+        var target: SearchTarget?
+        if pendingEnter, rows.indices.contains(selected), id == nil || restored != nil {
+          target = SearchTarget(rows[selected], apps: apps, links: links)
         }
+        let canRun = target != nil && (expectedTarget == nil || expectedTarget == target)
+          && acceptsReturn(for: input)
+        pendingEnter = false
+        expectedTarget = nil
+        if refreshAfterSearch {
+          update(restoring: index, keeping: id)
+          // A newly arrived exact shortcode is a different match. Show it without running it.
+          if canRun, searchTask != nil {
+            expectedTarget = target
+            pendingEnter = true
+          }
+          return
+        }
+        results.rows = rows
+        results.selection.index = selected
+        if restored != nil { offerParameterShortcut(for: rows[selected]) }
         layout()
-        if pendingEnter { execute(0) }
+        if canRun, token == request, acceptsReturn(for: input), let current = results.current,
+          state.commands.isVisible(current),
+          SearchTarget(current, apps: state.catalog.apps, links: state.links.index) == target
+        {
+          execute(results.selection.index)
+        }
       }
       return
     }
     results.selection.index = min(index, max(0, results.rows.count - 1))
     layout()
+  }
+
+  private func acceptsReturn(for input: String) -> Bool {
+    guard results.mainSearch, !panel.captureActive, search.stringValue == input,
+      let editor = search.currentEditor() as? NSTextView, editor === panel.firstResponder
+    else { return false }
+    return editor.string == input && !editor.hasMarkedText()
   }
 
   private var compact: Bool { Preferences.current.bool(forKey: "compact") }
@@ -458,7 +534,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       let action = results.actionMode ? Int(row.id).flatMap(LinkAction.init(rawValue:)) : .open
       guard let action else { return }
       if action == .open || action == .choose {
-        guard let template = try? Template(item.link) else {
+        guard let template = state.links.index.entries[target.id]?.template else {
           hide()
           Dialog.message(Strings.invalidLink)
           return
@@ -503,10 +579,11 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let editor = search.currentEditor() as? NSTextView, editor === panel.firstResponder,
         editor.string == shortcut.query,
         editor.selectedRange() == NSRange(location: editor.string.utf16.count, length: 0),
-        results.current?.id == "link:" + shortcut.item.id, state.links.items.contains(shortcut.item)
+        let row = results.current, link(row) == shortcut.item
       else { return false }
       beginParameters(ParameterSession(shortcut.item, shortcut.template, false))
     case kVK_UpArrow, kVK_DownArrow:
+      if results.mainSearch { pendingEnter = false }
       results.selection.move(
         event.keyCode == kVK_UpArrow ? -1 : 1,
         groups: results.rows.map(\.group), jump: command)
@@ -719,19 +796,18 @@ private final class ParameterSession {
 
 extension Launcher {
   private func link(_ row: ResultRow) -> Quicklink? {
-    guard row.id.hasPrefix("link:") else { return nil }
-    return state.links.items.first { row.id == "link:" + $0.id }
+    state.links.index.entries[row.id]?.item
   }
 
   // Only an exact shortcode or deliberate navigation opts into Space.
   private func offerParameterShortcut(for row: ResultRow) {
-    guard let item = link(row), !item.hidden, let template = try? Template(item.link),
+    guard let entry = state.links.index.entries[row.id], let template = entry.template,
       !template.arguments.isEmpty
     else {
       results.parameterShortcut = nil
       return
     }
-    results.parameterShortcut = (search.stringValue, item, template)
+    results.parameterShortcut = (search.stringValue, entry.item, template)
   }
 
   private func beginParameters(_ session: ParameterSession) {
@@ -769,6 +845,10 @@ extension Launcher {
   }
 
   private func submit(_ session: ParameterSession) {
+    guard isCurrent(session) else {
+      if parameters === session { restoreQuery(after: session) }
+      return
+    }
     if let missing = session.values.indices.first(where: {
       session.values[$0].isEmpty && session.template.arguments[$0].initial == nil
     }) {
@@ -797,6 +877,7 @@ extension Launcher {
         }
         text = value
       }
+      guard isCurrent(session) else { return }
       let url = try session.template.url(values: session.values, clipboard: text)
       if visible { hide() }
       state.links.open(url, with: session.item.openWith, choose: session.choose)
@@ -807,17 +888,24 @@ extension Launcher {
     }
   }
 
+  private func isCurrent(_ session: ParameterSession) -> Bool {
+    state.links.index.entries["link:" + session.item.id]?.item == session.item
+  }
+
+  private func restoreQuery(after session: ParameterSession) {
+    parameters = nil
+    search.placeholderString = Strings.search
+    search.stringValue = previousQuery
+    // A selected default value must not leave the restored query selected.
+    search.currentEditor()?.selectedRange = NSRange(location: previousQuery.utf16.count, length: 0)
+    update(restoring: previousIndex, keeping: "link:" + session.item.id)
+  }
+
   private func handleParameter(_ event: NSEvent, _ session: ParameterSession) -> Bool {
     let count = session.values.count
     switch Int(event.keyCode) {
     case kVK_Escape:
-      parameters = nil
-      search.placeholderString = Strings.search
-      search.stringValue = previousQuery
-      // A selected default value must not leave the restored query selected.
-      search.currentEditor()?.selectedRange = NSRange(
-        location: previousQuery.utf16.count, length: 0)
-      update(restoring: previousIndex, keeping: "link:" + session.item.id)
+      restoreQuery(after: session)
     case kVK_Tab:
       session.index =
         (session.index + (event.modifierFlags.contains(.shift) ? count - 1 : 1)) % count
