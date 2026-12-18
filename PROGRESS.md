@@ -643,3 +643,7 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - `swift build`、`FLIT_TEST_TRASH=1 swift test` 退出 0，Debug 170/170（28.284 秒）；`swift build -c release`、`FLIT_UNIVERSAL=0 scripts/build-app.sh` 退出 0，`FLIT_TEST_TRASH=1 swift test -c release` 退出 0，Release 170/170（28.549 秒）。滚动截图关键窗口和临时应用刷新两项在解锁桌面通过。Debug、正式包和只读 DMG 内应用执行 `--smoke-test --system-only --check-history` 均退出 0，正式包加 `--check-public-update` 显示「已是最新版本」。org.yhen.flit 0.2.17（24），LSUIElement 为 true，仅 arm64，最低 macOS 14，二进制不含本机主目录路径。
 - 预览：`FLIT_UPDATE_PREVIEW=build/general-previews swift test --filter generalUpdateSectionStates` 输出 8 张离屏图，覆盖已是最新、临时失败退避、发现新版本、等待空闲四种状态与明暗外观，内容区 812 × 636 和 720 × 510（2 倍图 1624 × 1272、1440 × 1020）。离屏控件为未激活样式，未验证玻璃合成。
 - 单屏 macOS 26.7.4、Swift 6.3.3。未实测 macOS 14–15、真实睡眠唤醒、真实网络中断、GitHub 实际限流、其他机器上的安装升级和新版提示的实际观感，复查步骤见 README。未读取私人数据、未替换本机安装或改变权限。
+### 0.2.17（24）发版验收
+
+- 功能提交 3cf91b8。发布前再次核对 origin/main 与 v0.2.16 同为 a4c7977，远端只有 main，无同名标签、草稿、预发布或开放 PR。`scripts/build-dmg.sh`、`hdiutil verify`、`shasum -a 256 -c`、只读挂载后的 `codesign --verify --strict --all-architectures`、与 build/Flit.app 逐文件比对均退出 0。仅 arm64，org.yhen.flit 0.2.17（24），最低 macOS 14，LSUIElement 为 true，正式二进制不含本机主目录路径。叶证书 DER 与回下载校验通过的公开 0.2.16 逐字节一致，自签名，未公证。Flit-0.2.17-arm64.dmg SHA-256 为 `9fa36321cfed335eea95ee7e797c74daa18109fcb2211a2df5db695914c8e321`。
+- 发布后核对主线与标签、Latest 两个附件，用更新模块从 0.2.16 匿名发现 0.2.17，读取内联说明，回下载校验并挂载验签。未读取用户输入、私人快捷链接或私人剪贴板，未替换本机安装或改变权限。真实睡眠唤醒、断网重试和新版提示的实际观感仍待手验，步骤见 README。
