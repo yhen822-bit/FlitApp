@@ -144,7 +144,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     state.bookmarks.invalidated = { [weak self] in
       guard let self, !results.history else { return }
       if results.actionMode, actionTarget?.id.hasPrefix(BookmarkIndex.prefix) == true {
-        leaveActions()
+        leaveActions(restore: false)
         results.rows = []
       }
       if results.mainSearch {

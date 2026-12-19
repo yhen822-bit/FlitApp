@@ -394,7 +394,8 @@ final class BookmarkIcons {
     stamps[key] = nil
     order.removeAll { $0 == key }
     let image = await store.icon(for: request.page, profiles: request.profiles)
-    guard let image, before == (await store.stamps(request.profiles)),
+    guard let image, !Task.isCancelled, self.request(for: key) == request,
+      before == (await store.stamps(request.profiles)),
       !Task.isCancelled, self.request(for: key) == request else { return }
     stamps[key] = before
     keep(image, for: key)
@@ -433,7 +434,9 @@ final class BookmarkIcons {
     images = [:]
     stamps = [:]
     order = []
-    store = makeStore(root ?? self.root)
+    let previous = store
+    store = makeStore(self.root)
+    Task { await previous.clear() }
   }
 
   private func keep(_ image: CGImage, for key: String) {
