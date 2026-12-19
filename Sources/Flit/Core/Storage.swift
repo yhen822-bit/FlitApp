@@ -6,8 +6,8 @@ enum DatabaseError: Error {
   case newerSchema
 }
 
-// The connection never leaves the storage actor.
-private final class Connection {
+// The connection never leaves the actor that opened it.
+final class Connection {
   let handle: OpaquePointer
 
   init(_ path: String) throws {
@@ -19,6 +19,20 @@ private final class Connection {
     }
     handle = db
     sqlite3_busy_timeout(db, 2000)
+  }
+
+  /// Opens an existing database with explicit flags, for reading one that belongs to
+  /// another program (`SQLITE_OPEN_READONLY`). Nothing is created or written, not even a
+  /// journal, and a writer is given up on quickly instead of waited for.
+  init(_ path: String, flags: Int32, waiting milliseconds: Int32) throws {
+    var db: OpaquePointer?
+    let code = sqlite3_open_v2(path, &db, flags, nil)
+    guard code == SQLITE_OK, let db else {
+      sqlite3_close(db)
+      throw DatabaseError.failed(code)
+    }
+    handle = db
+    sqlite3_busy_timeout(db, milliseconds)
   }
 
   deinit { sqlite3_close(handle) }

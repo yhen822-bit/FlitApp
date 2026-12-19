@@ -146,7 +146,7 @@ extension Strings {
   static let searchBookmarks = "在启动器中搜索 Chrome 书签"
   static let bookmarkIndex = "书签索引"
   static let bookmarksHint =
-    "只读本机 Google Chrome 的 Default 和 Profile 配置文件中的书签，仅保存在内存中，文件变化后自动更新，关闭即清空。书签不上传、不写入日志，也不请求网站图标。回车只打开 http(s) 地址，已安装 Chrome 时优先用 Chrome 打开。"
+    "只读本机 Google Chrome 的 Default 和 Profile 配置文件中的书签，仅保存在内存中，文件变化后自动更新，关闭即清空。书签行的网站图标取自保存该书签的配置文件里 Chrome 已存的图标，只读取，不联网，不读取历史记录。书签不上传、不写入日志。回车只打开 http(s) 地址，已安装 Chrome 时优先用 Chrome 打开。"
   static let bookmarksOff = "已关闭"
   static let bookmarksLoading = "正在读取…"
   static let bookmarksMissing = "未找到 Google Chrome 书签文件"

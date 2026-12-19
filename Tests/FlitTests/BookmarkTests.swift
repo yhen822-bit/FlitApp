@@ -67,6 +67,7 @@ import Testing
   })
   #expect(index.rows.allSatisfy { $0.group == Strings.chromeBookmarks && $0.id.hasPrefix("bookmark:") })
   #expect(index.rows.allSatisfy { $0.site == nil }, "Bookmarks must not request site icons")
+  #expect(index.bookmark(forRow: "bookmark:x") == nil && index.entry(forRow: "bookmark:x") == nil)
   #expect(
     Set(index.rows.map(\.subtitle)) == [
       "www.example.invalid", "orphan.example.invalid", "api.example.invalid", "docs.example.invalid",
@@ -79,6 +80,10 @@ import Testing
   #expect(guide.terms.contains("docs.example.invalid/guide"))
   let platform = try #require(index.rows.first { $0.title == "微信开放平台" })
   #expect(platform.terms.contains("wxkfpt") && platform.terms.contains("weixinkaifangpingtai"))
+  // A row remembers the profiles that save its address: only they may answer with an icon.
+  #expect(index.entry(forRow: guide.id)?.profiles == ["Default", "Profile 1"])
+  #expect(index.entry(forRow: platform.id)?.profiles == ["Default"])
+  #expect(index.entry(forRow: guide.id)?.bookmark == index.bookmark(forRow: guide.id))
   let harbour = try #require(index.rows.first { $0.title == "Example Harbour" })
   #expect(harbour.terms.contains("www.example.invalid") && harbour.terms.contains("example.invalid"))
   #expect(index.bookmark(forRow: "bookmark:missing") == nil && BookmarkIndex().isEmpty)
@@ -222,6 +227,9 @@ import Testing
   #expect(index.rows.filter { $0.subtitle == "docs.example.invalid" }.count == 1)
   let docs = try #require(index.rows.first { $0.title == "Zeta Docs" })
   #expect(docs.terms.contains("guide mirror"))
+  // Both files of a profile count once; a profile that no longer saves the address is gone.
+  #expect(index.entry(forRow: docs.id)?.profiles == ["Default"])
+  #expect(index.rows.filter { $0.title == "Profile Account" }.first.flatMap { index.entry(forRow: $0.id)?.profiles } == ["Profile 1"])
   func titles(_ query: String) -> [String] {
     Fuzzy.search(sections: [], query: query, prescored: index.matches(query)).map(\.title)
   }
@@ -330,12 +338,12 @@ import Testing
 }
 
 @MainActor
-private final class Opened {
+final class Opened {
   var addresses: [(URL, URL?)] = []
 }
 
 @MainActor
-private struct BookmarkSearch {
+struct BookmarkSearch {
   let state: AppState
   let launcher: Launcher
   let editor: NSTextView
@@ -346,13 +354,14 @@ private struct BookmarkSearch {
   var results: Results { launcher.results }
   var bookmarks: Bookmarks { state.bookmarks }
 
-  init(chrome: Bool = false) throws {
+  init(chrome: Bool = false, favicons: Bool = false) throws {
     try #require(Preferences.testSuite != nil)
     _ = NSApplication.shared
     let manager = FileManager.default
     root = manager.temporaryDirectory.resolvingSymlinksInPath().appending(
       path: UUID().uuidString, directoryHint: .isDirectory)
     try BookmarkFixture.write(to: root)
+    if favicons { try BookmarkFixture.writeFavicons(to: root) }
     suite = "Flit.Test." + UUID().uuidString
     defaults = try #require(UserDefaults(suiteName: suite))
     let model = Bookmarks(defaults: defaults, root: root)

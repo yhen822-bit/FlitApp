@@ -42,6 +42,8 @@ final class Bookmarks {
   private(set) var index = BookmarkIndex()
   private(set) var status = Status.off
   private(set) var enabled: Bool
+  /// The site icons of the rows, read from the stores of the profiles that save them.
+  let icons: BookmarkIcons
   var changed: (() -> Void)?
   // Checks and previews receive the address instead of starting a browser.
   var deliver: ((URL, URL?) -> Void)?
@@ -59,10 +61,16 @@ final class Bookmarks {
   private var requested = false
   private var poll: Task<Void, Never>?
 
-  init(defaults: UserDefaults = Preferences.current, root: URL = Bookmarks.local) {
+  init(
+    defaults: UserDefaults = Preferences.current,
+    root: URL = Bookmarks.local,
+    connect: @escaping @Sendable (URL) throws -> Connection = Connection.forReading
+  ) {
     self.defaults = defaults
     self.root = root
     enabled = defaults.bool(forKey: Self.key)
+    icons = BookmarkIcons(root: root, connect: connect)
+    icons.bookmarks = self
   }
 
   /// Launch Services answers once per session; typing in the action menu never asks it.
@@ -106,6 +114,8 @@ final class Bookmarks {
     poll?.cancel()
     index = BookmarkIndex()
     status = .off
+    // The icons belong to the index: they leave with it and loads in flight are abandoned.
+    icons.clear()
     let watcher = watcher
     Task { await watcher.stop() }
     changed?()

@@ -123,6 +123,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     backdrop.addSubview(magnifier)
     backdrop.addSubview(search)
     list.sizingOptions = []
+    results.icons = state.bookmarks.icons
     backdrop.addSubview(list)
     results.hoverImage = { [weak self] id, inside in
       self?.side.hover(id, inside: inside, at: NSEvent.mouseLocation)
@@ -1559,8 +1560,8 @@ extension Launcher {
 }
 
 extension Launcher {
-  /// Writes the panel on a solid background. Documentation previews only.
-  func writePreview(to url: URL, dark: Bool) async throws {
+  /// Renders the panel on a solid background. Documentation previews and checks only.
+  func renderPreview(dark: Bool) async throws -> NSBitmapImageRep {
     let appearance = panel.appearance
     panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     applyDisplayOptions(reduceMotion: true, reduceTransparency: true, opening: false)
@@ -1572,6 +1573,12 @@ extension Launcher {
     backdrop.cacheDisplay(in: backdrop.bounds, to: rep)
     panel.appearance = appearance
     displayOptionsChanged()
+    return rep
+  }
+
+  /// Writes the panel on a solid background. Documentation previews only.
+  func writePreview(to url: URL, dark: Bool) async throws {
+    let rep = try await renderPreview(dark: dark)
     try rep.representation(using: .png, properties: [:])?.write(to: url)
   }
 }

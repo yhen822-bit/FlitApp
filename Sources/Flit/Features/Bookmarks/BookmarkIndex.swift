@@ -77,6 +77,15 @@ struct BookmarkIndex: Sendable, Equatable {
   struct Entry: Sendable, Equatable {
     let bookmark: Bookmark
     let terms: [String]
+    /// The profiles that save this address, in Chrome's order. Only their own
+    /// favicon stores may answer for the row.
+    var profiles: [String] = []
+
+    func saved(in profile: String) -> Entry {
+      var copy = self
+      copy.profiles = [profile]
+      return copy
+    }
   }
 
   /// The characters a term contains: a mask for ASCII and a set for the rest.
@@ -194,7 +203,7 @@ struct BookmarkIndex: Sendable, Equatable {
   /// Rows read before merging duplicates.
   let total: Int
   private(set) var rows: [ResultRow] = []
-  private var lookup: [String: Bookmark] = [:]
+  private var lookup: [String: Entry] = [:]
   private var prepared: [Prepared] = []
 
   init() {
@@ -206,18 +215,25 @@ struct BookmarkIndex: Sendable, Equatable {
     total = parsed.count
     var positions: [String: Int] = [:]
     var terms: [String: Set<String>] = [:]
+    var profiles: [String: Set<String>] = [:]
     var kept: [Entry] = []
     for entry in parsed {
       let key = entry.bookmark.id
       if positions[key] != nil {
         terms[key]?.formUnion(entry.terms)
+        profiles[key]?.formUnion(entry.profiles)
         continue
       }
       positions[key] = kept.count
       terms[key] = Set(entry.terms)
+      profiles[key] = Set(entry.profiles)
       kept.append(entry)
     }
-    entries = kept.sorted {
+    entries = kept.map { entry in
+      var merged = entry
+      merged.profiles = (profiles[entry.bookmark.id] ?? []).sorted(by: ChromeBookmarks.precedes)
+      return merged
+    }.sorted {
       let order = $0.bookmark.title.localizedStandardCompare($1.bookmark.title)
       return order == .orderedSame ? $0.bookmark.id < $1.bookmark.id : order == .orderedAscending
     }
@@ -228,7 +244,7 @@ struct BookmarkIndex: Sendable, Equatable {
         group: Strings.chromeBookmarks, terms: (terms[entry.bookmark.id] ?? []).sorted())
     }
     lookup = Dictionary(
-      uniqueKeysWithValues: entries.map { (Self.prefix + $0.bookmark.id, $0.bookmark) })
+      uniqueKeysWithValues: entries.map { (Self.prefix + $0.bookmark.id, $0) })
     prepared = rows.map { row in
       let words = row.terms.map(Word.init)
       var coverage = Coverage()
@@ -247,7 +263,9 @@ struct BookmarkIndex: Sendable, Equatable {
     lhs.total == rhs.total && lhs.entries == rhs.entries
   }
 
-  func bookmark(forRow id: String) -> Bookmark? { lookup[id] }
+  func bookmark(forRow id: String) -> Bookmark? { lookup[id]?.bookmark }
+
+  func entry(forRow id: String) -> Entry? { lookup[id] }
 
   /// The best bookmarks for a non-empty query, already ranked and limited, so that the
   /// launcher only merges them with the other sections.
@@ -300,11 +318,15 @@ enum ChromeBookmarks {
       let name = url.lastPathComponent
       if name == "Default" { return true }
       return name.hasPrefix("Profile ") && name.dropFirst(8).utf8.allSatisfy { (48...57).contains($0) }
-    }.sorted { lhs, rhs in
-      if lhs.lastPathComponent == "Default" { return true }
-      if rhs.lastPathComponent == "Default" { return false }
-      return lhs.lastPathComponent.localizedStandardCompare(rhs.lastPathComponent) == .orderedAscending
-    }
+    }.sorted { precedes($0.lastPathComponent, $1.lastPathComponent) }
+  }
+
+  /// `Default` first, then the numbered profiles in numeric order.
+  static func precedes(_ lhs: String, _ rhs: String) -> Bool {
+    if lhs == rhs { return false }
+    if lhs == "Default" { return true }
+    if rhs == "Default" { return false }
+    return lhs.localizedStandardCompare(rhs) == .orderedAscending
   }
 
   static func parse(_ data: Data, limit: Int = maximumNodes) throws
@@ -397,16 +419,8 @@ actor BookmarkSource {
     var unchanged = false
   }
 
-  private struct Stamp: Equatable {
-    let device: dev_t
-    let inode: ino_t
-    let size: Int
-    let seconds: Int
-    let nanos: Int
-  }
-
   private struct Kept {
-    let stamp: Stamp
+    let stamp: FileStamp
     let entries: [BookmarkIndex.Entry]
   }
 
@@ -424,7 +438,7 @@ actor BookmarkSource {
       // Each file stands on its own: a damaged one never takes the other down with it.
       for name in ChromeBookmarks.files {
         let file = directory.appending(path: name)
-        guard let stamp = Self.stamp(file) else { continue }
+        guard let stamp = FileStamp(file) else { continue }
         held = true
         keep.insert(file.path)
         snapshot.files.append(file)
@@ -437,8 +451,10 @@ actor BookmarkSource {
         do {
           let (entries, truncated) = try ChromeBookmarks.load(file)
           snapshot.truncated = snapshot.truncated || truncated
-          cache[file.path] = Kept(stamp: stamp, entries: entries)
-          snapshot.entries += entries
+          // A row only takes an icon from a profile that saves its address.
+          let located = entries.map { $0.saved(in: directory.lastPathComponent) }
+          cache[file.path] = Kept(stamp: stamp, entries: located)
+          snapshot.entries += located
         } catch {
           // A half-written or damaged file keeps the last complete reading.
           snapshot.failed += 1
@@ -454,14 +470,6 @@ actor BookmarkSource {
     snapshot.unchanged = loaded && !fresh
     loaded = true
     return snapshot
-  }
-
-  private static func stamp(_ url: URL) -> Stamp? {
-    var info = stat()
-    guard stat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
-    return Stamp(
-      device: info.st_dev, inode: info.st_ino, size: Int(info.st_size),
-      seconds: Int(info.st_mtimespec.tv_sec), nanos: Int(info.st_mtimespec.tv_nsec))
   }
 }
 

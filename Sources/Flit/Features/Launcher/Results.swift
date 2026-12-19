@@ -82,6 +82,8 @@ final class Results {
   var closePreview: (() -> Void)?
   var preview: Clip?
   var storage: Storage?
+  /// Set once by the launcher; bookmark rows ask it for their site icons.
+  var icons: BookmarkIcons?
   var message: String?
   var execute: ((Int) -> Void)?
   func activate(_ item: ResultRow, at index: Int) {
@@ -297,6 +299,10 @@ struct ResultsView: View {
       SiteIcon(url: url)
     } else if let path = item.iconPath {
       Image(nsImage: AppIcons.icon(path)).resizable().frame(width: 34, height: 34)
+    } else if item.id.hasPrefix(BookmarkIndex.prefix), let icons = model.icons,
+      let request = icons.request(for: item.id)
+    {
+      BookmarkIcon(icons: icons, request: request)
     } else if model.actionMode || model.enteringParameter {
       Image(systemName: item.symbol).font(.system(size: 17, weight: .medium))
         .foregroundStyle(detailInk)
