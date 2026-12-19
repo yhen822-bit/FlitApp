@@ -1,6 +1,21 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension NSWorkspace {
+  @MainActor func openLink(_ url: URL, with application: URL?) {
+    if let application {
+      Task {
+        do {
+          _ = try await self.open(
+            [url], withApplicationAt: application, configuration: .init())
+        } catch { Dialog.message(Strings.openLinkFailed) }
+      }
+    } else if urlForApplication(toOpen: url) == nil || !open(url) {
+      Dialog.message(Strings.openLinkFailed)
+    }
+  }
+}
+
 extension ResultRow {
   static let create = ResultRow(
     id: "create", title: Strings.createLink, subtitle: "Create Quicklink",
@@ -166,16 +181,7 @@ final class Links {
         return
       }
     }
-    if let application {
-      Task {
-        do {
-          _ = try await workspace.open(
-            [url], withApplicationAt: application, configuration: .init())
-        } catch { Dialog.message(Strings.openLinkFailed) }
-      }
-    } else if workspace.urlForApplication(toOpen: url) == nil || !workspace.open(url) {
-      Dialog.message(Strings.openLinkFailed)
-    }
+    workspace.openLink(url, with: application)
   }
 
   func importFile() {
