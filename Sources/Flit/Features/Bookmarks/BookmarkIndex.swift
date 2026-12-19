@@ -217,6 +217,7 @@ struct BookmarkIndex: Sendable, Equatable {
   private var lookup: [String: Int] = [:]
   private var prepared: [Prepared] = []
   private let sortLocale = Locale.current
+  private var needsFullSort = false
 
   init() {
     entries = []
@@ -266,6 +267,12 @@ struct BookmarkIndex: Sendable, Equatable {
       }
       prepared.append(Prepared(words: words, coverage: coverage))
     }
+    // With decomposed titles, localizedStandardCompare can order a matching
+    // subset differently from the full library. Keep the original sort in that case.
+    needsFullSort = kept.contains {
+      let title = $0.bookmark.title
+      return !title.utf8.elementsEqual(title.precomposedStringWithCanonicalMapping.utf8)
+    }
     entries = kept
   }
 
@@ -283,17 +290,12 @@ struct BookmarkIndex: Sendable, Equatable {
   /// launcher only merges them with the other sections.
   func matches(_ raw: String) -> [(ResultRow, Double)] {
     guard !Task.isCancelled, let query = Query(raw) else { return [] }
-    // Traverse in tie-break order. Only a strictly higher score can displace a winner.
-    // A locale change can invalidate the natural title ordering of an existing index.
-    let order = sortLocale == Locale.current ? nil : entries.indices.sorted {
-      Self.precedes(entries[$0], entries[$1])
-    }
+    let fullSort = needsFullSort || sortLocale != Locale.current
     var top: [(index: Int, score: Double)] = []
     top.reserveCapacity(Self.resultLimit)
     var cutoff = -Double.infinity
-    for offset in prepared.indices {
+    for i in prepared.indices {
       if Task.isCancelled { return [] }
-      let i = order?[offset] ?? offset
       guard prepared[i].coverage.covers(query.coverage) else { continue }
       var best = cutoff
       for word in prepared[i].words {
@@ -305,6 +307,12 @@ struct BookmarkIndex: Sendable, Equatable {
         if best == 100 { break }
       }
       guard best > cutoff else { continue }
+      if fullSort {
+        top.append((i, best))
+        continue
+      }
+      // The index is in tie-break order. Insert after equal scores and never
+      // displace an earlier winner with a later tie.
       if top.count == Self.resultLimit { top.removeLast() }
       var low = 0
       var high = top.count
@@ -315,7 +323,15 @@ struct BookmarkIndex: Sendable, Equatable {
       top.insert((i, best), at: low)
       if top.count == Self.resultLimit { cutoff = top[top.count - 1].score }
     }
-    return top.map { (entries[$0.index].row, $0.score - Self.rankPenalty) }
+    guard !Task.isCancelled else { return [] }
+    if fullSort {
+      top.sort {
+        if $0.score != $1.score { return $0.score > $1.score }
+        return Self.precedes(entries[$0.index], entries[$1.index])
+      }
+    }
+    guard !Task.isCancelled else { return [] }
+    return top.prefix(Self.resultLimit).map { (entries[$0.index].row, $0.score - Self.rankPenalty) }
   }
 }
 

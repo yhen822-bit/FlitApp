@@ -4,26 +4,34 @@ import Testing
 @testable import Flit
 
 // Reference the full sort and the original coverage checks independently of top-K pruning.
-private func fullRanking(_ rows: [ResultRow], _ raw: String) -> [(ResultRow, Double)] {
-  guard let query = BookmarkIndex.Query(raw) else { return [] }
-  var scored: [(ResultRow, Double)] = []
-  for row in rows {
-    let scores = row.terms.compactMap { term -> Double? in
-      let word = BookmarkIndex.Word(term)
-      return word.coverage.covers(query.coverage) ? word.score(query) : nil
+private struct FullRanking {
+  let library: [(ResultRow, [BookmarkIndex.Word])]
+
+  init(_ rows: [ResultRow]) {
+    library = rows.map { ($0, $0.terms.map(BookmarkIndex.Word.init)) }
+  }
+
+  func matches(_ raw: String) -> [(ResultRow, Double)] {
+    guard let query = BookmarkIndex.Query(raw) else { return [] }
+    var scored: [(ResultRow, Double)] = []
+    for (row, words) in library {
+      let scores = words.compactMap { word -> Double? in
+        return word.coverage.covers(query.coverage) ? word.score(query) : nil
+      }
+      if let best = scores.max() { scored.append((row, best - 5)) }
     }
-    if let best = scores.max() { scored.append((row, best - 5)) }
+    scored.sort {
+      if $0.1 != $1.1 { return $0.1 > $1.1 }
+      let order = $0.0.title.localizedStandardCompare($1.0.title)
+      return order == .orderedSame ? $0.0.id < $1.0.id : order == .orderedAscending
+    }
+    return Array(scored.prefix(50))
   }
-  scored.sort {
-    if $0.1 != $1.1 { return $0.1 > $1.1 }
-    let order = $0.0.title.localizedStandardCompare($1.0.title)
-    return order == .orderedSame ? $0.0.id < $1.0.id : order == .orderedAscending
-  }
-  return Array(scored.prefix(50))
 }
 
-@Test func bookmarkTopKMatchesFullSort() {
-  var seed: UInt64 = 0xC0FFEE
+@Test(arguments: (0..<16).map { UInt64($0) + 0xC0FFEE }, [false, true])
+func bookmarkTopKMatchesFullSort(initial: UInt64, composed: Bool) {
+  var seed = initial
   func random(_ n: Int) -> Int {
     seed = seed &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
     return Int(seed >> 32) % n
@@ -32,7 +40,10 @@ private func fullRanking(_ rows: [ResultRow], _ raw: String) -> [(ResultRow, Dou
     "a", "A", "ab", "alpha", "01", "10", "-", ".", " ", "微信", "開放", "é",
     "e\u{301}", "İ", "Σ", "ß", "👩🏽‍💻", "🇨🇳", "가", "가", "　",
   ]
-  func text() -> String { (0...random(6)).map { _ in tokens[random(tokens.count)] }.joined() }
+  func text() -> String {
+    let value = (0...random(6)).map { _ in tokens[random(tokens.count)] }.joined()
+    return composed ? value.precomposedStringWithCanonicalMapping : value
+  }
   for size in [0, 1, 49, 50, 51, 103, 257] {
     var input: [BookmarkIndex.Entry] = []
     for i in 0..<size {
@@ -60,8 +71,9 @@ private func fullRanking(_ rows: [ResultRow], _ raw: String) -> [(ResultRow, Dou
         "", "   ", "site", "https", "Alpha 2", "WX", "weixin", "alias", "👩🏽", "aa", "a2",
         "example.invalid", "  ALPHA ", String(repeating: "a", count: 100),
       ] + (0..<25).map { _ in text() }
+    let reference = FullRanking(rows)
     for query in queries {
-      let expected = fullRanking(rows, query)
+      let expected = reference.matches(query)
       let actual = index.matches(query)
       #expect(actual.map(\.0.id) == expected.map(\.0.id), "size \(size), query \(query)")
       #expect(actual.map(\.1) == expected.map(\.1))
@@ -77,7 +89,7 @@ private func fullRanking(_ rows: [ResultRow], _ raw: String) -> [(ResultRow, Dou
   let index = BookmarkIndex(input)
   let winners = index.matches("z")
   #expect(winners.count == 50 && winners.allSatisfy { $0.1 == 95 })
-  #expect(winners.map(\.0.id) == fullRanking(index.rows, "z").map(\.0.id))
+  #expect(winners.map(\.0.id) == FullRanking(index.rows).matches("z").map(\.0.id))
   let cancelled = await Task {
     withUnsafeCurrentTask { $0?.cancel() }
     return index.matches("z")
