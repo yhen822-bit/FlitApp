@@ -243,29 +243,14 @@ struct BookmarkIndex: Sendable, Equatable {
         kept.append(entry)
       }
     }
-    if !Task.isCancelled { kept.sort(by: Self.precedes) }
+    kept.sort(by: Self.precedes)
     // Reuse the merge table for row lookup. Only one address needs scratch sets at a time.
-    prepared.reserveCapacity(kept.count)
     for i in kept.indices {
-      if Task.isCancelled {
-        lookup = [:]
-        prepared = []
-        entries = []
-        return
-      }
       lookup[Self.prefix + kept[i].bookmark.id] = i
       kept[i].terms = Set(kept[i].terms).sorted()
       if kept[i].profiles.count > 1 {
         kept[i].profiles = Set(kept[i].profiles).sorted(by: ChromeBookmarks.precedes)
       }
-      let words = kept[i].terms.map(Word.init)
-      var coverage = Coverage()
-      for word in words {
-        coverage.low |= word.coverage.low
-        coverage.high |= word.coverage.high
-        coverage.rest.formUnion(word.coverage.rest)
-      }
-      prepared.append(Prepared(words: words, coverage: coverage))
     }
     // With decomposed titles, localizedStandardCompare can order a matching
     // subset differently from the full library. Keep the original sort in that case.
@@ -274,6 +259,16 @@ struct BookmarkIndex: Sendable, Equatable {
       return !title.utf8.elementsEqual(title.precomposedStringWithCanonicalMapping.utf8)
     }
     entries = kept
+    prepared = entries.map { row in
+      let words = row.terms.map(Word.init)
+      var coverage = Coverage()
+      for word in words {
+        coverage.low |= word.coverage.low
+        coverage.high |= word.coverage.high
+        coverage.rest.formUnion(word.coverage.rest)
+      }
+      return Prepared(words: words, coverage: coverage)
+    }
   }
 
   var isEmpty: Bool { entries.isEmpty }
@@ -323,14 +318,12 @@ struct BookmarkIndex: Sendable, Equatable {
       top.insert((i, best), at: low)
       if top.count == Self.resultLimit { cutoff = top[top.count - 1].score }
     }
-    guard !Task.isCancelled else { return [] }
     if fullSort {
       top.sort {
         if $0.score != $1.score { return $0.score > $1.score }
         return Self.precedes(entries[$0.index], entries[$1.index])
       }
     }
-    guard !Task.isCancelled else { return [] }
     return top.prefix(Self.resultLimit).map { (entries[$0.index].row, $0.score - Self.rankPenalty) }
   }
 }
