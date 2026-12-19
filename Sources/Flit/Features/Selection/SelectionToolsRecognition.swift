@@ -61,7 +61,7 @@ extension SelectionTools {
     }
   }
 
-  static func timestamp(_ value: String) -> Timestamp? {
+  static func timestamp(_ value: String, timeZone: TimeZone = .current) -> Timestamp? {
     guard value.utf8.count <= 32 else { return nil }
     let digits = value.hasPrefix("-") ? value.dropFirst() : value[...]
     if let n = Int64(value), digits.allSatisfy({ $0.isASCII && $0.isNumber }) {
@@ -73,11 +73,24 @@ extension SelectionTools {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     let zoneSpecified = value.dropFirst(19).contains { "Z+-".contains($0) }
-    formatter.timeZone = zoneSpecified ? .gmt : .current
+    formatter.timeZone = zoneSpecified ? .gmt : timeZone
     formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
     let base = value.count == 10 ? value + " 00:00:00"
       : String(value.prefix(19)).replacingOccurrences(of: "T", with: " ")
     guard let date = formatter.date(from: base), formatter.string(from: date) == base else { return nil }
+    // Missing wall times fail the round trip above. A repeated wall time
+    // requires an explicit offset so both entry points select the same instant.
+    if !zoneSpecified {
+      var calendar = Calendar(identifier: .iso8601)
+      calendar.timeZone = timeZone
+      let time = calendar.dateComponents([.hour, .minute, .second], from: date)
+      guard let h = time.hour, let m = time.minute, let s = time.second else { return nil }
+      func resolve(_ policy: Calendar.RepeatedTimePolicy) -> Date? {
+        calendar.date(bySettingHour: h, minute: m, second: s, of: date,
+          matchingPolicy: .strict, repeatedTimePolicy: policy)
+      }
+      guard resolve(.first) == date, resolve(.last) == date else { return nil }
+    }
     var suffix = value.dropFirst(19)
     var fractional = 0
     if suffix.first == "." {

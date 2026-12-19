@@ -3,6 +3,7 @@ import SwiftUI
 
 @MainActor @Observable
 final class AppState {
+  let awake: AwakeSession
   let commands = LauncherCommands()
   // A test or preview supplies an updater on private preferences.
   var updates = Updates()
@@ -18,13 +19,15 @@ final class AppState {
   let links: Links
   // A test or preview supplies an index over a synthetic Chrome directory.
   var bookmarks = Bookmarks()
-  init() {
+  init(awake: AwakeSession = AwakeSession(), selection: SelectionHost = SelectionHost()) {
+    self.selection = selection
+    self.awake = awake
     catalog = AppCatalog(writes: writes)
     links = Links(writes: writes)
     links.catalog = catalog
     catalog.links = links
   }
-  let selection = SelectionHost()
+  let selection: SelectionHost
   let shots = ScreenshotController()
   let clipboard = Clipboard()
   let keys = Hotkeys { CarbonRegistry.shared.replace($0, $1) }

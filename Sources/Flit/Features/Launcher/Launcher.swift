@@ -8,9 +8,12 @@ private enum SearchTarget: Equatable {
   case link(Quicklink)
   case bookmark(Bookmark)
   case command(String)
+  case awake(AwakeRequest)
 
   init?(_ row: ResultRow, apps: [IndexedApp], links: LinkIndex, bookmarks: BookmarkIndex) {
-    if row.id.hasPrefix("app:") {
+    if let request = row.awake {
+      self = .awake(request)
+    } else if row.id.hasPrefix("app:") {
       guard let app = apps.first(where: { "app:" + $0.id == row.id }) else { return nil }
       self = .application(app)
     } else if row.id.hasPrefix("link:") {
@@ -183,12 +186,20 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
   private var renaming: Clip? { didSet { results.renaming = renaming != nil } }
   private var confirming = false
+  // Menu and Carbon entry points share this handoff, including history.
+  private(set) var ownsInput = false
+  func beginInputSession() {
+    ownsInput = true
+    state.selection.cancel()
+  }
+
   func toggle() {
     guard !state.shots.capturing else { return }
     if visible {
       hide()
       return
     }
+    beginInputSession()
     generation += 1
     let token = generation
     front.capture()
@@ -268,6 +279,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
   func hide() {
     side.clear()
+    awakeQuery = nil
+    if results.rows.contains(where: { $0.instantInput != nil }) { results.rows = [] }
     parameters = nil
     results.parameterShortcut = nil
     results.history = false
@@ -281,6 +294,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     backdrop.layer?.removeAnimation(forKey: "show")
     backdrop.layer?.removeAnimation(forKey: "scale")
     panel.orderOut(nil)
+    ownsInput = false
   }
 
   private var restoreKey = false
@@ -368,6 +382,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   private var keyboardID: String?
+  private var awakeQuery: String?
 
   private func catalogChanged(bookmarksOnly: Bool = false) {
     guard visible, !results.history, !state.shots.capturing else { return }
@@ -418,11 +433,17 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
     cancelSearch()
     let token = request
+    if let answer = results.rows.first(where: { $0.instantInput != nil }),
+      answer.instantInput != input || !results.mainSearch
+    {
+      results.rows = []
+    }
     if id == nil {
       keyboardID = nil
       results.selection.index = 0
       results.preview = nil
     }
+    if results.mainSearch { awakeQuery = input }
     if results.history {
       updateHistory(query, restoring: index, keeping: id)
       return
@@ -439,16 +460,26 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       results.rows = query.isEmpty ? menu : Fuzzy.search(menu, query: query)
     } else if query.isEmpty {
       results.rows = compact ? [] : state.catalog.favorites + commands
-    } else if let match = state.links.match(query) {
+    } else if !query.hasPrefix("="), let match = state.links.match(query) {
       results.rows = [match]
       offerParameterShortcut(for: match)
     } else {
+      let requestedAt = state.awake.now
       let apps = state.catalog.apps
       let links = state.links.index
       let work = Task.detached(priority: .userInitiated) {
-        Fuzzy.search(
-          sections: [candidates, links.rows, commands], query: query, ranking: ranking,
+        // Rank the parsed request alongside exact names and aliases. Never
+        // leave the manual fallback in the list for a malformed duration.
+        var searchable = commands
+        if var match = AwakeRequest.match(query, visible: commands, now: requestedAt) {
+          searchable.removeAll { $0.awake != nil }
+          match.terms = [Fuzzy.normalize(query)]
+          searchable.append(match)
+        }
+        let rows = Fuzzy.search(
+          sections: [candidates, links.rows, searchable], query: query, ranking: ranking,
           prescored: bookmarks.matches(query))
+        return InstantResults.merge(rows, input: input)
       }
       searchTask = work
       Task {
@@ -547,7 +578,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     guard renaming == nil, parameters == nil, results.current != nil, !results.actionMode else {
       return
     }
-    guard searchTask == nil else { return }
+    guard searchTask == nil, results.current?.instantInput == nil,
+      results.current?.awake != .invalid else { return }
     actionTarget = results.current
     results.targetTitle = actionTarget?.title ?? Strings.actions
     previousQuery = search.stringValue
@@ -583,6 +615,15 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
     results.selection.index = index
     let row = results.rows[index]
+    if let input = row.instantInput {
+      guard acceptsReturn(for: input), !resigned else { return }
+      if Board.write(ClipPayload(items: [], text: row.title), plain: true) != nil {
+        hide()
+      } else {
+        NSSound.beep()
+      }
+      return
+    }
     let target = results.actionMode ? actionTarget ?? row : row
     let success = results.history ? {} : state.catalog.success(
       target.id, query: results.actionMode ? previousQuery : search.stringValue)
@@ -595,6 +636,17 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     } else if !state.commands.isVisible(target) {
       commandsChanged()
       return
+    } else if let request = target.awake {
+      let query = results.actionMode ? previousQuery : search.stringValue
+      guard request != .invalid, !resigned, acceptsReturn(for: search.stringValue, allowActions: true),
+        query == awakeQuery, state.links.match(query) == nil else { return }
+      if case .until(let end) = request, end <= state.awake.now {
+        results.rows[index].awake = .invalid
+        results.rows[index].subtitle = AwakeRequest.expired
+        return
+      }
+      hide()
+      if let error = state.awake.run(request) { Dialog.message(error) } else { success() }
     } else if let command = WindowCommand.allCases.first(where: { $0.id == target.id }) {
       hide()
       windowActions.run(command, front: front, success: success)
@@ -1611,6 +1663,11 @@ extension Launcher {
 extension Launcher {
   /// Renders the panel on a solid background. Documentation previews and checks only.
   func renderPreview(dark: Bool) async throws -> NSBitmapImageRep {
+    if anchor.isEmpty {
+      // Offscreen fixtures have no presentation screen.
+      anchor = CGRect(x: 0, y: 0, width: 1440, height: 900)
+      layout()
+    }
     let appearance = panel.appearance
     panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     applyDisplayOptions(reduceMotion: true, reduceTransparency: true, opening: false)

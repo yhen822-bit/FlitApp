@@ -74,7 +74,7 @@ import NaturalLanguage
 
   private var canWake: Bool {
     preferences.enabled && app?.shots.capturing != true && app?.keys.recording == nil
-      && launcher?.visible != true
+      && launcher?.ownsInput != true
   }
 
   private func configure() {
@@ -207,7 +207,7 @@ import NaturalLanguage
 
   func ocr(_ text: String, anchor: CGRect) {
     cancel()
-    guard preferences.enabled, app?.shots.capturing != true else { return }
+    guard canWake else { return }
     analyze(text, anchor: anchor, readOnly: true)
   }
 
@@ -262,6 +262,10 @@ import NaturalLanguage
     _ anchor: CGRect, _ actions: [SelectionUIButton], _ result: SelectionUIResult,
     swatch: SelectionTools.Color? = nil
   ) {
+    guard canWake else {
+      cancel()
+      return
+    }
     let screen =
       NSScreen.screens.first { $0.frame.contains(CGPoint(x: anchor.midX, y: anchor.midY)) }
       ?? NSScreen.screens.first { $0.frame.intersects(anchor) } ?? NSScreen.main
