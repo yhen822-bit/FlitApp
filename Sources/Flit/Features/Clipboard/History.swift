@@ -233,45 +233,24 @@ enum ClipAction: String, CaseIterable {
     return actions + [.rename, .pin, .delete, .clear]
   }
 
-  private var symbol: String {
-    switch self {
-    case .paste: "clipboard"
-    case .copy: "doc.on.doc"
-    case .plain: "textformat"
-    case .rename: "pencil"
-    case .pin: "pin"
-    case .delete: "trash"
-    case .clear: "trash.slash"
-    case .openFiles: "arrow.up.right"
-    case .reveal: "folder"
-    case .saveImage: "square.and.arrow.down"
-    case .copyPNG: "photo"
-    case .copyText: "text.viewfinder"
-    case .copyQR: "qrcode.viewfinder"
-    }
-  }
-
   func row(for clip: Clip) -> ResultRow {
-    let title: String
-    let shortcut: String
-    switch self {
-    case .openFiles: (title, shortcut) = (AppAction.open.title, "")
-    case .reveal: (title, shortcut) = (AppAction.reveal.title, "")
-    case .saveImage: (title, shortcut) = (Strings.saveImage, "")
-    case .copyPNG: (title, shortcut) = (Strings.copyPNG, "")
-    case .copyQR: (title, shortcut) = (Strings.copyQR, "")
-    case .copyText: (title, shortcut) = (Strings.copyText, "")
-    case .paste: (title, shortcut) = (Strings.paste, "↵")
-    case .copy: (title, shortcut) = (Strings.copy, "⌘↵")
-    case .plain: (title, shortcut) = (Strings.plain, "")
-    case .rename: (title, shortcut) = (Strings.rename, "⌘E")
-    case .pin: (title, shortcut) = (clip.pinned ? Strings.unpin : Strings.pin, "⌘.")
-    case .delete: (title, shortcut) = (Strings.delete, "⌘X")
-    case .clear: (title, shortcut) = (Strings.deleteAll, "⇧⌘X")
+    let (title, symbol, shortcut) = switch self {
+    case .paste: (Strings.paste, "clipboard", "↵")
+    case .copy: (Strings.copy, "doc.on.doc", "⌘↵")
+    case .plain: (Strings.plain, "textformat", "")
+    case .rename: (Strings.rename, "pencil", "⌘E")
+    case .pin: (clip.pinned ? Strings.unpin : Strings.pin, "pin", "⌘.")
+    case .delete: (Strings.delete, "trash", "⌘X")
+    case .clear: (Strings.deleteAll, "trash.slash", "⇧⌘X")
+    case .openFiles: (AppAction.open.title, "arrow.up.right", "")
+    case .reveal: (AppAction.reveal.title, "folder", "")
+    case .saveImage: (Strings.saveImage, "square.and.arrow.down", "")
+    case .copyPNG: (Strings.copyPNG, "photo", "")
+    case .copyText: (Strings.copyText, "text.viewfinder", "")
+    case .copyQR: (Strings.copyQR, "qrcode.viewfinder", "")
     }
     return ResultRow(
-      id: rawValue, title: title, subtitle: shortcut, symbol: symbol,
-      group: Strings.actions)
+      id: rawValue, title: title, subtitle: shortcut, symbol: symbol, group: Strings.actions)
   }
 }
 

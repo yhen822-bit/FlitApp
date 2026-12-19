@@ -383,25 +383,19 @@ private struct WindowGlyph: View {
 enum LauncherFeature: String, CaseIterable {
   case settings, links, clipboard, capture, windows
 
-  var title: String {
+  private static let windowRows = WindowCommand.allCases.map(\.row)
+  private var definition: (title: String, rows: [ResultRow]) {
     switch self {
-    case .settings: Strings.settingsTitle
-    case .links: Strings.linkCommands
-    case .clipboard: Strings.clips
-    case .capture: Strings.capture
-    case .windows: Strings.window
+    case .settings: (Strings.settingsTitle, [.settings])
+    case .links: (Strings.linkCommands, [.create])
+    case .clipboard: (Strings.clips, [.history])
+    case .capture: (Strings.capture, [.capture])
+    case .windows: (Strings.window, Self.windowRows)
     }
   }
 
-  var rows: [ResultRow] {
-    switch self {
-    case .settings: [.settings]
-    case .links: [.create]
-    case .clipboard: [.history]
-    case .capture: [.capture]
-    case .windows: WindowCommand.allCases.map(\.row)
-    }
-  }
+  var title: String { definition.title }
+  var rows: [ResultRow] { definition.rows }
 }
 
 @MainActor @Observable
@@ -426,6 +420,7 @@ final class LauncherCommands {
       }
     }
     overrides = choices
+    visible = LauncherFeature.allCases.flatMap(visibleRows)
     if !choices.isEmpty { defaults.set(choices, forKey: Self.key) }
   }
 
@@ -434,7 +429,7 @@ final class LauncherCommands {
     return feature.rows.filter { !legacyHidden.contains($0.id) }
   }
 
-  var visible: [ResultRow] { LauncherFeature.allCases.flatMap { visibleRows($0) } }
+  private(set) var visible: [ResultRow] = []
 
   func isVisible(_ row: ResultRow) -> Bool {
     row.group != Strings.commands || visible.contains { $0.id == row.id }
@@ -449,6 +444,7 @@ final class LauncherCommands {
   func setVisible(_ visible: Bool, for feature: LauncherFeature) {
     guard visibility(feature) != (visible ? .shown : .hidden) else { return }
     overrides[feature.rawValue] = visible
+    self.visible = LauncherFeature.allCases.flatMap(visibleRows)
     defaults.set(overrides, forKey: Self.key)
     changed?()
   }
