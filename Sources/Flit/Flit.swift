@@ -55,59 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       state.keys.installSelectionDefault()
       state.keys.start()
     }
-    let menu = NSMenu()
-    menu.addItem(withTitle: Strings.launcher, action: #selector(toggleLauncher), keyEquivalent: "")
-      .target = self
-    menu.addItem(withTitle: Strings.clipboard, action: #selector(history), keyEquivalent: "")
-      .target = self
-    menu.addItem(withTitle: Strings.capture, action: #selector(capture), keyEquivalent: "")
-      .target = self
-    menu.addItem(
-      withTitle: Strings.settings, action: #selector(statusSettings(_:)), keyEquivalent: ","
-    )
-    .target = self
-    let updateItem = menu.addItem(
-      withTitle: Updates.checkTitle, action: #selector(checkUpdates), keyEquivalent: "")
-    updateItem.target = self
-    state.updates.announce = { [weak updateItem] available in
-      updateItem?.title = available ? "发现新版本…" : Updates.checkTitle
-    }
-    state.updates.canRestart = { [weak self] background in
-      guard let self else { return false }
-      guard self.state.writes.isEmpty && !self.state.links.editing && !self.state.links.busy
-        && !self.state.shots.blocksRestart && !self.state.selection.visible && !self.launcher.visible && NSApp.modalWindow == nil
-        && self.settingsWindow?.attachedSheet == nil && self.state.keys.recording == nil
-        && self.launcher.windowActions.outstanding == 0
-        && self.state.clipboard.pendingOperations == 0 else { return false }
-      if background {
-        return self.settingsWindow?.isVisible != true && self.settingsWindow?.isMiniaturized != true
-      }
-      return self.settingsWindow?.isVisible == true && self.settingsWindow?.isMiniaturized == false
-        && self.state.settingsPage.selection == .general && self.state.updates.restartButtonVisible
-    }
-    if Preferences.testSuite == nil {
-      state.updates.upgraded = { [weak self] version in self?.noticeUpdated(version) }
-      if CommandLine.arguments.contains("--update-failed") {
-        state.updates.failedLaunch()
-        updateItem.title = "更新失败，已恢复旧版…"
-      }
-      state.updates.start()
-    }
-    menu.addItem(.separator())
-    menu.addItem(
-      withTitle: Strings.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    for (entry, icon) in zip(
-      menu.items,
-      [
-        "magnifyingglass", "clipboard", "viewfinder", "gearshape", "arrow.triangle.2.circlepath",
-        "", "power",
-      ])
-    where !icon.isEmpty {
-      entry.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
-    }
-    let awakeMenu = AwakeMenu(state.awake, button: item.button)
-    self.awakeMenu = awakeMenu
-    menu.insertItem(awakeMenu.root, at: 3)
+    let menu = makeStatusMenu(button: item.button)
     item.menu = menu
     state.shots.pins.installRecovery(in: item, at: menu.numberOfItems - 2)
     state.shots.pins.onCompare = { first, second in
@@ -226,6 +174,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private var inspectionFolder: URL?
+
+  func makeStatusMenu(button: NSStatusBarButton?) -> NSMenu {
+    let menu = NSMenu()
+    menu.addItem(withTitle: Strings.launcher, action: #selector(toggleLauncher), keyEquivalent: "")
+      .target = self
+    menu.addItem(withTitle: Strings.clipboard, action: #selector(history), keyEquivalent: "")
+      .target = self
+    menu.addItem(withTitle: Strings.capture, action: #selector(capture), keyEquivalent: "")
+      .target = self
+    menu.addItem(
+      withTitle: Strings.settings, action: #selector(statusSettings(_:)), keyEquivalent: ","
+    )
+    .target = self
+    let updateItem = menu.addItem(
+      withTitle: Updates.checkTitle, action: #selector(checkUpdates), keyEquivalent: "")
+    updateItem.target = self
+    state.updates.announce = { [weak updateItem] available in
+      updateItem?.title = available ? "发现新版本…" : Updates.checkTitle
+    }
+    state.updates.canRestart = { [weak self] background in
+      guard let self else { return false }
+      guard self.state.writes.isEmpty && !self.state.links.editing && !self.state.links.busy
+        && !self.state.shots.blocksRestart && !self.state.selection.visible && !self.launcher.visible && NSApp.modalWindow == nil
+        && self.settingsWindow?.attachedSheet == nil && self.state.keys.recording == nil
+        && self.launcher.windowActions.outstanding == 0
+        && self.state.clipboard.pendingOperations == 0 else { return false }
+      if background {
+        return self.settingsWindow?.isVisible != true && self.settingsWindow?.isMiniaturized != true
+      }
+      return self.settingsWindow?.isVisible == true && self.settingsWindow?.isMiniaturized == false
+        && self.state.settingsPage.selection == .general && self.state.updates.restartButtonVisible
+    }
+    if Preferences.testSuite == nil {
+      state.updates.upgraded = { [weak self] version in self?.noticeUpdated(version) }
+      if CommandLine.arguments.contains("--update-failed") {
+        state.updates.failedLaunch()
+        updateItem.title = "更新失败，已恢复旧版…"
+      }
+      state.updates.start()
+    }
+    menu.addItem(.separator())
+    menu.addItem(
+      withTitle: Strings.quit, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    for (entry, icon) in zip(
+      menu.items,
+      [
+        "magnifyingglass", "clipboard", "viewfinder", "gearshape", "arrow.triangle.2.circlepath",
+        "", "power",
+      ])
+    where !icon.isEmpty {
+      entry.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
+    }
+    let awakeMenu = AwakeMenu(state.awake, button: button)
+    self.awakeMenu = awakeMenu
+    menu.insertItem(awakeMenu.root, at: 3)
+    return menu
+  }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     if let update = state.updates.task {

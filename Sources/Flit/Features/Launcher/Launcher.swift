@@ -278,6 +278,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   func hide() {
+    if ownsInput { state.selection.cancel() }
     side.clear()
     awakeQuery = nil
     if results.rows.contains(where: { $0.instantInput != nil }) { results.rows = [] }
@@ -712,6 +713,12 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
   func handle(_ event: NSEvent) -> Bool {
     if (search.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
+    // An explicit OCR result can sit above a restored launcher or history.
+    if state.selection.visible {
+      if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+        state.selection.toolbar.handleKey(event.keyCode) { return true }
+      state.selection.cancel()
+    }
     if let session = parameters { return handleParameter(event, session) }
     if results.history && historyKey(event) { return true }
     let command = event.modifierFlags.contains(.command)

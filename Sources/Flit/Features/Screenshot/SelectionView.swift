@@ -237,7 +237,7 @@ final class SelectionView: NSView {
           let host, controller.selectionHost === host, host.preferences.enabled else { return }
         let frame = window.convertToScreen(convert(selection, to: nil))
         controller.completeExport()
-        host.ocr(result.text, anchor: frame)
+        host.ocr(result.text, anchor: frame, fromCapture: true)
       } catch {
         guard let self, recognitionID == id, self.controller != nil else { return }
         cancelOCR()

@@ -72,10 +72,11 @@ import NaturalLanguage
     configure()
   }
 
-  private var canWake: Bool {
+  private var canShow: Bool {
     preferences.enabled && app?.shots.capturing != true && app?.keys.recording == nil
-      && launcher?.ownsInput != true
   }
+
+  private var canWake: Bool { canShow && launcher?.ownsInput != true }
 
   private func configure() {
     cancel()
@@ -205,10 +206,10 @@ import NaturalLanguage
     capture.invalidate()
   }
 
-  func ocr(_ text: String, anchor: CGRect) {
+  func ocr(_ text: String, anchor: CGRect, fromCapture: Bool = false) {
     cancel()
-    guard canWake else { return }
-    analyze(text, anchor: anchor, readOnly: true)
+    guard canShow, fromCapture || canWake else { return }
+    analyze(text, anchor: anchor, readOnly: true, fromCapture: fromCapture)
   }
 
   func present(_ snapshot: SelectionSnapshot) {
@@ -229,7 +230,7 @@ import NaturalLanguage
     }
   }
 
-  private func analyze(_ text: String, anchor: CGRect, readOnly: Bool) {
+  private func analyze(_ text: String, anchor: CGRect, readOnly: Bool, fromCapture: Bool = false) {
     guard !text.isEmpty, text.utf8.count <= SelectionTools.maxBytes else {
       cancel()
       return
@@ -254,15 +255,15 @@ import NaturalLanguage
       let preview = info.inlineResult ?? (readOnly ? text : nil)
       let result =
         preview.map { SelectionUIResult.value($0, canReplace: self.editable($0)) } ?? .idle
-      self.show(anchor, actions, result, swatch: info.swatch)
+      self.show(anchor, actions, result, swatch: info.swatch, fromCapture: fromCapture)
     }
   }
 
   private func show(
     _ anchor: CGRect, _ actions: [SelectionUIButton], _ result: SelectionUIResult,
-    swatch: SelectionTools.Color? = nil
+    swatch: SelectionTools.Color? = nil, fromCapture: Bool = false
   ) {
-    guard canWake else {
+    guard canShow, fromCapture || canWake else {
       cancel()
       return
     }
