@@ -346,7 +346,7 @@ final class Bookmarks {
     }
   }
 
-  private func open(_ bookmark: Bookmark, inChrome: Bool) {
+  private func open(_ bookmark: Bookmark, inChrome: Bool, success: @escaping () -> Void) {
     // Checked again here so that no other scheme can leave Flit through a stale row.
     guard let url = Bookmark.address(bookmark.url.absoluteString) else {
       Dialog.message(Strings.openLinkFailed)
@@ -357,14 +357,14 @@ final class Bookmarks {
       deliver(url, application)
       return
     }
-    NSWorkspace.shared.openLink(url, with: application)
+    NSWorkspace.shared.openLink(url, with: application, success: success)
   }
 
-  func perform(_ action: BookmarkAction, bookmark: Bookmark) {
+  func perform(_ action: BookmarkAction, bookmark: Bookmark, success: @escaping () -> Void = {}) {
     switch action {
     case .copyName: Board.copy(bookmark.title)
     case .copyURL: Board.copy(bookmark.url.absoluteString)
-    case .open, .browser: open(bookmark, inChrome: action == .open)
+    case .open, .browser: open(bookmark, inChrome: action == .open, success: success)
     }
   }
 }

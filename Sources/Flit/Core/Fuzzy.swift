@@ -61,6 +61,9 @@ enum Fuzzy {
     prescored: [(ResultRow, Double)] = []
   ) -> [ResultRow] {
     let needle = normalize(query)
+    let smart = ranking.smart
+    let token = ranking.history.isEmpty ? nil : smart.token(needle)
+    let weights = smart.weights(needle, now: now)
     var scored: [(ResultRow, Double)] = prescored
     for items in sections {
       for item in items {
@@ -70,8 +73,19 @@ enum Fuzzy {
         guard let best = terms.compactMap({ score(needle, in: $0) }).max() else { continue }
         let bonus =
           item.id.hasPrefix("app:")
-          ? ranking.boost(String(item.id.dropFirst(4)), query: needle, now: now) : 0
+          ? ranking.boost(String(item.id.dropFirst(4)), token: weights.isEmpty ? token : nil, empty: needle.isEmpty, now: now) : 0
         scored.append((item, item.alias == needle ? 1000 : best + bonus))
+      }
+    }
+    // Keep section order independent of learned choices.
+    var leaders = [String: Double]()
+    if !weights.isEmpty {
+      for i in scored.indices {
+        let (row, base) = scored[i]
+        leaders[row.group] = max(leaders[row.group] ?? -.infinity, base)
+        guard let weight = weights[smart.target(row.id)], base < 1000 else { continue }
+        let limit = row.group == Strings.chromeBookmarks ? 95.0 : 100.0
+        if base < limit { scored[i].1 = min(limit - 0.01, base + weight) }
       }
     }
     scored.sort {
@@ -88,8 +102,8 @@ enum Fuzzy {
     }
     let priority = [Strings.apps, Strings.links, Strings.commands, Strings.chromeBookmarks]
     groups.sort { lhs, rhs in
-      let a = scored.first { $0.0.group == lhs }?.1 ?? 0
-      let b = scored.first { $0.0.group == rhs }?.1 ?? 0
+      let a = leaders[lhs] ?? scored.first { $0.0.group == lhs }?.1 ?? 0
+      let b = leaders[rhs] ?? scored.first { $0.0.group == rhs }?.1 ?? 0
       return a == b
         ? (priority.firstIndex(of: lhs) ?? priority.count) < (priority.firstIndex(of: rhs) ?? priority.count)
         : a > b

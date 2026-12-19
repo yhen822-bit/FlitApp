@@ -202,7 +202,7 @@ final class WindowActions {
   private var pending: Task<Void, Never>?
   private var dismiss: Task<Void, Never>?
 
-  func run(_ command: WindowCommand, front: Frontmost) {
+  func run(_ command: WindowCommand, front: Frontmost, success: @escaping () -> Void = {}) {
     guard AXIsProcessTrusted() else {
       notify(Strings.needAccess, access: true)
       return
@@ -245,7 +245,7 @@ final class WindowActions {
             && (restrictedTo == nil || $0.processIdentifier == restrictedTo)
         }.map(\.processIdentifier)
         let count = await WindowTarget.minimize(pids, screens: screens, index: screen)
-        if count == 0 { notify(Strings.unsupported) }
+        if count == 0 { notify(Strings.unsupported) } else { success() }
         return
       }
       var exact: CGRect?
@@ -272,7 +272,7 @@ final class WindowActions {
       if let problem = await window.apply(command, screens: screens, options: options, exact: exact)
       {
         notify(problem)
-      }
+      } else { success() }
     }
   }
 

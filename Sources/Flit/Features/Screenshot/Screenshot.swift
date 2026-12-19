@@ -109,8 +109,17 @@ final class ScreenshotController: NSObject {
     launcher?.beginCapture()
   }
 
-  func start() {
+  private var onExport: (() -> Void)?
+
+  func completeExport() {
+    let success = onExport
+    finish()
+    success?()
+  }
+
+  func start(success: (() -> Void)? = nil) {
     guard !capturing else { return }
+    onExport = success
     beginCapture()
     guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
       Dialog.message(Strings.capture, detail: Strings.captureAccess)
@@ -321,6 +330,7 @@ final class ScreenshotController: NSObject {
   }
 
   @objc func finish() {
+    onExport = nil
     closePanels()
     capturing = false
     pins.capturing = false

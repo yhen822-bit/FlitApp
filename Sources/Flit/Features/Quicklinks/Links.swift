@@ -2,17 +2,18 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 extension NSWorkspace {
-  @MainActor func openLink(_ url: URL, with application: URL?) {
+  @MainActor func openLink(_ url: URL, with application: URL?, success: @escaping () -> Void = {}) {
     if let application {
       Task {
         do {
           _ = try await self.open(
             [url], withApplicationAt: application, configuration: .init())
+          success()
         } catch { Dialog.message(Strings.openLinkFailed) }
       }
     } else if urlForApplication(toOpen: url) == nil || !open(url) {
       Dialog.message(Strings.openLinkFailed)
-    }
+    } else { success() }
   }
 }
 
@@ -99,7 +100,7 @@ final class Links {
     changed?()
   }
 
-  func commit(_ list: [Quicklink], close: Bool = false) {
+  func commit(_ list: [Quicklink], close: Bool = false, success: @escaping () -> Void = {}) {
     guard let store, !busy else {
       Dialog.message(Strings.saveFailed)
       return
@@ -115,18 +116,19 @@ final class Links {
           LinkIndex(list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending })
         }.value
         if close { editor?.close() }
+        success()
         changed?()
       } catch { Dialog.message(Strings.saveFailed) }
     }
   }
 
-  func edit(_ item: Quicklink? = nil, apps: [IndexedApp]) {
+  func edit(_ item: Quicklink? = nil, apps: [IndexedApp], success: @escaping () -> Void = {}) {
     if let editor, editor.isVisible {
       NSApp.activate()
       editor.makeKeyAndOrderFront(nil)
       return
     }
-    let view = LinkForm(model: self, original: item?.id, apps: apps, item: item ?? Quicklink())
+    let view = LinkForm(model: self, original: item?.id, apps: apps, item: item ?? Quicklink(), success: success)
     let window = NSWindow(contentViewController: NSHostingController(rootView: view))
     window.title = item == nil ? Strings.createLink : Strings.editLink
     window.styleMask = [.titled, .closable]
@@ -164,7 +166,7 @@ final class Links {
     }
   }
 
-  func open(_ url: URL, with bundle: String?, choose: Bool) {
+  func open(_ url: URL, with bundle: String?, choose: Bool, success: @escaping () -> Void = {}) {
     var application: URL?
     let workspace = NSWorkspace.shared
     if choose {
@@ -181,7 +183,7 @@ final class Links {
         return
       }
     }
-    workspace.openLink(url, with: application)
+    workspace.openLink(url, with: application, success: success)
   }
 
   func importFile() {

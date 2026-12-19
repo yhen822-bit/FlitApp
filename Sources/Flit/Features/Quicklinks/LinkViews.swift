@@ -5,6 +5,7 @@ struct LinkForm: View {
   let original: String?
   let apps: [IndexedApp]
   @State var item: Quicklink
+  var success: () -> Void = {}
   @State private var error = ""
   var body: some View {
     VStack(spacing: 0) {
@@ -81,7 +82,7 @@ struct LinkForm: View {
             error = Strings.codeConflict
             return
           }
-          model.commit(rest + [item], close: true)
+          model.commit(rest + [item], close: true, success: success)
         }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(model.busy)
       }.controlSize(.large).padding(18)
     }.frame(width: 550, height: 535)

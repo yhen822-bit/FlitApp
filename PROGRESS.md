@@ -850,3 +850,14 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 初次 swift build -j 4 期间源码仍在编辑，Swift 检出输入变化退出 1，完成修改后复跑退出 0。FLIT_TEST_TRASH=1 swift test -j 4 --no-parallel 和相应 -c release 串行退出 0，Debug 236 项 99.148 秒，Release 236 项 79.717 秒。
 - FLIT_UNIVERSAL=0 scripts/build-app.sh、scripts/build-dmg.sh、codesign 严格验签、叶证书与本地固定身份比对、hdiutil verify、SHA-256 校验、只读挂载 diff -qr 均退出 0。arm64 自签未公证，DMG 3,005,052 字节，SHA-256 为 a0825e9f4105c5039d34abc2098098a38b0a6d952d7cff39e53f4c81986fa374。构建包和挂载包 --smoke-test --system-only --check-bookmarks --check-history 各 16 条 PASS，退出 0，已推出。bash scripts/check-update.sh 回环夹具退出 0，16 条 PASS，含坏包、恢复、观察期回滚和手动自动升级保留偏好。
 - 本地 build/verify26/REPORT.md 及同目录日志。仅本地开发，未安装、合入、推送、发布或改权限。后续按 README T5 用虚构数据复核实际点击、菜单、键盘、未授权降级、切换窗口与重启。私有板不投递真实按键，跨应用收件、物理多屏、真实升级及 macOS 14 待验。
+
+## 0.3.0（34）智能启动器本地候选（2026-12-19）
+
+- 基线 origin/main 113025c。沿用 Ranking、Fuzzy、BookmarkIndex、原命令显隐和 PendingWrites。默认开启，同词在已有分区和书签前 K 项内按近期成功次数及文本相关度排序。保留精确短码、别名和精确匹配。刷新按键盘选择的 ID 恢复，复用待执行目标校验。空输入仍取常用应用和原命令，本版未发现独立手排收藏表。
+- 仅在应用、链接、书签成功打开或命令成功执行后记录。新建链接在保存成功时、截图在导出时、历史与设置在进入时计入。复制书签、预览、删除、取消、失败和参数输入不计。关闭暂停学习，使用原应用排序。清除同时重置常用应用，保留其他配置，切换和清除令未完成回调失效。
+- 1–8 个英文字母或汉字，使用 CryptoKit 及本地独立密钥文件，旧应用查询首次加载迁移为摘要或空值。90 天过期，最多 512 次选择及 512 个应用各 20 条，14 天半衰期，同词每次后续选择将旧选择乘 0.8。未引入依赖。设置页、README、SPEC 和合成回归已更新。
+- swift build -j 4 退出 0。FLIT_TEST_TRASH=1 swift test -j 4 --no-parallel 及相应 -c release 首轮各 240 项，98.498 / 78.462 秒，退出 0。初版隐藏面板预览仅 20 像素宽，改为先展开窗口后复测并增加设置页明暗预览。FLIT_SMART_PREVIEW 指向已存在的测试输出目录。
+- scripts/check-ranking.sh 退出 0。万条合成英文应用与命令各 1,000 条命中 al，3 轮轮转各预热 3 次、计时 40 次。学习三次后基线与候选中位/P95 分别为应用 15.72/15.86 与 15.95/16.14 ms，命令 15.59/15.83 与 15.87/15.93 ms。应用均由第 10 到第 1，命令仅候选从第 10 到第 1。按输入、下移和回车推导由 12 键降至 3 键。未测万条链接、书签的端到端延迟。
+- FLIT_UNIVERSAL=0 scripts/build-app.sh、scripts/build-dmg.sh、严格验签、叶证书与固定身份比对、hdiutil verify、SHA-256、只读挂载 diff -qr 均退出 0。固定自签 arm64，未公证，3,106,539 字节，SHA-256 c8751d3f1b835d344f8908433d536123036c68fdd344f31174b696cc50e19b9e。构建及挂载包 --smoke-test --system-only --check-bookmarks --check-history 各 16 条 PASS，含中文组字、短码空格与回车，退出 0，已推出。bash scripts/check-update.sh 退出 0，回环夹具 16 条 PASS，含坏包、暂存复用、两类回滚和手动自动重启保留偏好。
+- 详见本地 build/verify30/REPORT.md、日志与四张预览。仅本地候选，未安装、合入、推送或发布。后续按 README 智能排序、T3、T9 复核物理键鼠、真实输入法、多屏、真实浏览器及 AX 回调、跨机升级、macOS 14。
+- 最终 FLIT_TEST_TRASH=1 串行 Debug / Release 全量复测各 241 项，100.291 / 79.555 秒，退出 0。见 final-debug.log、final-release.log，预览 light.png、dark.png 和 settings-light.png、settings-dark.png。

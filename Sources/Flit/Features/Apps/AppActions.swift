@@ -244,6 +244,7 @@ private struct SearchManagement: View {
             || catalog.apps.contains { selection.contains($0.id) && !UninstallPlan.eligible($0) })
         Button(Strings.resetRank) {
           catalog.ranking.history.removeAll()
+          catalog.ranking.smart.choices.removeAll { $0.target.hasPrefix("app:") }
           catalog.persist()
         }
       }

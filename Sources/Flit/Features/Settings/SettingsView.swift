@@ -241,6 +241,15 @@ struct SettingsView: View {
           ForEach(Strings.screens.indices, id: \.self) { Text(Strings.screens[$0]).tag($0) }
         }
       }
+      Section(Strings.smartRanking, symbol: "sparkles") {
+        Toggle(Strings.smartRanking, isOn: Binding(
+          get: { state.catalog.ranking.smart.enabled },
+          set: { state.catalog.configureLearning(enabled: $0) }))
+        Button(Strings.clearLearning) {
+          state.catalog.configureLearning(enabled: state.catalog.ranking.smart.enabled, clear: true)
+        }
+        Text(Strings.learningHint).font(.caption).foregroundStyle(.secondary)
+      }
       LauncherLayoutSection()
       LauncherBookmarkSection(bookmarks: state.bookmarks)
       LauncherVisibilitySection(commands: state.commands)

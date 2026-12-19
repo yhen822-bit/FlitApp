@@ -367,6 +367,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
   }
 
+  private var keyboardID: String?
+
   private func catalogChanged(bookmarksOnly: Bool = false) {
     guard visible, !results.history, !state.shots.capturing else { return }
     if let session = parameters {
@@ -388,7 +390,9 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       refreshAfterSearch = true
       return
     }
-    if bookmarksOnly {
+    if let keyboardID, results.mainSearch {
+      update(restoring: results.selection.index, keeping: keyboardID)
+    } else if bookmarksOnly {
       update(restoring: results.selection.index, keeping: results.current?.id)
     } else {
       update()
@@ -403,7 +407,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
     // Drop stale rows before the replacement search can suspend.
     results.rows = []
-    update()
+    update(keeping: keyboardID)
   }
 
   func update(restoring index: Int = 0, keeping id: String? = nil) {
@@ -415,6 +419,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     cancelSearch()
     let token = request
     if id == nil {
+      keyboardID = nil
       results.selection.index = 0
       results.preview = nil
     }
@@ -472,6 +477,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
           }
           return
         }
+        if restored == nil { keyboardID = nil }
         results.rows = rows
         results.selection.index = selected
         if restored != nil { offerParameterShortcut(for: rows[selected]) }
@@ -578,6 +584,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     results.selection.index = index
     let row = results.rows[index]
     let target = results.actionMode ? actionTarget ?? row : row
+    let success = results.history ? {} : state.catalog.success(
+      target.id, query: results.actionMode ? previousQuery : search.stringValue)
     if results.history {
       if let clip = selectedClip(),
         let action = results.actionMode ? ClipAction(rawValue: row.id) : .paste
@@ -589,12 +597,13 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       return
     } else if let command = WindowCommand.allCases.first(where: { $0.id == target.id }) {
       hide()
-      windowActions.run(command, front: front)
+      windowActions.run(command, front: front, success: success)
     } else if target.id == "history" {
       showHistory()
+      if results.history { success() }
     } else if target.id == "create" {
       hide()
-      state.links.edit(apps: state.catalog.apps)
+      state.links.edit(apps: state.catalog.apps, success: success)
     } else if let item = link(target) {
       let action = results.actionMode ? Int(row.id).flatMap(LinkAction.init(rawValue:)) : .open
       guard let action else { return }
@@ -604,7 +613,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
           Dialog.message(Strings.invalidLink)
           return
         }
-        let session = ParameterSession(item, template, action == .choose)
+        let session = ParameterSession(item, template, action == .choose, success)
         if template.arguments.isEmpty {
           submit(session)
           return
@@ -625,7 +634,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         ? Int(row.id).flatMap(BookmarkAction.init(rawValue:)) : (copyBookmark ? .copyURL : .open)
       guard let action else { return }
       hide()
-      state.bookmarks.perform(action, bookmark: item)
+      state.bookmarks.perform(action, bookmark: item, success: success)
     } else if let app = application(target) {
       let action = results.actionMode ? Int(row.id).flatMap(AppAction.init(rawValue:)) : .open
       guard let action else {
@@ -637,9 +646,10 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       state.catalog.perform(action, on: app, query: query)
     } else if target.id == "capture" {
       hide()
-      state.shots.start()
+      state.shots.start(success: success)
     } else if target.id == "settings" {
       showPreferences()
+      if openSettings != nil { success() }
     }
   }
 
@@ -662,11 +672,13 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         editor.selectedRange() == NSRange(location: editor.string.utf16.count, length: 0),
         let row = results.current, link(row) == shortcut.item
       else { return false }
-      beginParameters(ParameterSession(shortcut.item, shortcut.template, false))
+      beginParameters(ParameterSession(shortcut.item, shortcut.template, false,
+        state.catalog.success(row.id, query: shortcut.query)))
     case kVK_UpArrow, kVK_DownArrow:
       if results.mainSearch { pendingEnter = nil }
       moveSelection(event, jump: command)
       if results.mainSearch, searchTask == nil, let row = results.current {
+        keyboardID = row.id
         offerParameterShortcut(for: row)
       }
       if results.preview != nil { results.preview = selectedClip() }
@@ -872,7 +884,9 @@ private final class ParameterSession {
   var values: [String]
   var index = 0
   var argument: Template.Argument { template.arguments[index] }
-  init(_ item: Quicklink, _ template: Template, _ choose: Bool) {
+  let success: () -> Void
+  init(_ item: Quicklink, _ template: Template, _ choose: Bool, _ success: @escaping () -> Void) {
+    self.success = success
     self.item = item
     self.choose = choose
     self.template = template
@@ -966,7 +980,7 @@ extension Launcher {
       guard isCurrent(session) else { return }
       let url = try session.template.url(values: session.values, clipboard: text)
       if visible { hide() }
-      state.links.open(url, with: session.item.openWith, choose: session.choose)
+      state.links.open(url, with: session.item.openWith, choose: session.choose, success: session.success)
     } catch {
       NSSound.beep()
       if !visible { Dialog.message(Strings.invalidLink) }

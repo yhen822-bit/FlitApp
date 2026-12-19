@@ -182,7 +182,7 @@ final class AppCatalog {
   }
 
   func attach(_ store: Storage) async throws {
-    ranking = try await store.load(Ranking.self, scope: "apps")["ranking"] ?? Ranking()
+    ranking = try await store.loadRanking()
     storage = store
     changed?()
   }
@@ -234,14 +234,39 @@ final class AppCatalog {
     changed?()
   }
 
+  private var generation = UUID()
+
+  func configureLearning(enabled: Bool, clear: Bool = false) {
+    generation = UUID()
+    ranking.smart.enabled = enabled
+    if clear {
+      ranking.smart.choices.removeAll()
+      ranking.history.removeAll()
+    }
+    persist()
+  }
+
+  func success(_ id: String, query: String) -> () -> Void {
+    let epoch = generation
+    let word = Fuzzy.normalize(query)
+    guard ranking.smart.enabled, ranking.smart.token(word) != nil else { return {} }
+    return { [weak self] in
+      guard let self, epoch == generation else { return }
+      ranking.smart.record(id, query: word, now: .now)
+      persist()
+    }
+  }
+
   func launch(_ app: IndexedApp, query: String) {
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.activates = true
+    let epoch = generation
     Task {
       do {
         let running = try await NSWorkspace.shared.openApplication(
           at: app.url, configuration: configuration)
         if !running.isActive { running.activate() }
+        guard epoch == generation, ranking.smart.enabled else { return }
         ranking.record(app.id, query: query)
         persist()
       } catch {

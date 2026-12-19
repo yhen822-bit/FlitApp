@@ -467,7 +467,7 @@ final class SelectionView: NSView {
           }.value
           guard exportID == id, let controller, let window else { return }
           let frame = window.convertToScreen(convert(selection, to: nil))
-          controller.finish()
+          controller.completeExport()
           controller.pins.show(output, at: frame)
         case .copy, .save:
           let data = try await Task.detached(priority: .userInitiated) { [image] in
@@ -477,7 +477,7 @@ final class SelectionView: NSView {
           }.value
           guard exportID == id, controller != nil else { return }
           if case .copy = destination { try ScreenshotController.copy(data) }
-          controller?.finish()
+          controller?.completeExport()
         }
       } catch {
         guard exportID == id, controller != nil else { return }

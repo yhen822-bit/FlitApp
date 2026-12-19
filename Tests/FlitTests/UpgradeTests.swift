@@ -27,7 +27,7 @@ import Testing
   let restored = try await after.load(Ranking.self, scope: "apps")["ranking"]
   #expect(restored?.aliases == rank.aliases)
   #expect(restored?.disabled == rank.disabled)
-  #expect(restored?.history["sample"]?.first?.query == "abc")
+  #expect(restored?.history["sample"]?.first?.query == rank.smart.token("abc"))
   let links = try await after.load(Quicklink.self, scope: "links")
   #expect(links[link.id] == link)
   let clips = try await after.prune(ClipConfig())
