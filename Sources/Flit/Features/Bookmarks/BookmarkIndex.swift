@@ -55,9 +55,11 @@ struct Bookmark: Sendable, Identifiable, Equatable {
     return String(String(text).prefix(200))
   }
 
+  private static let hex = (0...255).map { String(format: "%02x", $0) }
+
   /// A digest keeps the row identity stable across profiles, folders and reloads.
   private static func key(_ text: String) -> String {
-    SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    SHA256.hash(data: Data(text.utf8)).prefix(12).map { hex[Int($0)] }.joined()
   }
 
   /// Prepared once, off the main actor: title (with pinyin), host and address.
@@ -86,12 +88,6 @@ struct BookmarkIndex: Sendable, Equatable {
         id: BookmarkIndex.prefix + bookmark.id, title: bookmark.title,
         subtitle: bookmark.domain, symbol: "bookmark.fill",
         group: Strings.chromeBookmarks, terms: terms)
-    }
-
-    func saved(in profile: String) -> Entry {
-      var copy = self
-      copy.profiles = [profile]
-      return copy
     }
   }
 
@@ -369,7 +365,7 @@ enum ChromeBookmarks {
     return lhs.localizedStandardCompare(rhs) == .orderedAscending
   }
 
-  static func parse(_ data: Data, limit: Int = maximumNodes) throws
+  static func parse(_ data: Data, limit: Int = maximumNodes, profiles: [String] = []) throws
     -> (entries: [BookmarkIndex.Entry], truncated: Bool)
   {
     // Bound the nesting before handing the bytes to a tree-building parser.
@@ -400,7 +396,7 @@ enum ChromeBookmarks {
         return
       }
       budget -= 1
-      entries.append(.init(bookmark: bookmark, terms: bookmark.matchingTerms))
+      entries.append(.init(bookmark: bookmark, terms: bookmark.matchingTerms, profiles: profiles))
     }
     // Later versions add roots; values that are not folders carry no bookmarks.
     for case let value as [String: Any] in roots.values where !truncated { walk(value, depth: 1) }
@@ -421,7 +417,7 @@ enum ChromeBookmarks {
     guard data.count == info.st_size else { throw Failure.invalid }
     guard data.count <= maximumBytes else { throw Failure.oversized }
     guard nesting(data) <= maximumDepth else { throw Failure.nested }
-    return try parse(data, limit: limit)
+    return try parse(data, limit: limit, profiles: [file.deletingLastPathComponent().lastPathComponent])
   }
 
   private static func nesting(_ data: Data) -> Int {
@@ -513,14 +509,13 @@ actor BookmarkSource {
         }
         fresh = true
         do {
-          let (entries, truncated) = try ChromeBookmarks.load(file)
+          // Release file buffers and parser temporaries before reading the next source.
+          let (entries, truncated) = try autoreleasepool { try ChromeBookmarks.load(file) }
           guard !Task.isCancelled else { return Snapshot() }
           guard !truncated else { throw ChromeBookmarks.Failure.oversized }
           guard FileStamp(file) == stamp else { throw ChromeBookmarks.Failure.invalid }
-          // A row only takes an icon from a profile that saves its address.
-          let located = entries.map { $0.saved(in: directory.lastPathComponent) }
-          cache[file.path] = Kept(stamp: stamp, entries: located)
-          snapshot.entries += located
+          cache[file.path] = Kept(stamp: stamp, entries: entries)
+          snapshot.entries += entries
         } catch {
           let excessive = (error as? ChromeBookmarks.Failure).map { $0 != .invalid } ?? false
           failures[file.path] = FailureStamp(stamp: stamp, excessive: excessive, retry: .now + .seconds(30))
