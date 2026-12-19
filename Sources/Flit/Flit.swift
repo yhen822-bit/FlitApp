@@ -105,6 +105,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       entry.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
     }
     item.menu = menu
+    state.shots.pins.installRecovery(in: item, at: menu.numberOfItems - 2)
+    state.shots.pins.onCompare = { first, second in
+      ShotCompare.shared.show(baseline: first, comparison: second)
+    }
     installMainMenu()
     Task {
       do {
