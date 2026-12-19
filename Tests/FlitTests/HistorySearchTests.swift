@@ -66,9 +66,15 @@ import Testing
 
 // Keep both windows off the desktop. Only simulate the parent's key status.
 private final class HiddenHistoryPanel: NSPanel {
-  override var isKeyWindow: Bool { true }
+  var focused = true
+  var presented: [NSSize] = []
+  override var isKeyWindow: Bool { focused }
   override func order(_ place: NSWindow.OrderingMode, relativeTo otherWin: Int) {}
-  override func orderFront(_ sender: Any?) {}
+  override func orderFront(_ sender: Any?) {
+    if let view = (contentView as? NSBox)?.contentView as? NSImageView, let image = view.image {
+      presented.append(image.size)
+    }
+  }
   override func addChildWindow(_ childWin: NSWindow, ordered place: NSWindow.OrderingMode) {}
 }
 
@@ -125,10 +131,103 @@ private final class HiddenHistoryPanel: NSPanel {
   side.clear(whileFiltering: true)
   select(nil)
   #expect(view.image == nil && side.displayed == nil)
+  // An older decode must never replace the final selection.
+  panel.presented.removeAll()
+  for _ in 0..<5 {
+    select(first)
+    select(second)
+  }
+  try await wait(second)
+  try await Task.sleep(for: .milliseconds(70))
+  #expect(panel.presented == [NSSize(width: 120, height: 120)])
+  #expect(side.displayed == second)
+
+  // Leaving before the hover deadline keeps the keyboard selection.
+  let point = CGPoint(x: -50000, y: -50000)
+  side.hover(first, inside: true, at: point)
+  try await Task.sleep(for: .milliseconds(75))
+  side.hover(first, inside: false, at: point)
+  try await Task.sleep(for: .milliseconds(260))
+  #expect(side.displayed == second && panel.presented.allSatisfy { $0.width == 120 })
+
+  // A settled hover is temporary. Leaving restores the keyboard target.
+  let start = ContinuousClock.now
+  side.hover(first, inside: true, at: point)
+  try await wait(first)
+  #expect(start.duration(to: .now) >= .milliseconds(250))
+  side.hover(first, inside: false, at: point)
+  try await wait(second)
+  #expect(panel.presented.suffix(2).map(\.width) == [240, 120])
+
+  // Keyboard movement or closing the panel invalidates a pending hover.
+  panel.presented.removeAll()
+  side.hover(first, inside: true, at: point)
+  select(second)
+  try await Task.sleep(for: .milliseconds(310))
+  #expect(side.displayed == second && panel.presented.allSatisfy { $0.width == 120 })
+  panel.presented.removeAll()
+  side.hover(first, inside: true, at: point)
+  side.clear()
+  try await Task.sleep(for: .milliseconds(310))
+  #expect(panel.presented.isEmpty && view.image == nil)
+
+  // A hover that matures after focus loss must not order the side panel.
+  select(nil)
+  side.hover(first, inside: true, at: point)
+  parent.focused = false
+  try await Task.sleep(for: .milliseconds(320))
+  #expect(panel.presented.isEmpty)
+  side.clear()
+  select(first)
+  try await Task.sleep(for: .milliseconds(80))
+  #expect(panel.presented.isEmpty)
+  side.clear()
+  parent.focused = true
+  select(second)
+  side.clear()
+  try await Task.sleep(for: .milliseconds(80))
+  #expect(panel.presented.isEmpty && side.displayed == nil)
+
   select(first)
   side.clear()
   try await store.erase([first, second])
+  select(first)
   try await Task.sleep(for: .milliseconds(80))
   #expect(view.image == nil && side.displayed == nil)
-  #expect(!parent.isVisible && !panel.isVisible)
+  #expect(panel.presented.isEmpty && !parent.isVisible && !panel.isVisible)
+}
+
+@Test @MainActor func sidePreviewPreservesAlphaAndOrientation() async throws {
+  _ = NSApplication.shared
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try await Storage.open(at: root)
+  let frame = CGRect(x: 0, y: 0, width: 320, height: 240)
+  let parent = HiddenHistoryPanel(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+  let panel = HiddenHistoryPanel(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true)
+  let side = SidePreview(window: panel)
+  let view = try #require((panel.contentView as? NSBox)?.contentView as? NSImageView)
+  let ctx = try ShotImage.bitmap(1280, 640)
+  ctx.setFillColor(red: 1, green: 0, blue: 0, alpha: 0.5)
+  ctx.fill(CGRect(x: 0, y: 0, width: 1280, height: 640))
+  let source = try #require(ctx.makeImage())
+  for (type, orientation) in [("public.png", 1), ("public.jpeg", 6)] {
+    let data = NSMutableData()
+    let dest = try #require(CGImageDestinationCreateWithData(data, type as CFString, 1, nil))
+    CGImageDestinationAddImage(dest, source, [kCGImagePropertyOrientation: orientation] as CFDictionary)
+    try #require(CGImageDestinationFinalize(dest))
+    let payload = ClipPayload(items: [[type: data as Data]], text: "")
+    let id = try await store.insert(payload, config: ClipConfig())[0].id
+    side.select(id, parent: parent, frame: frame, store: store)
+    for _ in 0..<100 where side.displayed != id { try await Task.sleep(for: .milliseconds(10)) }
+    try #require(side.displayed == id)
+    let image = try #require(view.image?.cgImage(forProposedRect: nil, context: nil, hints: nil))
+    #expect(image.width == (orientation == 1 ? 640 : 320))
+    #expect(image.height == (orientation == 1 ? 320 : 640))
+    if type == "public.png" {
+      let color = try #require(NSBitmapImageRep(cgImage: image).colorAt(x: 100, y: 100))
+      #expect(abs(color.alphaComponent - 0.5) < 0.02)
+    }
+  }
+  side.clear()
 }

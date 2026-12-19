@@ -98,7 +98,7 @@ final class SidePreview {
       delay = Task {
         try? await Task.sleep(for: .milliseconds(250))
         guard !Task.isCancelled else { return }
-        show(id)
+        show(id, coalesce: false)
       }
     } else if hovered == id {
       delay?.cancel()
@@ -118,7 +118,7 @@ final class SidePreview {
     window.orderFront(nil)
   }
 
-  private func show(_ id: String?) {
+  private func show(_ id: String?, coalesce: Bool = true) {
     guard requested != id else { return present() }
     loading?.cancel()
     requested = id
@@ -126,7 +126,7 @@ final class SidePreview {
     image.image = nil
     guard let id, let store else { return }
     loading = Task {
-      try? await Task.sleep(for: .milliseconds(30))
+      if coalesce { try? await Task.sleep(for: .milliseconds(30)) }
       let cg = try? await decoder.load(id, from: store)
       guard !Task.isCancelled else { return }
       guard let cg else { requested = nil; return }
