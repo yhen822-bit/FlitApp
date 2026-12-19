@@ -84,3 +84,13 @@ private func fullRanking(_ rows: [ResultRow], _ raw: String) -> [(ResultRow, Dou
   }.value
   #expect(cancelled.isEmpty)
 }
+
+@Test func cancelledBookmarkBuildDoesNotExposeRows() async {
+  let entry = BookmarkFixture.entry("Example", "https://example.invalid/")
+  let result = await Task {
+    withUnsafeCurrentTask { $0?.cancel() }
+    return BookmarkIndex([entry])
+  }.value
+  #expect(result.isEmpty && result.matches("example").isEmpty)
+  #expect(result.entry(forRow: BookmarkIndex.prefix + entry.bookmark.id) == nil)
+}
