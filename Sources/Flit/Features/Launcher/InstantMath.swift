@@ -35,7 +35,7 @@ enum InstantMath {
       label = Strings.annualInterest
     } else {
       // Leave dates and phone numbers to other providers.
-      if !forced, text.wholeMatch(of: /[0-9]{4}[-\/][0-9]{1,2}[-\/][0-9]{1,2}/) != nil
+      if !forced, text.wholeMatch(of: /[0-9]{4}[-\/]+[0-9]+(?:[-\/]+[0-9]+)+/) != nil
         || text.wholeMatch(of: /[0-9]{3,4}-[0-9]{3,4}-[0-9]{4}/) != nil
       {
         return []

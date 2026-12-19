@@ -861,3 +861,11 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - FLIT_UNIVERSAL=0 scripts/build-app.sh、scripts/build-dmg.sh、严格验签、叶证书与固定身份比对、hdiutil verify、SHA-256、只读挂载 diff -qr 均退出 0。固定自签 arm64，未公证，3,106,539 字节，SHA-256 c8751d3f1b835d344f8908433d536123036c68fdd344f31174b696cc50e19b9e。构建及挂载包 --smoke-test --system-only --check-bookmarks --check-history 各 16 条 PASS，含中文组字、短码空格与回车，退出 0，已推出。bash scripts/check-update.sh 退出 0，回环夹具 16 条 PASS，含坏包、暂存复用、两类回滚和手动自动重启保留偏好。
 - 详见本地 build/verify30/REPORT.md、日志与四张预览。仅本地候选，未安装、合入、推送或发布。后续按 README 智能排序、T3、T9 复核物理键鼠、真实输入法、多屏、真实浏览器及 AX 回调、跨机升级、macOS 14。
 - 最终 FLIT_TEST_TRASH=1 串行 Debug / Release 全量复测各 241 项，100.291 / 79.555 秒，退出 0。见 final-debug.log、final-release.log，预览 light.png、dark.png 和 settings-light.png、settings-dark.png。
+
+### 2026-12-20 · 即时计算、时间与单位联合开发验证
+
+- [x] 从 7e3318d 快进 c6625de，独立提交 26f4390 复用划词 Decimal 解析器。百分号仅启动器启用，表示除以 100。199打8.5折得 169.15，12000 年利率 3.25% 得一年利息 390。最多 256 字节、32 层递归，除法沿用 Decimal 有限精度。
+- [x] 本地测试分支保留 dfa0d93 与 864380c。三个引擎共用 `static func evaluate(_ input: String, now: Date, timeZone: TimeZone) -> [(label: String, value: String)]`。主搜索优先短码、别名和名称，按组保留搜索结果。日期优先，非法年月日与裸时间戳不计算。× 两侧均为 3–6 位正整数时优先分辨率，12×12 为乘法，=1920×1080 强制乘法。回车或点击复制当前行 value，跳过学习与粘贴，使用已有剪贴板自身写入标记。
+- [x] 离线复用本地 SwiftPM 缓存。初次预编译期间源变动导致缺少新文件，重建成功。按键首测发现切入历史仍短暂显示上次答案，改为立即清除。空列表换空列表不触发滚动修订，改用合成同名历史验证筛选完成，独立定向 24 项通过。
+- [x] 联合 `swift build -j 2` 和 `swift test -j 2 --filter 'instant|Instant|SelectionToolsTests|quicklinkSpace|quicklinkPending|quicklinkNewExact|historyFilterShortcuts'` 均退出 0，36 项通过，3.705 秒。Debug 合成计算 1000 次 65 ms、时间未命中 1000 次 12 ms、单位 700 次 207 ms。使用隐藏面板、合成组字和测试专用剪贴板。运行前把 FLIT_INSTANT_PREVIEW 指向已存在的输出目录可获得六组明暗 PNG，含日期、城市、利息、单位、颜色与分辨率。
+- [ ] 本次仅开发定向测试。未打包或启动正式应用，未测全量、物理键鼠、真实输入法或 macOS 14。下一步在联合验收时用上述示例核对真实焦点和复制行为。

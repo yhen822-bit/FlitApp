@@ -48,7 +48,7 @@ private func answer(_ text: String) -> String? {
   #expect(InstantResults.merge(rows, input: "1+2").map(\.title) == ["C", "B", "3", "1+2"])
   #expect(InstantResults.merge(rows, input: "=1+2").map(\.title) == ["3", "1+2", "B", "C"])
   let extra = InstantResults.merge([], input: "time", providers: [
-    InstantMath.evaluate, { _, _, _ in [("A", "1"), ("B", "2")] },
+    ("clock", { _, _, _ in [("A", "1"), ("B", "2")] }),
   ])
   #expect(extra.map(\.title) == ["1", "2"])
 }
@@ -114,6 +114,32 @@ private func answer(_ text: String) -> String? {
   try await waitForSearch()
   results.activate(try #require(results.current), at: 0)
   #expect(board.string(forType: .string) == "9")
+  var item = Quicklink()
+  item.name = "Fixture"
+  item.shortcode = "unix"
+  item.link = "https://example.org/"
+  launcher.state.links.items = [item]
+  replace("unix")
+  #expect(results.current?.id == "link:" + item.id)
+  replace("1024MiB")
+  try await waitForSearch()
+  #expect(key(kVK_Return))
+  #expect(board.string(forType: .string) == "1 GiB")
+  replace("1920x1080")
+  try await waitForSearch()
+  let ratio = try #require(results.current)
+  #expect(ratio.title == "16:9")
+  #expect(key(kVK_DownArrow))
+  #expect(key(kVK_Return))
+  #expect(board.string(forType: .string) == "2073600")
+  replace("纽约时间")
+  try await waitForSearch()
+  let city = try #require(results.current)
+  results.activate(ratio, at: 0)
+  #expect(board.string(forType: .string) == "2073600")
+  results.activate(city, at: 0)
+  #expect(board.string(forType: .string) == city.title)
+  #expect(launcher.state.catalog.ranking.history.isEmpty)
   launcher.state.clipboard.entries = [
     Clip(id: "fixture", date: .now, text: "1+2", kind: .text, bytes: 3)
   ]
@@ -130,14 +156,19 @@ private func answer(_ text: String) -> String? {
   _ = NSApplication.shared
   let launcher = Launcher(state: AppState())
   defer { launcher.hide() }
-  launcher.search.stringValue = "12000 年利率 3.25%"
-  launcher.update()
-  for _ in 0..<100 where launcher.results.current == nil {
-    try await Task.sleep(for: .milliseconds(10))
-  }
-  try #require(launcher.results.current?.title == "390")
-  for dark in [false, true] {
-    let url = URL(fileURLWithPath: path).appending(path: dark ? "dark.png" : "light.png")
-    try await launcher.writePreview(to: url, dark: dark)
+  for (name, query) in [
+    ("math", "12000 年利率 3.25%"), ("time", "2024-02-29"), ("units", "1024MiB"),
+    ("resolution", "1920x1080"), ("color", "#abc"), ("city", "纽约时间"),
+  ] {
+    launcher.search.stringValue = query
+    launcher.update()
+    for _ in 0..<100 where launcher.results.current?.instantInput != query {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(launcher.results.current?.instantInput == query)
+    for dark in [false, true] {
+      let url = URL(fileURLWithPath: path).appending(path: name + (dark ? "-dark.png" : "-light.png"))
+      try await launcher.writePreview(to: url, dark: dark)
+    }
   }
 }
