@@ -26,6 +26,11 @@ struct Mark: Sendable {
   // Bottom-left image pixels, matching SelectionView.crop. One operation per batch.
   var masks: [CGRect] = []
 
+  var opaqueRegions: [CGRect] {
+    guard tool == .cover, let a = points.first, let b = points.last else { return [] }
+    return [CGRect(x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y).standardized.integral] + masks
+  }
+
   func draw(in ctx: CGContext, image: ShotImage) {
     guard let first = points.first, let last = points.last else { return }
     let rect = CGRect(
@@ -103,7 +108,8 @@ struct Mark: Sendable {
 }
 
 struct MarkHistory {
-  private(set) var marks: [Mark] = []
+  private(set) var marks: [Mark] = [] { didSet { revision = UUID() } }
+  private(set) var revision = UUID()
   private(set) var undone: [Mark] = []
   mutating func add(_ mark: Mark) {
     var mark = mark
@@ -159,9 +165,16 @@ struct ShotImage: Sendable {
     return try ShotImage(image)
   }
 
+  // A later mosaic redraws original tiles. Always composite solid masks last.
+  func annotate(_ marks: [Mark], in ctx: CGContext, draft: Mark? = nil) {
+    for mark in marks where mark.tool != .cover { mark.draw(in: ctx, image: self) }
+    draft?.draw(in: ctx, image: self)
+    for mark in marks where mark.tool == .cover { mark.draw(in: ctx, image: self) }
+  }
+
   func draw(_ marks: [Mark], in ctx: CGContext) {
     ctx.draw(original, in: bounds)
-    for mark in marks { mark.draw(in: ctx, image: self) }
+    annotate(marks, in: ctx)
   }
 
   func flattened(_ marks: [Mark], selection: CGRect? = nil) throws -> CGImage {

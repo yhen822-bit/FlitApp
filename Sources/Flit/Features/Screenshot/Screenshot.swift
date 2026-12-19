@@ -36,6 +36,12 @@ private final class CapturePanel: NSPanel {
   var cancelScroll: (() -> Void)?
   override var canBecomeKey: Bool { true }
   override func sendEvent(_ event: NSEvent) {
+    if let view = contentView as? SelectionView, let active = view.controller?.reviewing {
+      guard view === active else { return }
+      if event.type == .keyDown && event.keyCode == 53 { active.dismissReview() }
+      else { super.sendEvent(event) }
+      return
+    }
     if event.type == .keyDown, event.keyCode == 53, let cancelScroll {
       cancelScroll()
       return
@@ -62,6 +68,7 @@ private final class CapturePanel: NSPanel {
 @MainActor
 final class ScreenshotController: NSObject {
   weak var launcher: Launcher?
+  weak var reviewing: SelectionView?
   var exports = 0
   var blocksRestart: Bool { capturing || exports > 0 || !pins.panels.isEmpty }
   let pins: PinnedShots
@@ -338,6 +345,7 @@ final class ScreenshotController: NSObject {
   }
 
   private func closePanels() {
+    reviewing?.dismissReview()
     scrollTask?.cancel()
     scrollTask = nil
     scrollPreview = nil

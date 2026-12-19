@@ -31,6 +31,7 @@ final class ShotCompare: NSObject, NSWindowDelegate {
       styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered,
       defer: false)
     panel.title = Strings.compareShots
+    panel.level = .floating
     panel.isReleasedWhenClosed = false
     panel.isRestorable = false
     panel.delegate = self

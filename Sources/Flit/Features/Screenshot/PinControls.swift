@@ -100,6 +100,13 @@ extension PinPanel {
     owner.onCompare?(pair.0, pair.1)
   }
 
+  @objc private func compareWith(_ sender: NSMenuItem) {
+    guard interactive, let owner, owner.panels.contains(self),
+      let other = sender.representedObject as? PinPanel, other !== self, owner.panels.contains(other),
+      let first = contentView as? PinView, let second = other.contentView as? PinView else { return }
+    owner.onCompare?(first.image, second.image)
+  }
+
   @objc private func passThrough() {
     guard interactive, owner?.recovery.available == true else { return }
     ignoresMouseEvents = true
@@ -137,6 +144,20 @@ extension PinPanel {
     if owner.onCompare != nil, owner.comparisonImages(for: self) != nil {
       menu.addItem(withTitle: Strings.pinCompare, action: #selector(comparePins),
         keyEquivalent: "").target = self
+      if owner.panels.count > 2 {
+        let choices = NSMenu()
+        for (index, panel) in owner.panels.enumerated() where panel !== self {
+          guard let image = (panel.contentView as? PinView)?.image else { continue }
+          let entry = choices.addItem(withTitle: Strings.compareLabel(image, baseline: false, index: index + 1),
+            action: #selector(compareWith(_:)), keyEquivalent: "")
+          entry.target = self
+          entry.representedObject = panel
+          let scale = 48 / CGFloat(max(image.width, image.height))
+          entry.image = NSImage(cgImage: image, size: CGSize(width: CGFloat(image.width) * scale,
+            height: CGFloat(image.height) * scale))
+        }
+        menu.addItem(withTitle: Strings.compareShots, action: nil, keyEquivalent: "").submenu = choices
+      }
     }
     let pass = menu.addItem(withTitle: Strings.pinPass, action: #selector(passThrough),
       keyEquivalent: "")

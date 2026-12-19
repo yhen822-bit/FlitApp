@@ -67,7 +67,7 @@ struct ShotRedactionReview: View {
       }
     }
     .padding(16)
-    .frame(minWidth: 540, minHeight: 350)
+    .frame(minWidth: 360, minHeight: 250)
     .task {
       guard busy, export == nil else { return }
       do {

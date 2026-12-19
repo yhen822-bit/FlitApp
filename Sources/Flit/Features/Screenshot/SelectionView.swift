@@ -132,6 +132,7 @@ final class SelectionView: NSView {
     }
     super.init(frame: frame)
     state.view = self
+    state.redact = { $0.beginReview() }
     // Non-key panels on secondary displays also need cursor updates.
     addTrackingArea(NSTrackingArea(rect: .zero,
       options: [.activeAlways, .inVisibleRect, .cursorUpdate, .mouseMoved, .mouseEnteredAndExited],
@@ -199,7 +200,7 @@ final class SelectionView: NSView {
   }
 
   func pick(_ enabled: Bool) {
-    guard exportID == nil, !scrolling else { return }
+    guard exportID == nil, controller?.reviewing == nil, !scrolling else { return }
     state.palette = false
     state.picking = enabled
     state.flipped = false
@@ -234,10 +235,11 @@ final class SelectionView: NSView {
     if lock { state.sample = nil }
     state.copied = false
     state.failure = nil
+    let masks = state.history.marks.flatMap(\.opaqueRegions)
     sampleTask = Task { [weak self, image] in
       guard !Task.isCancelled else { return }
       let result = await Task.detached(priority: .userInitiated) {
-        ShotColor.sample(image.original, at: pixel)
+        ShotColor.sample(image.original, at: pixel, masks: masks)
       }.value
       guard !Task.isCancelled, let self else { return }
       state.sample = result
@@ -250,6 +252,79 @@ final class SelectionView: NSView {
     guard state.picking, state.locked, let value = state.value else { return }
     state.copied = Board.write(ClipPayload(items: [], text: value), plain: true) != nil
     state.failure = state.copied ? nil : Strings.copyColorFailure
+  }
+
+  private var reviewHost: NSView?
+  private var reviewTask: Task<Void, Never>?
+  private(set) var reviewID: UUID?
+
+  func beginReview(recognize: Bool = true) {
+    guard let controller, controller.reviewing == nil, !state.picking, !scrolling,
+      exportID == nil, resize == nil, !crop.isEmpty else { return }
+    let id = UUID(), region = crop, history = state.history
+    reviewID = id
+    controller.reviewing = self
+    toolbar?.isHidden = true
+    hint = nil
+    window?.makeFirstResponder(self)
+    let host = NSHostingView(rootView: ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(.background))
+    host.sizingOptions = []
+    host.frame = bounds
+    addSubview(host)
+    reviewHost = host
+    reviewTask = Task { [weak self, image] in
+      do {
+        let source = try await Task.detached(priority: .userInitiated) {
+          try image.flattened(history.marks, selection: region)
+        }.value
+        guard let self, reviewID == id, !Task.isCancelled else { return }
+        let content = ShotRedactionReview(ShotRedaction(source: source), recognize: recognize) {
+          [weak self] result in
+          self?.finishReview(result, id: id, region: region, revision: history.revision)
+        }
+        let panel = NSHostingView(rootView: GeometryReader { proxy in
+          if proxy.size.width < 360 || proxy.size.height < 250 {
+            ScrollView([.horizontal, .vertical]) {
+              content.frame(width: max(360, proxy.size.width), height: max(250, proxy.size.height))
+            }
+          } else {
+            content
+          }
+        }.background(.background))
+        panel.sizingOptions = []
+        panel.frame = bounds
+        reviewHost?.removeFromSuperview()
+        reviewHost = panel
+        addSubview(panel)
+      } catch {
+        guard let self, reviewID == id else { return }
+        dismissReview()
+        hint = ShotHint(Strings.shotFailed, x: bounds.midX, toolbar: toolbar?.frame ?? .zero, bounds: bounds)
+      }
+    }
+  }
+
+  func finishReview(_ result: ShotRedaction.Result?, id: UUID, region: CGRect, revision: UUID) {
+    guard reviewID == id else { return }
+    defer { dismissReview() }
+    guard controller?.reviewing === self, let result, state.history.revision == revision,
+      crop == region, result.image.width == Int(region.width), result.image.height == Int(region.height)
+    else { return }
+    applyRedactions(result.masks.map { $0.offsetBy(dx: region.minX, dy: region.minY) }, for: region)
+  }
+
+  func dismissReview() {
+    guard reviewID != nil else { return }
+    reviewID = nil
+    reviewTask?.cancel()
+    reviewTask = nil
+    reviewHost?.removeFromSuperview()
+    reviewHost = nil
+    toolbar?.isHidden = false
+    if controller?.reviewing === self { controller?.reviewing = nil }
+    window?.makeFirstResponder(self)
+    needsDisplay = true
   }
 
   func applyRedactions(_ regions: [CGRect], for expectedCrop: CGRect) {
@@ -294,8 +369,7 @@ final class SelectionView: NSView {
     ctx.clip(to: selection)
     ctx.translateBy(x: imageFrame.minX, y: imageFrame.minY)
     ctx.scaleBy(x: 1 / scale, y: imageFrame.height / image.bounds.height)
-    for mark in state.history.marks { mark.draw(in: ctx, image: image) }
-    draft?.draw(in: ctx, image: image)
+    image.annotate(state.history.marks, in: ctx, draft: draft)
     ctx.restoreGState()
     ctx.setStrokeColor(NSColor.systemBlue.cgColor)
     ctx.stroke(selection.insetBy(dx: -0.75, dy: -0.75)
@@ -373,6 +447,7 @@ final class SelectionView: NSView {
   }
 
   func reset() {
+    dismissReview()
     hint = nil
     exportID = nil
     state.picking = false
@@ -431,7 +506,7 @@ final class SelectionView: NSView {
   }
 
   override func mouseDown(with event: NSEvent) {
-    guard exportID == nil, controller != nil else { return }
+    guard exportID == nil, controller != nil, controller?.reviewing == nil else { return }
     let p = convert(event.locationInWindow, from: nil)
     guard toolbar?.frame.contains(p) != true else { return }
     controller?.choose(self)
@@ -562,7 +637,7 @@ final class SelectionView: NSView {
   }
 
   func save() {
-    guard !state.picking, !scrolling, exportID == nil, resize == nil, controller != nil else { return }
+    guard controller?.reviewing == nil, !state.picking, !scrolling, exportID == nil, resize == nil, controller != nil else { return }
     controller?.setHidden(true)
     let panel = NSSavePanel()
     panel.allowedContentTypes = [.png]
@@ -578,7 +653,7 @@ final class SelectionView: NSView {
   enum Destination: Sendable { case copy, save(URL), pin }
 
   func export(_ destination: Destination = .copy) {
-    guard !state.picking, !scrolling, exportID == nil, resize == nil, controller != nil, !selection.isEmpty else { return }
+    guard controller?.reviewing == nil, !state.picking, !scrolling, exportID == nil, resize == nil, controller != nil, !selection.isEmpty else { return }
     let id = UUID()
     exportID = id
     let marks = state.history.marks

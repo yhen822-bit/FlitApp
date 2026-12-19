@@ -20,7 +20,7 @@ struct ShotColor: Sendable {
   let rgb: String
 
   // AppKit pixels start at bottom left. CGImage crop rows start at the top.
-  static func sample(_ source: CGImage, at pixel: CGPoint) -> ShotColor? {
+  static func sample(_ source: CGImage, at pixel: CGPoint, masks: [CGRect] = []) -> ShotColor? {
     let x = Int(floor(pixel.x)), y = source.height - 1 - Int(floor(pixel.y))
     guard (0..<source.width).contains(x), (0..<source.height).contains(y),
       let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -34,6 +34,10 @@ struct ShotColor: Sendable {
     ctx.interpolationQuality = .none
     ctx.draw(patch, in: CGRect(x: part.minX - area.minX, y: area.maxY - part.maxY,
       width: part.width, height: part.height))
+    ctx.setFillColor(gray: 0, alpha: 1)
+    for mask in masks {
+      ctx.fill(mask.offsetBy(dx: 5 - CGFloat(x), dy: 5 - floor(pixel.y)))
+    }
     guard let bytes = ctx.data?.assumingMemoryBound(to: UInt8.self),
       let tile = ctx.makeImage() else { return nil }
     let center = 4 * 60
