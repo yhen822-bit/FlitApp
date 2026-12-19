@@ -904,3 +904,12 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - [x] 离屏构造状态菜单，核对启动器、历史、截图、防休眠、设置、更新、钉图恢复、分隔线与退出顺序。使用模拟快捷键注册检查冲突、回滚、修饰键和录制。检查八方向选区几何，合成图先裁去 OUTSIDE，未遮罩时本地 Vision 识别出 PUBLIC 与 PRIVATE；加实色遮罩和后续马赛克后逐像素核对遮罩黑色不透明，只识别到 PUBLIC。
 - [x] 离线 swift build --disable-automatic-resolution -j 2 及 swift test --disable-automatic-resolution -j 2 --no-parallel 定向均退出 0。首轮 81 项通过，增加隐藏编辑器取消识别和历史恢复断言后 81 项复测通过，10.675 秒。2000 次合成查询 0.505 秒。FLIT_JOINT_PREVIEW 可输出送入 Vision 的 PNG，SHOT_REDACTION_PREVIEW、FLIT_COMPARE_PREVIEW 可输出遮罩审核与钉图比较样例。
 - [ ] 未运行会置前的测试、正式应用、真实桌面截图或全量回归。真实状态栏跟踪、AX 和 Carbon 分发、物理拖动、多屏、macOS 14 及跨机升级仍待验证。本分支没有打包、安装、推送、发布或合入主线。
+
+## 2026-12-20 · 0.5.0（36）本地联合候选
+
+- 起点 25a383c，正式版 b4fdf84 为祖先。a457fb0 补充中文说明与版本，c8d5dca 纳入 070320e，再依次移植 5b1b3ea、c44e5d5 至 1e11d24、329470b。构建提交为 329470b72ff3cf320502c505a54fd755ef3fa4c7。未引入 5810791、b18dccb 或审计日志。相对起点 11 文件 +281/−22，git diff --check 退出 0。此后仅追加验收记录。
+- Swift 6.3.3、arm64、macOS 26.7.4，使用离线缓存。初次 Debug、Release 各 318 项通过，加入隐私修复后 Debug 325 项通过，停止旧调度脚本（143）再移植界面改动。冻结版两套 swift build 和 FLIT_TEST_TRASH=1 swift test --no-parallel 均带 --disable-automatic-resolution -j 2，Release 加 -c release，全部退出 0。Debug 327 项 117.757 秒，Release 327 项 96.349 秒，隐私专项 34 项 0.231 秒。
+- 覆盖长小数末位和私有板完整复制、剪贴板时间、无效防休眠参数、模拟电源到期和释放重试、菜单恢复穿透、窗口输入互斥、遮盖输出与本机识别、富文本敏感前缀、失败插入与重复附件、删除溢出页。额外离屏示例最初高度 175 点裁掉部分历史行，按原测试 420 × 240 点重新生成确认时间完整，未改测试断言。
+- FLIT_UNIVERSAL=0 scripts/build-app.sh、scripts/build-dmg.sh、严格验签、hdiutil verify、SHA-256 校验、只读挂载 diff -qr 退出 0。叶证书与校验过发布哈希的 0.4.0（35）镜像逐字节相同。自签未公证。DMG 3,170,258 字节，SHA-256 8b637a6d5ea15272a5c9f577f77abf8be66255569f0fe03ba221e66de72b7cb3。
+- 隔离的 check-update.sh 副本使用真实更新流程、随机应用标识、本机回环和合成偏好，版本替换为 0.4.0 → 0.5.0，退出 0，16 项通过。重启与两种故障回滚均保留划词、剪贴板、快捷键偏好字节。构建与只读挂载应用依次执行 --smoke-test --system-only --check-bookmarks --check-history，均未锁屏，原断言各 16 项通过，退出 0，已推出。
+- 限本地开发测试。未安装、合主线、推送或发布。未改权限和电源。未验实际电源、物理键鼠与多屏、真实跨应用划词、其他机器、macOS 14、外网更新与正式包原位升级。下一步可在授权测试机按 README 复核。
