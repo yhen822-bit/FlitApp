@@ -160,10 +160,10 @@ final class Bookmarks {
   }
 
   private static func status(for snapshot: BookmarkSource.Snapshot, listed: Int) -> Status {
-    if snapshot.found == 0 { return .missing }
+    if snapshot.covered == 0 { return .missing }
     if snapshot.entries.isEmpty && snapshot.failed == snapshot.found { return .unreadable }
     return .indexed(
-      count: listed, profiles: snapshot.found,
+      count: listed, profiles: snapshot.covered,
       partial: snapshot.failed > 0, truncated: snapshot.truncated)
   }
 

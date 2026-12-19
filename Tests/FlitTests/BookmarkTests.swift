@@ -55,7 +55,7 @@ import Testing
   let snapshot = await BookmarkSource().read(root: root)
   // chrome:// and javascript: addresses and the guest profile never become bookmarks.
   // Profiles without a bookmark file are listed but count as nothing found.
-  #expect(snapshot.found == 2 && snapshot.failed == 0 && !snapshot.truncated)
+  #expect(snapshot.found == 2 && snapshot.covered == 2 && snapshot.failed == 0 && !snapshot.truncated)
   #expect(snapshot.files.count == 2 && snapshot.profiles.count == 4)
   let index = BookmarkIndex(snapshot.entries)
   #expect(index.total == 7 && index.entries.count == 6)
@@ -180,7 +180,7 @@ import Testing
   try BookmarkFixture.write(to: root)
   let source = BookmarkSource()
   let first = await source.read(root: root)
-  #expect(first.entries.count == 7 && first.failed == 0)
+  #expect(first.entries.count == 7 && first.failed == 0 && first.covered == 2 && first.found == 2)
   #expect(!first.unchanged)
   let again = await source.read(root: root)
   #expect(again.entries == first.entries && again.failed == 0 && again.unchanged)
@@ -197,6 +197,94 @@ import Testing
   let removed = await source.read(root: root)
   #expect(removed.entries.map(\.bookmark.title) == ["Zeta Guide"] && !removed.unchanged)
   #expect(await source.read(root: root).unchanged)
+}
+
+@Test func bookmarkAccountFilesJoinLocalOnes() async throws {
+  let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appending(
+    path: UUID().uuidString, directoryHint: .isDirectory)
+  defer { try? FileManager.default.removeItem(at: root) }
+  try BookmarkFixture.write(to: root)
+  try BookmarkFixture.writeAccount(to: root)
+
+  let snapshot = await BookmarkSource().read(root: root)
+  // Three files in two profiles: both kinds in Default, only the account copy in Profile 1.
+  #expect(snapshot.found == 3 && snapshot.covered == 2 && snapshot.failed == 0 && !snapshot.truncated)
+  #expect(snapshot.files.map(\.lastPathComponent).sorted() == [
+    "AccountBookmarks", "AccountBookmarks", "Bookmarks",
+  ])
+  let index = BookmarkIndex(snapshot.entries)
+  #expect(index.total == 11 && index.entries.count == 10)
+  #expect(Set(index.rows.map(\.title)) == [
+    "Example Harbour", "Orphan", "Zeta API", "Zeta Docs", "blank.example.invalid", "微信开放平台",
+    "Account Ledger", "Account API", "微信支付", "Profile Account",
+  ])
+  // One address saved in both files is a single row under the local name that answers to both names.
+  #expect(index.rows.filter { $0.subtitle == "docs.example.invalid" }.count == 1)
+  let docs = try #require(index.rows.first { $0.title == "Zeta Docs" })
+  #expect(docs.terms.contains("guide mirror"))
+  func titles(_ query: String) -> [String] {
+    Fuzzy.search(sections: [], query: query, prescored: index.matches(query)).map(\.title)
+  }
+  #expect(titles("guide mirror") == ["Zeta Docs"])
+  #expect(titles("account ledger") == ["Account Ledger"])
+  #expect(titles("account/v3").first == "Account API")
+  #expect(titles("profile.example") == ["Profile Account"])
+  #expect(titles("wxzf") == ["微信支付"] && titles("weixinzhifu") == ["微信支付"])
+  #expect(titles("chrome://account").isEmpty, "Only web addresses are indexed from either file")
+
+  // The account copy alone is enough once the local file is gone: the same address
+  // now carries the name from that file.
+  try FileManager.default.removeItem(at: root.appending(path: "Default/Bookmarks"))
+  let alone = await BookmarkSource().read(root: root)
+  #expect(alone.found == 2 && alone.covered == 2 && alone.failed == 0)
+  let accountOnly = BookmarkIndex(alone.entries)
+  #expect(accountOnly.entries.count == 5)
+  #expect(!accountOnly.rows.contains { $0.title == "Zeta Docs" })
+  #expect(accountOnly.rows.contains { $0.title == "Guide Mirror" })
+
+  // Neither kind: nothing is found and no profile counts.
+  try FileManager.default.removeItem(at: root.appending(path: "Default/AccountBookmarks"))
+  try FileManager.default.removeItem(at: root.appending(path: "Profile 1/AccountBookmarks"))
+  let none = await BookmarkSource().read(root: root)
+  #expect(none.found == 0 && none.covered == 0 && none.files.isEmpty && none.entries.isEmpty)
+}
+
+@Test func bookmarkDamagedSourceLeavesTheOtherIntact() async throws {
+  let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appending(
+    path: UUID().uuidString, directoryHint: .isDirectory)
+  defer { try? FileManager.default.removeItem(at: root) }
+  try BookmarkFixture.write(to: root)
+  try BookmarkFixture.writeAccount(to: root)
+  let local = root.appending(path: "Default/Bookmarks")
+  let account = root.appending(path: "Default/AccountBookmarks")
+  let source = BookmarkSource()
+  let first = await source.read(root: root)
+  #expect(first.entries.count == 11 && first.failed == 0 && first.covered == 2)
+
+  // A damaged account copy keeps its last reading and leaves the local rows untouched.
+  try Data("{half".utf8).write(to: account)
+  let damaged = await source.read(root: root)
+  #expect(damaged.failed == 1 && damaged.found == 3 && damaged.covered == 2 && !damaged.unchanged)
+  #expect(damaged.entries == first.entries)
+
+  // The other way round: the local file is unreadable while the account copy still loads.
+  try BookmarkFixture.account.write(to: account)
+  try Data("not json".utf8).write(to: local)
+  let other = await source.read(root: root)
+  #expect(other.failed == 1 && other.found == 3 && other.covered == 2)
+  #expect(other.entries.count == 11 && other.entries.contains { $0.bookmark.title == "Account Ledger" })
+
+  // A copy nested past the limit is refused like any other damaged file.
+  try BookmarkFixture.standard.write(to: local)
+  try Data(String(repeating: "[", count: ChromeBookmarks.maximumDepth + 3).utf8).write(to: account)
+  let nested = await source.read(root: root)
+  #expect(nested.failed == 1 && nested.covered == 2 && nested.entries.count == 11)
+
+  // With no earlier reading to fall back on, only the intact profile remains.
+  try Data("not json".utf8).write(to: local)
+  let fresh = await BookmarkSource().read(root: root)
+  #expect(fresh.failed == 2 && fresh.found == 3 && fresh.covered == 2)
+  #expect(fresh.entries.map(\.bookmark.title) == ["Profile Account"])
 }
 
 @Test func bookmarkLargeFileStaysResponsive() async throws {
@@ -430,6 +518,64 @@ private struct BookmarkSearch {
   #expect(search.bookmarks.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false))
 }
 
+@Test @MainActor func bookmarkAccountSourceLifecycle() async throws {
+  let search = try BookmarkSearch()
+  defer { search.clean() }
+  try BookmarkFixture.writeAccount(to: search.root)
+  let model = search.bookmarks
+  let account = search.root.appending(path: "Default/AccountBookmarks")
+  model.setEnabled(true)
+  try await search.waitForIndex { model.index.entries.count == 10 }
+  #expect(model.status == .indexed(count: 10, profiles: 2, partial: false, truncated: false))
+  #expect(model.statusText == Strings.bookmarksReady(10, 2))
+
+  // A profile whose only file is an account copy appears without a relaunch.
+  try FileManager.default.createDirectory(
+    at: search.root.appending(path: "Profile 4"), withIntermediateDirectories: true)
+  try BookmarkFixture.bar([BookmarkFixture.page("Fourth", "https://fourth.example.invalid/")])
+    .write(to: search.root.appending(path: "Profile 4/AccountBookmarks"))
+  try await search.waitForIndex { model.index.entries.count == 11 }
+  #expect(model.status == .indexed(count: 11, profiles: 3, partial: false, truncated: false))
+
+  // Chrome's atomic save replaces the account copy: the watcher follows the new file.
+  let saved = BookmarkFixture.bar([
+    BookmarkFixture.page("Guide Mirror", "https://docs.example.invalid/guide"),
+    BookmarkFixture.page("Account API", "https://api.example.invalid/account/v3"),
+    BookmarkFixture.page("微信支付", "https://pay.example.invalid/wallet"),
+    BookmarkFixture.page("Ledger Two", "https://ledger.example.invalid/two"),
+  ])
+  try BookmarkFixture.replace(saved, at: account)
+  try await search.waitForIndex { model.index.rows.contains { $0.title == "Ledger Two" } }
+  #expect(model.index.entries.count == 11 && !model.index.rows.contains { $0.title == "Account Ledger" })
+
+  // A damaged save keeps the previous reading and says so; the local rows are not touched.
+  try Data("{half".utf8).write(to: account)
+  try await search.waitForIndex { model.statusText.contains(Strings.bookmarksPartial) }
+  #expect(model.index.entries.count == 11 && model.index.rows.contains { $0.title == "Zeta Docs" })
+  try BookmarkFixture.replace(saved, at: account)
+  try await search.waitForIndex { !model.statusText.contains(Strings.bookmarksPartial) }
+  #expect(model.index.entries.count == 11)
+
+  // Removing a file removes its rows and only its rows.
+  try FileManager.default.removeItem(at: account)
+  try await search.waitForIndex { model.index.entries.count == 8 }
+  #expect(model.status == .indexed(count: 8, profiles: 3, partial: false, truncated: false))
+  try FileManager.default.removeItem(at: search.root.appending(path: "Default/Bookmarks"))
+  try await search.waitForIndex { model.index.entries.count == 2 }
+  #expect(model.status == .indexed(count: 2, profiles: 2, partial: false, truncated: false))
+  #expect(Set(model.index.rows.map(\.title)) == ["Fourth", "Profile Account"])
+
+  // Off releases everything and later changes stay unread; on again reads both kinds.
+  model.setEnabled(false)
+  #expect(model.index.isEmpty && model.status == .off && !search.defaults.bool(forKey: Bookmarks.key))
+  try BookmarkFixture.account.write(to: account)
+  try await Task.sleep(for: .milliseconds(900))
+  #expect(model.index.isEmpty && model.statusText == Strings.bookmarksOff)
+  model.setEnabled(true)
+  try await search.waitForIndex { model.index.entries.count == 6 }
+  #expect(model.status == .indexed(count: 6, profiles: 3, partial: false, truncated: false))
+}
+
 @Test(arguments: [false, true]) @MainActor func bookmarkRowsOpenInBrowser(chrome: Bool) async throws {
   let search = try BookmarkSearch(chrome: chrome)
   defer { search.clean() }
@@ -585,6 +731,23 @@ private struct BookmarkSearch {
   }
   #expect(Bookmarks(defaults: defaults, root: root).enabled)
   #expect(model.status == .missing && model.index.isEmpty)
+}
+
+@Test @MainActor func bookmarkMissingUntilAccountCopyAppears() async throws {
+  let search = try BookmarkSearch()
+  defer { search.clean() }
+  try FileManager.default.removeItem(at: search.root)
+  search.bookmarks.missingRetry = .milliseconds(150)
+  search.bookmarks.setEnabled(true)
+  try await search.waitForIndex { search.bookmarks.status == .missing }
+  // Chrome installed later with the bookmarks already in the account: there is no local
+  // file, and the periodic look finds the account copy by itself.
+  try FileManager.default.createDirectory(
+    at: search.root.appending(path: "Default"), withIntermediateDirectories: true)
+  try BookmarkFixture.account.write(to: search.root.appending(path: "Default/AccountBookmarks"))
+  try await search.waitForIndex { search.bookmarks.index.entries.count == 4 }
+  #expect(search.bookmarks.status == .indexed(count: 4, profiles: 1, partial: false, truncated: false))
+  #expect(search.bookmarks.statusText == Strings.bookmarksReady(4, 1))
 }
 
 /// The packaged smoke check against the test build. Set FLIT_TEST_BOOKMARK_PREVIEW to run

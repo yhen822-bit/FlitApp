@@ -72,7 +72,7 @@ struct Bookmark: Sendable, Identifiable, Equatable {
 }
 
 /// The visible rows and the bookmarks behind them. The same address saved in several
-/// profiles or folders is listed once and answers to every saved name.
+/// profiles, folders or files is listed once and answers to every saved name.
 struct BookmarkIndex: Sendable, Equatable {
   struct Entry: Sendable, Equatable {
     let bookmark: Bookmark
@@ -277,10 +277,14 @@ struct BookmarkIndex: Sendable, Equatable {
   }
 }
 
-/// Chrome's per-profile `Bookmarks` file. It is read, never written.
+/// Chrome's per-profile bookmark files. Both are read, never written.
 enum ChromeBookmarks {
   enum Failure: Error { case oversized, nested, invalid }
-  static let file = "Bookmarks"
+  /// `Bookmarks` keeps the bookmarks of this Mac. A profile that stores its bookmarks in
+  /// the signed-in account stops writing it and keeps the same layout in
+  /// `AccountBookmarks` instead, so a profile may hold either or both. The encrypted
+  /// account copy is not listed here and is never opened.
+  static let files = ["Bookmarks", "AccountBookmarks"]
   static let maximumBytes = 32 * 1024 * 1024
   static let maximumDepth = 200
   static let maximumNodes = 60_000
@@ -383,7 +387,10 @@ actor BookmarkSource {
     var entries: [BookmarkIndex.Entry] = []
     var profiles: [URL] = []
     var files: [URL] = []
+    /// Files found, over both kinds.
     var found = 0
+    /// Profiles holding at least one file.
+    var covered = 0
     var failed = 0
     var truncated = false
     /// No file was read, changed or removed since the previous reading.
@@ -413,26 +420,32 @@ actor BookmarkSource {
     for directory in ChromeBookmarks.profiles(in: root) {
       guard !Task.isCancelled else { return snapshot }
       snapshot.profiles.append(directory)
-      let file = directory.appending(path: ChromeBookmarks.file)
-      guard let stamp = Self.stamp(file) else { continue }
-      keep.insert(file.path)
-      snapshot.files.append(file)
-      snapshot.found += 1
-      if let kept = cache[file.path], kept.stamp == stamp {
-        snapshot.entries += kept.entries
-        continue
+      var held = false
+      // Each file stands on its own: a damaged one never takes the other down with it.
+      for name in ChromeBookmarks.files {
+        let file = directory.appending(path: name)
+        guard let stamp = Self.stamp(file) else { continue }
+        held = true
+        keep.insert(file.path)
+        snapshot.files.append(file)
+        snapshot.found += 1
+        if let kept = cache[file.path], kept.stamp == stamp {
+          snapshot.entries += kept.entries
+          continue
+        }
+        fresh = true
+        do {
+          let (entries, truncated) = try ChromeBookmarks.load(file)
+          snapshot.truncated = snapshot.truncated || truncated
+          cache[file.path] = Kept(stamp: stamp, entries: entries)
+          snapshot.entries += entries
+        } catch {
+          // A half-written or damaged file keeps the last complete reading.
+          snapshot.failed += 1
+          if let kept = cache[file.path] { snapshot.entries += kept.entries }
+        }
       }
-      fresh = true
-      do {
-        let (entries, truncated) = try ChromeBookmarks.load(file)
-        snapshot.truncated = snapshot.truncated || truncated
-        cache[file.path] = Kept(stamp: stamp, entries: entries)
-        snapshot.entries += entries
-      } catch {
-        // A half-written or damaged file keeps the last complete reading.
-        snapshot.failed += 1
-        if let kept = cache[file.path] { snapshot.entries += kept.entries }
-      }
+      if held { snapshot.covered += 1 }
     }
     // Chrome writes its profile constantly. A reading that saw no change must cost
     // no more than the listing and the stamps, never a rebuilt index.

@@ -46,6 +46,32 @@ enum BookmarkFixture {
     ])
   }
 
+  /// What Chrome writes instead once a profile keeps its bookmarks in the account: one
+  /// new page on the bar, one address that the local file already holds under another
+  /// name, a nested page and a page that is not a web address.
+  static let account: Data = file([
+    "bookmark_bar": folder(
+      "Bookmarks bar",
+      [
+        page("Account Ledger", "https://ledger.example.invalid/2026"),
+        page("Guide Mirror", "https://docs.example.invalid/guide"),
+        folder("Nested", [page("Account API", "https://api.example.invalid/account/v3")]),
+      ]),
+    "other": folder("Other", [page("微信支付", "https://pay.example.invalid/wallet")]),
+    "synced": folder("Mobile", [page("Skipped Too", "chrome://bookmarks")]),
+    "sync_metadata": "not a folder",
+  ])
+
+  /// Adds the account copy next to the local file of `Default` and leaves `Profile 1`
+  /// with nothing but an account file.
+  static func writeAccount(to root: URL) throws {
+    try account.write(to: root.appending(path: "Default/AccountBookmarks"))
+    try FileManager.default.removeItem(at: root.appending(path: "Profile 1/Bookmarks"))
+    try file([
+      "bookmark_bar": folder("Bar", [page("Profile Account", "https://profile.example.invalid/")]),
+    ]).write(to: root.appending(path: "Profile 1/AccountBookmarks"))
+  }
+
   /// `Default` holds the bar and `Profile 1` repeats one address under another name.
   static func write(to root: URL) throws {
     for profile in ["Default", "Profile 1", "Guest Profile"] {
@@ -240,6 +266,22 @@ extension Launcher {
     try await settle { !launcher.visible }
     precondition(opened.list.count == 3 && opened.list[2].0.absoluteString == docs)
 
+    // A profile may keep its bookmarks in the account copy only. Both kinds are merged,
+    // a name saved in either file finds the row and a damaged copy keeps its last reading.
+    try BookmarkFixture.writeAccount(to: root)
+    try await settle { model.index.entries.count == 10 }
+    precondition(model.statusText == Strings.bookmarksReady(10, 2))
+    launcher.toggle()
+    try await type("guide mirror", count: 1)
+    precondition(
+      results.rows.map(\.title) == ["Zeta Docs"] && results.rows.first?.subtitle == "docs.example.invalid")
+    try await type("wxzf", count: 1)
+    precondition(results.rows.map(\.title) == ["微信支付"])
+    try Data("{half".utf8).write(to: root.appending(path: "Default/AccountBookmarks"))
+    try await settle { model.statusText.contains(Strings.bookmarksPartial) }
+    precondition(model.index.entries.count == 10)
+    launcher.hide()
+
     // Switching off empties the index, the list and the stored preference.
     launcher.toggle()
     model.setEnabled(false)
@@ -247,7 +289,7 @@ extension Launcher {
     precondition(
       !model.enabled && model.index.isEmpty && model.status == .off && !defaults.bool(forKey: Bookmarks.key))
     launcher.hide()
-    print("PASS: Chrome bookmarks index, ranking, Return in Chrome, action menu, stale rows and opt-out")
+    print("PASS: Chrome bookmarks index, ranking, Return in Chrome, action menu, stale rows, account copy and opt-out")
   }
 }
 
