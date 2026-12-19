@@ -347,6 +347,12 @@ final class Updates {
     rearm()
   }
 
+  private func finishTask() {
+    task = nil
+    background = false
+    rearm()
+  }
+
   func check(silent: Bool = false) {
     let liveProbe = CommandLine.arguments.contains("--smoke-test")
       && CommandLine.arguments.contains("--check-public-update")
@@ -361,11 +367,7 @@ final class Updates {
     defaults.set(last, forKey: "updateCheck")
     status = "正在检查更新…"
     task = Task {
-      defer {
-        task = nil
-        background = false
-        rearm()
-      }
+      defer { finishTask() }
       do {
         let result = try await fetchLatest(current, schedule.limit(.downloads, now: now()))
         try Task.checkCancellation()
@@ -447,11 +449,7 @@ final class Updates {
     activeID = record.id
     background = record.source == .automatic
     task = Task {
-      defer {
-        task = nil
-        background = false
-        rearm()
-      }
+      defer { finishTask() }
       defer { activeID = nil }
       await restore(record)
     }
@@ -486,11 +484,7 @@ final class Updates {
   private func install(_ release: Release, source: UpdateSource) {
     background = source == .automatic
     task = Task {
-      defer {
-        task = nil
-        background = false
-        rearm()
-      }
+      defer { finishTask() }
       await begin(release, source: source)
     }
   }

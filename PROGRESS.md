@@ -815,3 +815,12 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 基线 ef68ca9，保持 0.2.23（30）。默认检查稳定版标准配置及 Local State 登记的安全直接子目录，支持强制 UserDataDir 的绝对路径。使用描述符校验和本地卷限制。加密文件只查名称和类型。访问拒绝、非普通文件、软链、无配置、缺明文、仅加密、解析失败、可读空库、部分成功分别提示。支持强制重扫、失败时选择单个配置及恢复自动，切换隔离动作、索引、图标和监视。
 - swift build -j 4、swift test -j 4 --no-parallel 退出 0，全量 226 项 98.114 秒。追加排队动作和异常元数据后，FLIT_PROFILE_PREVIEW 指向临时目录的 swift test -j 4 --no-parallel --filter bookmarkDiscovery 退出 0，8 项 2.355 秒，检查自动、仅加密和单配置明暗预览。首次 fstatat 类型推断及编译中途输入变化退出 1，明确参数类型后重编通过。首次切换夹具数量误算退出 1，改为账号文件与明确重复项的 4 条后通过。隔离子进程最初拒绝策略使用系统别名未命中，改用临时根实际路径后验证 EPERM，根、配置目录和单文件各提示访问被拒，双来源保留可读的 1 条，正常进程重读均恢复。
 - FLIT_SIGN_IDENTITY=- scripts/build-app.sh、严格验签、arm64 检查、构建应用 --smoke-test --system-only --check-bookmarks --check-history 退出 0，15 条 PASS。临时签名，仅合成书签、偏好和图标。未验真实 TCC、真实 Chrome 及 MDM、手点文件选择器、macOS 14 或反馈机。不采集进程参数，独立启动根与策略变量未自动识别。可按 README 复测。未改主线、安装、推送或发布。
+
+## 设置、动作与键盘路由精简（本地验证，2026-12-19）
+
+- 基于 ef68ca9 的独立分支，提交 5a8a3ec、82480e0、1105e01、7cd6cdf、5234e93、b689cfa。共用 12 处 Section 标题与布局、13 个剪贴板动作的完整行定义、5 组启动器命令配置、方向键分组导航与退出动作的查询恢复、链接投递、非激活浮层和更新任务收尾。可见行随偏好变动重建。保留旧偏好迁移、组字与失焦拦截、异步令牌、隐私检查、探针和全部现有测试。
+- 同一 audit.py 对 git archive 快照复算，生产 10,612 → 10,553（−59）。Core +32、Bookmarks −10、Clipboard −26、Launcher −7、Quicklinks +5、Settings −18、Updates −7、WindowManagement −15、入口 −13，其余不变。随包检查 1,986 不变，测试净增 96 行。仍比 0a996bf 的 10,081 行多 472 行，未达回落目标。涉及来源隔离、数据校验与异步失效的不同路径未强行合并。
+- Swift 6.3.3。首次类型检查因 Section 缺少 Content 和 Footer 的 View 约束退出 1，补齐后退出 0。旧版差分测试因只接受数组退出 1，在临时对照用 Array(slice) 传入相同数据后通过。两版 Release 同名 45 项串行对照均退出 0，包含 32 种可见性、动作及排序、511 种分组、焦点、组字、偏好与恢复。临时 Release 微测各三进程，每进程八批去首批。可见性读取与检查 2,000 次中位 66.844 → 1.084 ms，图片动作行 2,000 轮 1.052 → 0.992 ms，1 万行 200 次普通移动 7.084 → 0.00217 ms、跳组 8.935 → 1.677 ms。仅测计算，未计显示与输入延迟，不能推断全应用吞吐。
+- swift build -j 4 退出 0。swift test -j 4 --no-parallel 退出 0，报告 224 项、94.878 秒，其中默认跳过的临时废纸篓夹具用 FLIT_TEST_TRASH=1 swift test --skip-build --no-parallel --filter disposableTrashRoundTrip 单独补跑退出 0。FLIT_TEST_TRASH=1 swift test -c release -j 3 --no-parallel 退出 0，224 项、73.943 秒。
+- FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict --all-architectures、plutil 和 lipo 均退出 0。org.yhen.flit 0.2.23（30）未改版本，arm64、最低 14.0、LSUIElement 为真。build/Flit.app/Contents/MacOS/Flit --smoke-test --system-only --check-bookmarks --check-history 退出 0，15 条 PASS，含组字、书签、焦点恢复、剪贴板选择与预览、设置和退出。
+- 仅本地开发测试，未推送、合入、发布、安装。尚需独立验收物理键盘与真实输入法、跨屏焦点恢复、浏览器真实外部投递、系统读屏、更新跨版本集成和 macOS 14。复测时切换命令可见性、检查失焦期间待执行回车失效及历史预览恢复，再按原步骤复测升级回滚。

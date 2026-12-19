@@ -378,7 +378,6 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       guard let target = actionTarget, target.id.hasPrefix(BookmarkIndex.prefix) else { return }
       guard let current = bookmark(target) else {
         leaveActions()
-        update(restoring: previousIndex)
         return
       }
       results.targetTitle = current.title
@@ -400,7 +399,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     guard visible, !results.history, parameters == nil else { return }
     if results.actionMode {
       guard let target = actionTarget, !state.commands.isVisible(target) else { return }
-      leaveActions()
+      leaveActions(restore: false)
     }
     // Drop stale rows before the replacement search can suspend.
     results.rows = []
@@ -529,12 +528,13 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     list.frame = CGRect(x: 0, y: 0, width: width, height: max(0, height - header))
   }
 
-  private func leaveActions() {
+  private func leaveActions(restore: Bool = true) {
     actionTarget = nil
     results.actionMode = false
     results.targetTitle = ""
     search.placeholderString = results.history ? Strings.clipboard : Strings.search
     search.stringValue = previousQuery
+    if restore { update(restoring: previousIndex) }
   }
 
   private func actions() {
@@ -639,9 +639,13 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       hide()
       state.shots.start()
     } else if target.id == "settings" {
-      hide()
-      openSettings?()
+      showPreferences()
     }
+  }
+
+  private func moveSelection(_ event: NSEvent, jump: Bool) {
+    results.selection.move(
+      event.keyCode == kVK_UpArrow ? -1 : 1, groups: results.rows.lazy.map { $0.group }, jump: jump)
   }
 
   func handle(_ event: NSEvent) -> Bool {
@@ -661,9 +665,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       beginParameters(ParameterSession(shortcut.item, shortcut.template, false))
     case kVK_UpArrow, kVK_DownArrow:
       if results.mainSearch { pendingEnter = nil }
-      results.selection.move(
-        event.keyCode == kVK_UpArrow ? -1 : 1,
-        groups: results.rows.map(\.group), jump: command)
+      moveSelection(event, jump: command)
       if results.mainSearch, searchTask == nil, let row = results.current {
         offerParameterShortcut(for: row)
       }
@@ -683,15 +685,13 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       execute(results.selection.index, copyBookmark: copy)
     case kVK_ANSI_K where command: actions()
     case kVK_ANSI_Comma where command:
-      hide()
-      openSettings?()
+      showPreferences()
     case kVK_Escape:
       if !search.stringValue.isEmpty {
         search.stringValue = ""
         update()
       } else if results.actionMode {
         leaveActions()
-        update(restoring: previousIndex)
       } else {
         hide()
       }
@@ -999,8 +999,7 @@ extension Launcher {
     case kVK_Return, kVK_ANSI_KeypadEnter: submit(session)
     case kVK_UpArrow, kVK_DownArrow:
       guard !session.argument.options.isEmpty else { return false }
-      results.selection.move(
-        event.keyCode == kVK_UpArrow ? -1 : 1, groups: results.rows.map(\.group), jump: false)
+      moveSelection(event, jump: false)
       search.stringValue = session.argument.options[results.selection.index]
       session.values[session.index] = search.stringValue
       search.selectText(nil)
@@ -1141,7 +1140,6 @@ extension Launcher {
     }
     if results.actionMode {
       leaveActions()
-      update(restoring: previousIndex)
     } else {
       previousQuery = search.stringValue
       previousIndex = results.selection.index

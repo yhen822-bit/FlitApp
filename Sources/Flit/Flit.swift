@@ -276,22 +276,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   // A quiet confirmation under the status item: no focus, no dialog and no new permission.
   private func noticeUpdated(_ version: String) {
-    let panel = NSPanel(
-      contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered,
-      defer: false)
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.level = .floating
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-    panel.hidesOnDeactivate = false
-    let view = NSHostingView(
-      rootView: HStack(spacing: 12) {
+    let panel = NSPanel.notice { panel in
+      HStack(spacing: 12) {
         SymbolTile(symbol: "checkmark", color: .green, size: 28)
         Text("已更新到 Flit \(version)").font(.system(size: 14, weight: .medium))
       }.padding(.horizontal, 17).padding(.vertical, 13).flitGlass(radius: 23)
-        .onTapGesture { [weak panel] in panel?.orderOut(nil) })
-    panel.contentView = view
-    panel.setContentSize(view.fittingSize)
+        .onTapGesture { [weak panel] in panel?.orderOut(nil) }
+    }
     if let button = item.button, let window = button.window {
       let bar = window.convertToScreen(button.convert(button.bounds, to: nil))
       panel.setFrameOrigin(
@@ -299,11 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     } else {
       panel.center()
     }
-    panel.orderFrontRegardless()
-    Task {
-      try? await Task.sleep(for: .seconds(10))
-      if !Task.isCancelled { panel.orderOut(nil) }
-    }
+    panel.showNotice(for: 10)
   }
 
   @objc func toggleLauncher() { launcher.toggle() }

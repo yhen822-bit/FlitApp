@@ -95,6 +95,15 @@ struct SectionTitle: View {
   }
 }
 
+extension Section where Parent == SectionTitle, Content: View, Footer: View {
+  init(
+    _ title: String, symbol: String, @ViewBuilder content: () -> Content,
+    @ViewBuilder footer: () -> Footer = { EmptyView() }
+  ) {
+    self.init(content: content, header: { SectionTitle(text: title, symbol: symbol) }, footer: footer)
+  }
+}
+
 struct EmptyResults: View {
   let symbol: String
   let title: String
@@ -310,5 +319,31 @@ struct HoverButton: ButtonStyle {
       .background(ChoiceSurface(selected: selected, hovered: enabled && hovered, radius: 9, marker: false))
       .opacity(enabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
       .onHover { hovered = $0 }
+  }
+}
+
+extension NSPanel {
+  static func notice<Content: View>(@ViewBuilder content: (NSPanel) -> Content) -> NSPanel {
+    let panel = NSPanel(
+      contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered,
+      defer: false)
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.level = .floating
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    panel.hidesOnDeactivate = false
+    let view = NSHostingView(rootView: content(panel))
+    panel.contentView = view
+    panel.setContentSize(view.fittingSize)
+    return panel
+  }
+
+  @discardableResult
+  func showNotice(for seconds: Int) -> Task<Void, Never> {
+    orderFrontRegardless()
+    return Task {
+      try? await Task.sleep(for: .seconds(seconds))
+      if !Task.isCancelled { self.orderOut(nil) }
+    }
   }
 }

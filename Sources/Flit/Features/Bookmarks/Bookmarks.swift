@@ -357,17 +357,7 @@ final class Bookmarks {
       deliver(url, application)
       return
     }
-    let workspace = NSWorkspace.shared
-    if let application {
-      Task {
-        do {
-          _ = try await workspace.open(
-            [url], withApplicationAt: application, configuration: .init())
-        } catch { Dialog.message(Strings.openLinkFailed) }
-      }
-    } else if workspace.urlForApplication(toOpen: url) == nil || !workspace.open(url) {
-      Dialog.message(Strings.openLinkFailed)
-    }
+    NSWorkspace.shared.openLink(url, with: application)
   }
 
   func perform(_ action: BookmarkAction, bookmark: Bookmark) {
