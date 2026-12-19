@@ -8,9 +8,12 @@ private enum SearchTarget: Equatable {
   case link(Quicklink)
   case bookmark(Bookmark)
   case command(String)
+  case awake(AwakeRequest)
 
   init?(_ row: ResultRow, apps: [IndexedApp], links: LinkIndex, bookmarks: BookmarkIndex) {
-    if row.id.hasPrefix("app:") {
+    if let request = row.awake {
+      self = .awake(request)
+    } else if row.id.hasPrefix("app:") {
       guard let app = apps.first(where: { "app:" + $0.id == row.id }) else { return nil }
       self = .application(app)
     } else if row.id.hasPrefix("link:") {
@@ -268,6 +271,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
   func hide() {
     side.clear()
+    awakeQuery = nil
     parameters = nil
     results.parameterShortcut = nil
     results.history = false
@@ -368,6 +372,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   private var keyboardID: String?
+  private var awakeQuery: String?
 
   private func catalogChanged(bookmarksOnly: Bool = false) {
     guard visible, !results.history, !state.shots.capturing else { return }
@@ -428,6 +433,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       results.selection.index = 0
       results.preview = nil
     }
+    if results.mainSearch { awakeQuery = input }
     if results.history {
       updateHistory(query, restoring: index, keeping: id)
       return
@@ -447,14 +453,21 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     } else if !query.hasPrefix("="), let match = state.links.match(query) {
       results.rows = [match]
       offerParameterShortcut(for: match)
-    } else if let match = AwakeRequest.match(query, visible: commands) {
-      results.rows = [match]
     } else {
+      let requestedAt = state.awake.now
       let apps = state.catalog.apps
       let links = state.links.index
       let work = Task.detached(priority: .userInitiated) {
+        // Rank the parsed request alongside exact names and aliases. Never
+        // leave the manual fallback in the list for a malformed duration.
+        var searchable = commands
+        if var match = AwakeRequest.match(query, visible: commands, now: requestedAt) {
+          searchable.removeAll { $0.awake != nil }
+          match.terms = [Fuzzy.normalize(query)]
+          searchable.append(match)
+        }
         let rows = Fuzzy.search(
-          sections: [candidates, links.rows, commands], query: query, ranking: ranking,
+          sections: [candidates, links.rows, searchable], query: query, ranking: ranking,
           prescored: bookmarks.matches(query))
         return InstantResults.merge(rows, input: input)
       }
@@ -555,7 +568,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     guard renaming == nil, parameters == nil, results.current != nil, !results.actionMode else {
       return
     }
-    guard searchTask == nil, results.current?.instantInput == nil else { return }
+    guard searchTask == nil, results.current?.instantInput == nil,
+      results.current?.awake != .invalid else { return }
     actionTarget = results.current
     results.targetTitle = actionTarget?.title ?? Strings.actions
     previousQuery = search.stringValue
@@ -613,6 +627,14 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       commandsChanged()
       return
     } else if let request = target.awake {
+      let query = results.actionMode ? previousQuery : search.stringValue
+      guard request != .invalid, !resigned, acceptsReturn(for: search.stringValue, allowActions: true),
+        query == awakeQuery, state.links.match(query) == nil else { return }
+      if case .until(let end) = request, end <= state.awake.now {
+        results.rows[index].awake = .invalid
+        results.rows[index].subtitle = AwakeRequest.expired
+        return
+      }
       hide()
       if let error = state.awake.run(request) { Dialog.message(error) } else { success() }
     } else if let command = WindowCommand.allCases.first(where: { $0.id == target.id }) {

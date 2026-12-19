@@ -89,7 +89,8 @@ final class Results {
   var message: String?
   var execute: ((Int) -> Void)?
   func activate(_ item: ResultRow, at index: Int) {
-    guard rows.indices.contains(index), rows[index].id == item.id else { return }
+    guard rows.indices.contains(index), rows[index].id == item.id,
+      rows[index].awake == item.awake else { return }
     execute?(index)
   }
 
@@ -229,6 +230,7 @@ struct ResultsView: View {
     if model.renaming { return Strings.save }
     if model.actionMode || model.enteringParameter { return Strings.run }
     if model.history { return Strings.paste }
+    if model.current?.awake != nil { return Strings.run }
     if model.current?.instantInput != nil { return Strings.copyAnswer }
     if model.parameterShortcut != nil { return Strings.enterArguments }
     return model.current?.windowCommand == nil ? Strings.openItem : Strings.run
@@ -255,7 +257,7 @@ struct ResultsView: View {
             KeyCap("⌘Y")
           }
         }.buttonStyle(.plain)
-      } else if model.current != nil {
+      } else if model.current != nil, model.current?.awake != .invalid {
         if !model.actionMode && !model.enteringParameter && !model.renaming,
           model.current?.instantInput == nil
         {

@@ -7,6 +7,7 @@ enum AwakeRequest: Equatable, Sendable {
   static let start = "防休眠"
   static let end = "恢复休眠"
   static let hint = "请输入正整数分钟或小时（30m、2小时），或 00:00–23:59"
+  static let expired = "指定时间已过，请重新输入"
   static let manualTitle = "直到手动结束或退出 Flit"
 
   static func parse(_ input: String, now: Date, calendar: Calendar = .current) -> Self? {
@@ -101,6 +102,7 @@ final class AwakeSession {
   private var display: UInt32?
   private(set) var mode = AwakeMode.system
   private(set) var error: String?
+  var now: Date { clock().date }
   var active: Bool { system != nil }
   var timed: Bool { active && remaining(clock()) != nil }
   var changed: (() -> Void)?
@@ -147,7 +149,7 @@ final class AwakeSession {
       guard (1...525600000).contains(count) else { return AwakeRequest.hint }
       next = .elapsed(time.instant.advanced(by: .seconds(count * 60)))
     case .until(let date):
-      guard date > time.date else { return "指定时间已过，请重新输入" }
+      guard date > time.date else { return AwakeRequest.expired }
       next = .fixed(date)
     }
     if !active {
