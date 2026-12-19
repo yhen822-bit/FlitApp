@@ -22,7 +22,7 @@ src=Sources/Flit/Features/Updates
 cd "$root"
 mkdir -p download/v2.0.0 download/v2.0.1
 python3 -u - <<'PY' >port &
-import http.server, os
+import http.server, os, time
 class Handler(http.server.SimpleHTTPRequestHandler):
     def limited(self, code):
         self.send_response(code)
@@ -50,13 +50,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if os.path.exists('limited-download'):
             return self.limited(429)
         if self.path.endswith('.dmg'):
+            if os.path.exists('stall'):
+                open('downloading', 'w').close()
+                time.sleep(8)
+                return
             with open('requests', 'a') as log:
                 print(self.path, file=log)
         if self.path.endswith('.sha256'):
             with open('sums', 'a') as log:
                 print(self.path, file=log)
         super().do_GET()
-server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
 print(server.server_port)
 server.serve_forever()
 PY
@@ -119,6 +123,10 @@ grep -q unavailable log
 echo 'PASS signature rejection and missing download'
 package "$identity"
 file=download/v2.0.0/Flit-2.0.0-arm64.dmg
+touch stall
+upgrade stall
+rm stall downloading
+echo 'PASS cancelled stalled eight-second download in under two seconds'
 for mode in cancel disable tamper; do
   : >requests
   upgrade "$mode"
@@ -196,6 +204,16 @@ grep -q '^-|v2.0.0|false|更新未成功' state
 test "$(count requests)" -eq 1
 echo 'PASS rollback disabled the rejected package without a loop'
 rm -f broken result state
+touch late
+: >requests
+upgrade auto
+finished 1.0.0:preserved
+test -f observed
+test ! -f notice
+grep -q '^-|v2.0.0|false|更新未成功' state
+test "$(count requests)" -eq 1
+echo 'PASS late exit during observation rolled back without a success notice'
+rm -f late result state
 for mode in manual auto; do
   : >requests
   upgrade "$mode"

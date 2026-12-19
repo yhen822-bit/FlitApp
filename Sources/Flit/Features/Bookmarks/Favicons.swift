@@ -3,6 +3,15 @@ import ImageIO
 import SQLite3
 import SwiftUI
 
+extension URL {
+  /// Foundation preserves macOS's /var and /tmp aliases even after resolving links.
+  /// Expand only these system aliases. Never resolve a Chrome-controlled component.
+  var chromePath: String {
+    let value = path
+    return value.hasPrefix("/var/") || value.hasPrefix("/tmp/") ? "/private" + value : value
+  }
+}
+
 /// Identity and timing of a regular file, to tell an unchanged file from one Chrome rewrote.
 struct FileStamp: Equatable, Sendable {
   let device: dev_t
@@ -13,8 +22,11 @@ struct FileStamp: Equatable, Sendable {
 
   /// `nil` while the file is missing or is not a regular file.
   init?(_ url: URL) {
+    let fd = open(url.chromePath, O_EVTONLY | O_NOFOLLOW_ANY | O_CLOEXEC)
+    guard fd >= 0 else { return nil }
+    defer { close(fd) }
     var info = stat()
-    guard stat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+    guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
     device = info.st_dev
     inode = info.st_ino
     size = Int(info.st_size)
@@ -85,20 +97,23 @@ extension Connection {
   /// shared-memory file next to it. An immutable reading takes no lock and sees the file
   /// as of its last checkpoint.
   static func forReading(_ url: URL) throws -> Connection {
+    guard FileStamp(url) != nil else { throw DatabaseError.failed(SQLITE_CANTOPEN) }
     if isWriteAheadLog(url) {
       // Only the three characters that end or escape a URI filename need encoding.
-      let path = url.path.replacingOccurrences(of: "%", with: "%25")
+      let path = url.chromePath.replacingOccurrences(of: "%", with: "%25")
         .replacingOccurrences(of: "?", with: "%3F").replacingOccurrences(of: "#", with: "%23")
       return try Connection(
-        "file:" + path + "?mode=ro&immutable=1", flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI,
+        "file:" + path + "?mode=ro&immutable=1", flags: SQLITE_OPEN_NOFOLLOW | SQLITE_OPEN_READONLY | SQLITE_OPEN_URI,
         waiting: 0)
     }
-    return try Connection(url.path, flags: SQLITE_OPEN_READONLY, waiting: 25)
+    return try Connection(url.chromePath, flags: SQLITE_OPEN_NOFOLLOW | SQLITE_OPEN_READONLY, waiting: 25)
   }
 
   /// Whether a database file says in its header that it keeps a write-ahead log.
   static func isWriteAheadLog(_ url: URL) -> Bool {
-    guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+    let fd = open(url.chromePath, O_RDONLY | O_NOFOLLOW_ANY | O_CLOEXEC | O_NONBLOCK)
+    guard fd >= 0 else { return false }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     defer { try? handle.close() }
     guard let header = try? handle.read(upToCount: 100), header.count == 100 else { return false }
     return header[18] == 2 && header[19] == 2
@@ -242,6 +257,14 @@ actor FaviconStore {
     return nil
   }
 
+  func stamps(_ profiles: [String]) -> [FileStamp?] {
+    profiles.map { FileStamp(root.appending(path: $0).appending(path: ChromeFavicons.file)) }
+  }
+
+  func retryDate(_ profiles: [String]) -> Date? {
+    profiles.compactMap { sources[$0]?.retry }.min()
+  }
+
   /// Closes every connection and forgets what was missing, for when the switch goes off.
   func clear() {
     sources.values.forEach { $0.close() }
@@ -303,6 +326,7 @@ actor FaviconStore {
 final class BookmarkIcons {
   /// What a row asks for. The key is the row itself.
   struct Request: Equatable {
+    let generation: Int
     let key: String
     let page: URL
     let profiles: [String]
@@ -310,12 +334,14 @@ final class BookmarkIcons {
 
   /// Decoded icons by bookmark row.
   private(set) var images: [String: CGImage] = [:]
+  private var stamps: [String: [FileStamp?]] = [:]
   /// The same keys, least recently shown first.
   private var order: [String] = []
   /// Loads rows have asked for and not been answered yet.
   private(set) var pending = 0
   private var generation = 0
-  private let store: FaviconStore
+  private var store: FaviconStore
+  private let makeStore: () -> FaviconStore
   weak var bookmarks: Bookmarks?
 
   /// Icons kept decoded, each no larger than 64 × 64 pixels.
@@ -325,7 +351,8 @@ final class BookmarkIcons {
     root: URL,
     connect: @escaping @Sendable (URL) throws -> Connection = Connection.forReading
   ) {
-    store = FaviconStore(root: root, connect: connect)
+    makeStore = { FaviconStore(root: root, connect: connect) }
+    store = makeStore()
   }
 
   /// What the row may show: nothing unless the search is on, the row is a bookmark and a
@@ -334,7 +361,7 @@ final class BookmarkIcons {
     guard let bookmarks, bookmarks.enabled, let entry = bookmarks.index.entry(forRow: row),
       !entry.profiles.isEmpty
     else { return nil }
-    return Request(key: row, page: entry.bookmark.url, profiles: entry.profiles)
+    return Request(generation: generation, key: row, page: entry.bookmark.url, profiles: entry.profiles)
   }
 
   func image(for key: String) -> CGImage? { images[key] }
@@ -344,25 +371,58 @@ final class BookmarkIcons {
 
   /// Runs while the row is on screen. A load the row no longer waits for is dropped.
   func load(_ request: Request) async {
-    guard bookmarks?.enabled == true else { return }
-    if images[request.key] != nil {
-      touch(request.key)
-      return
-    }
+    let key = request.key
+    guard !Task.isCancelled, self.request(for: key) == request else { return }
     pending += 1
     defer { pending -= 1 }
-    let token = generation
+    let store = store
+    let before = await store.stamps(request.profiles)
+    guard !Task.isCancelled, self.request(for: key) == request else { return }
+    if images[key] != nil, stamps[key] == before {
+      touch(key)
+      return
+    }
+    images[key] = nil
+    stamps[key] = nil
+    order.removeAll { $0 == key }
     let image = await store.icon(for: request.page, profiles: request.profiles)
-    guard let image, !Task.isCancelled, token == generation else { return }
-    keep(image, for: request.key)
+    guard let image, before == (await store.stamps(request.profiles)),
+      !Task.isCancelled, self.request(for: key) == request else { return }
+    stamps[key] = before
+    keep(image, for: key)
+  }
+
+  /// SwiftUI cancels this task when the row leaves the screen. Only a changed file
+  /// resets the retry budget. Unchanged failures do not keep opening SQLite.
+  func watch(_ request: Request) async {
+    let store = store
+    var seen = await store.stamps(request.profiles)
+    var retries = 0
+    await load(request)
+    while !Task.isCancelled, self.request(for: request.key) == request {
+      do { try await Task.sleep(for: .seconds(3)) } catch { return }
+      let current = await store.stamps(request.profiles)
+      if current != seen {
+        seen = current
+        retries = 0
+      } else if retries < 2, let retry = await store.retryDate(request.profiles), retry <= Date() {
+        retries += 1
+        guard !Task.isCancelled, self.request(for: request.key) == request else { return }
+        images[request.key] = nil
+      } else {
+        continue
+      }
+      await load(request)
+    }
   }
 
   /// Forgets every icon and abandons the loads in flight.
   func clear() {
     generation += 1
     images = [:]
+    stamps = [:]
     order = []
-    Task { await store.clear() }
+    store = makeStore()
   }
 
   private func keep(_ image: CGImage, for key: String) {
@@ -370,7 +430,7 @@ final class BookmarkIcons {
     touch(key)
     while order.count > Self.limit {
       let oldest = order.removeFirst()
-      if oldest != key { images[oldest] = nil }
+      if oldest != key { images[oldest] = nil; stamps[oldest] = nil }
     }
   }
 
@@ -396,6 +456,6 @@ struct BookmarkIcon: View {
       }
     }
     .frame(width: 30, height: 30)
-    .task(id: request) { await icons.load(request) }
+    .task(id: request) { await icons.watch(request) }
   }
 }

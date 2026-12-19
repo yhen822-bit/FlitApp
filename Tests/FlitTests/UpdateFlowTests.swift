@@ -407,7 +407,8 @@ func relaunchDownloadsAgainWhenTheCopyIsUnusable(_ damage: String) async throws 
   rig = UpdateRig.make(home, current: "0.2.17")
   rig.updates.tick()
   await rig.settle()
-  #expect(rig.request == nil && FileManager.default.fileExists(atPath: kept.path))
+  #expect(rig.request == watching && FileManager.default.fileExists(atPath: kept.path))
+  #expect(rig.notices.isEmpty && rig.updates.events.isEmpty)
   home.clean()
 
   // An older request is dropped without a word; nothing ever swaps backwards.

@@ -37,9 +37,20 @@ final class Bookmarks {
 
   private let defaults: UserDefaults
   private let root: URL
-  private let source = BookmarkSource()
-  private let watcher = BookmarkWatcher()
-  private(set) var index = BookmarkIndex()
+  private var source = BookmarkSource()
+  private var watcher = BookmarkWatcher()
+  // Equality is evaluated on the worker. Avoid a second, synthesized Equatable
+  // comparison in the observation setter on the main actor.
+  @ObservationIgnored private var storage = BookmarkIndex()
+  private(set) var index: BookmarkIndex {
+    get {
+      access(keyPath: \.index)
+      return storage
+    }
+    set { withMutation(keyPath: \.index) { storage = newValue } }
+  }
+  private var reading: Task<BookmarkSource.Snapshot, Never>?
+  private var building: Task<(BookmarkIndex, Bool), Never>?
   private(set) var status = Status.off
   private(set) var enabled: Bool
   /// The site icons of the rows, read from the stores of the profiles that save them.
@@ -86,6 +97,7 @@ final class Bookmarks {
 
   /// In-memory rows for previews. Files always go through `refresh`.
   func adopt(_ entries: [BookmarkIndex.Entry]) {
+    icons.clear()
     index = BookmarkIndex(entries)
     status = .indexed(
       count: index.entries.count, profiles: 1, partial: false, truncated: false)
@@ -116,7 +128,11 @@ final class Bookmarks {
     status = .off
     // The icons belong to the index: they leave with it and loads in flight are abandoned.
     icons.clear()
+    reading?.cancel()
+    building?.cancel()
+    source = BookmarkSource()
     let watcher = watcher
+    self.watcher = BookmarkWatcher()
     Task { await watcher.stop() }
     changed?()
   }
@@ -134,31 +150,51 @@ final class Bookmarks {
     defer { running = false }
     repeat {
       requested = false
-      let snapshot = await source.read(root: root)
+      let read = Task.detached(priority: .utility) { [source, root] in await source.read(root: root) }
+      reading = read
+      let snapshot = await read.value
+      reading = nil
       guard token == revision, enabled else {
         resumeAfterSupersededRun()
         return
       }
+      let watcher = watcher
       await watcher.watch([root] + snapshot.profiles + snapshot.files) { [weak self] in
-        Task { @MainActor in await self?.refresh() }
+        Task { @MainActor in
+          guard let self, self.revision == token else { return }
+          await self.refresh()
+        }
       }
-      // After switching off the files are unchanged but the index is gone: rebuild it.
-      if snapshot.unchanged, !index.isEmpty {
+      guard token == revision, enabled else {
+        await watcher.stop()
+        resumeAfterSupersededRun()
+        return
+      }
+      // The source and its published index share the same lifetime.
+      if snapshot.unchanged {
+        status = Self.status(for: snapshot, listed: index.entries.count)
         pollUnlessFound()
         continue
       }
       // Merging and preparing thousands of rows never happens on the main actor.
-      let built = await Task.detached(priority: .utility) {
-        BookmarkIndex(snapshot.entries)
-      }.value
+      let previous = index
+      let build = Task.detached(priority: .utility) {
+        let built = BookmarkIndex(snapshot.entries)
+        return (built, built != previous)
+      }
+      building = build
+      let (built, differs) = await build.value
+      building = nil
       guard token == revision, enabled else {
         resumeAfterSupersededRun()
         return
       }
-      let previous = index
-      index = built
+      if differs { index = built }
       status = Self.status(for: snapshot, listed: index.entries.count)
-      if index != previous { changed?() }
+      if differs {
+        icons.clear()
+        changed?()
+      }
       pollUnlessFound()
     } while requested && enabled
   }
@@ -171,7 +207,7 @@ final class Bookmarks {
 
   private static func status(for snapshot: BookmarkSource.Snapshot, listed: Int) -> Status {
     if snapshot.covered == 0 { return .missing }
-    if snapshot.entries.isEmpty && snapshot.failed == snapshot.found { return .unreadable }
+    if !snapshot.truncated && snapshot.entries.isEmpty && snapshot.failed == snapshot.found { return .unreadable }
     return .indexed(
       count: listed, profiles: snapshot.covered,
       partial: snapshot.failed > 0, truncated: snapshot.truncated)

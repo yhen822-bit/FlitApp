@@ -310,8 +310,8 @@ import Testing
   func now() -> Double { ProcessInfo.processInfo.systemUptime }
   var start = now()
   let snapshot = await source.read(root: root)
-  let cold = now() - start
   let index = BookmarkIndex(snapshot.entries)
+  let cold = now() - start
   #expect(index.entries.count == count && index.rows.count == count)
   start = now()
   _ = await source.read(root: root)

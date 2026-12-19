@@ -137,6 +137,7 @@ final class Updates {
         tick()
       } else {
         autoInstall = false
+        rearm()
       }
     }
   }
@@ -147,18 +148,21 @@ final class Updates {
       if autoInstall {
         if !automatic { automatic = true }
         if !busy {
-          if release != nil {
-            download(silent: true)
-          } else if pending != nil {
+          if pending != nil {
             tick()
+          } else if release != nil {
+            download(silent: true)
           } else {
             check(silent: true)
           }
         }
+      } else if observing {
+        rearm()
       } else if background {
         task?.cancel()
+        if let pending, pending.source == .automatic, activeID != pending.id { dropPending() }
       } else if pending?.source == .automatic {
-        Task { await discard("已关闭自动安装，取消等待中的更新。") }
+        dropPending("已关闭自动安装，取消等待中的更新。")
       }
     }
   }
@@ -195,7 +199,7 @@ final class Updates {
   var fetchChecksum: @MainActor (Release) async throws -> Data = { try await $0.checksum() }
   var stage: @MainActor (Release, Installer, @escaping UpdateProgress) async throws -> Void = {
     release, installer, progress in
-    try await Task.detached { try await release.prepare(installer, progress: progress) }.value
+    try await release.prepare(installer, progress: progress)
   }
   var revalidate: @MainActor (Installer, String) async throws -> Void = { installer, version in
     try await Task.detached { try installer.validate(installer.staged, version: version) }.value
@@ -253,7 +257,7 @@ final class Updates {
     guard !started else { return }
     started = true
     schedule.migrate(now: now())
-    schedule.retryNow(now: now())
+    if pending == nil { schedule.retryNow(now: now()) }
     let center = NSWorkspace.shared.notificationCenter
     for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
       center.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
@@ -269,7 +273,8 @@ final class Updates {
   }
 
   func woke() {
-    if schedule.limit(.latest, now: now()) == nil { schedule.retryNow(now: now()) }
+    guard !quitting, automatic || pending != nil else { return }
+    if pending == nil, schedule.limit(.latest, now: now()) == nil { schedule.retryNow(now: now()) }
     tick()
     rearm()
   }
@@ -280,17 +285,20 @@ final class Updates {
     timer = nil
     guard started, !busy, !quitting else { return }
     let moment = now()
-    var targets = [moment]
-    if let pending, resumable(pending) {
-      targets += [
-        schedule.pendingRetry ?? moment, schedule.limit(.downloads, now: moment)?.until ?? moment,
-      ]
+    let latest = schedule.limit(.latest, now: moment)?.until ?? moment
+    let target: Date
+    if observing {
+      target = moment.addingTimeInterval(1)
+    } else if let pending {
+      guard resumable(pending) || !isNewer(pending.version) else { return }
+      target = !isNewer(pending.version) ? moment : max(
+        latest, schedule.pendingRetry ?? moment, schedule.limit(.downloads, now: moment)?.until ?? moment)
+    } else if automatic {
+      target = max(latest, schedule.next ?? moment)
+    } else {
+      return
     }
-    if automatic {
-      targets += [schedule.next ?? moment, schedule.limit(.latest, now: moment)?.until ?? moment]
-    }
-    let delay = min(
-      max((targets.min() ?? moment).timeIntervalSince(moment), 1), UpdateSchedule.interval)
+    let delay = max(target.timeIntervalSince(moment), 1)
     timer = Task { [weak self] in
       try? await Task.sleep(for: .seconds(delay))
       guard !Task.isCancelled else { return }
@@ -298,10 +306,17 @@ final class Updates {
     }
   }
 
+  private var observing: Bool {
+    guard let record = pending, record.version == current, let pid = record.helper, pid > 1
+    else { return false }
+    return kill(pid, 0) == 0
+  }
+
   func tick() {
     guard !busy, !quitting, allowsRequests else { return }
     let moment = now()
     if let record = pending, !isNewer(record.version) {
+      if observing { rearm(); return }
       // The handoff finished: the running version confirms it once.
       resume()
       return
@@ -309,16 +324,17 @@ final class Updates {
     if let record = pending {
       guard resumable(record) else {
         if record.source == .automatic {
-          Task { await discard("已关闭自动安装，取消等待中的更新。") }
+          dropPending("已关闭自动安装，取消等待中的更新。")
         }
         return
       }
       // A request for a package that failed verification is dropped, not left to poll.
       if blocked == record.tag {
-        Task { await discard() }
+        dropPending()
         return
       }
-      if let limit = schedule.limit(.downloads, now: moment) {
+      if let limit = [schedule.limit(.latest, now: moment), schedule.limit(.downloads, now: moment)]
+        .compactMap({ $0 }).max(by: { $0.until < $1.until }) {
         status = limitMessage(limit)
       } else if (schedule.pendingRetry ?? .distantPast) <= moment {
         resume()
@@ -334,7 +350,7 @@ final class Updates {
   func check(silent: Bool = false) {
     let liveProbe = CommandLine.arguments.contains("--smoke-test")
       && CommandLine.arguments.contains("--check-public-update")
-    guard !busy, allowsRequests || liveProbe, mayRequest(.latest) else { return }
+    guard !busy, !observing, allowsRequests || liveProbe, mayRequest(.latest) else { return }
     // A manual check replaces an automatic one only when that was already due.
     // Otherwise the automatic schedule keeps its own time.
     let start = now()
@@ -353,7 +369,7 @@ final class Updates {
       do {
         let result = try await fetchLatest(current, schedule.limit(.downloads, now: now()))
         try Task.checkCancellation()
-        schedule.recovered()
+        if pending == nil { schedule.recovered() }
         try await accept(result, source: silent ? .automatic : .manual)
       } catch {
         fail(error, checking: true, automatic: silent || standsIn, source: silent ? .automatic : .manual)
@@ -362,12 +378,21 @@ final class Updates {
   }
 
   // Quitting keeps a verified copy and its request for the next launch.
-  func suspend() { quitting = true }
+  func suspend() {
+    quitting = true
+    timer?.cancel()
+    timer = nil
+  }
 
   // The finishing process restored this version: never repeat that package automatically.
-  func failedLaunch() {
-    if let record = pending {
+  func failedLaunch(arguments: [String] = CommandLine.arguments) {
+    if let index = arguments.firstIndex(of: "--update-failed"),
+      let version = arguments.dropFirst(index + 1).first, (try? Release.numbers(version)) != nil {
+      block("v" + version)
+    } else if let record = pending {
       block(record.tag)
+    }
+    if let record = pending {
       // Cleared before the switch below, so that only one note is written.
       save(nil)
       Task { await discardStaging(Installer(app: appURL(), id: record.id)) }
@@ -378,7 +403,7 @@ final class Updates {
   }
 
   func download(silent: Bool = false) {
-    guard !busy, let release, allowsRequests, mayRequest(.downloads) else { return }
+    guard !busy, !observing, let release, allowsRequests, mayRequest(.downloads) else { return }
     // Only a deliberate retry repeats a package that failed verification.
     if silent, blocked == release.tag_name { return }
     if !silent {
@@ -389,12 +414,13 @@ final class Updates {
   }
 
   func deferUpdate() {
+    guard !observing else { return }
     release = nil
     status = "已推迟更新"
     announce(false)
     if let pending {
       log(.manual, "安装", "已推迟 " + pending.version)
-      Task { await discard() }
+      dropPending()
     }
   }
 
@@ -417,13 +443,17 @@ final class Updates {
   }
 
   private func resume() {
+    guard let record = pending else { return }
+    activeID = record.id
+    background = record.source == .automatic
     task = Task {
       defer {
         task = nil
         background = false
         rearm()
       }
-      await restore()
+      defer { activeID = nil }
+      await restore(record)
     }
   }
 
@@ -449,11 +479,12 @@ final class Updates {
       }
       return
     }
-    if mayRequest(.downloads) { await begin(release, source: .automatic) }
+    if pending == nil, mayRequest(.downloads) { await begin(release, source: .automatic) }
   }
 
   // A manual or automatic install started on its own owns its task.
   private func install(_ release: Release, source: UpdateSource) {
+    background = source == .automatic
     task = Task {
       defer {
         task = nil
@@ -467,6 +498,8 @@ final class Updates {
   // Runs inside whichever task asked for the install, so the updater stays busy throughout.
   private func begin(_ release: Release, source: UpdateSource) async {
     let record = PendingInstall(id: UUID(), tag: release.tag_name, source: source)
+    activeID = record.id
+    background = source == .automatic
     let previous = pending
     save(record)
     if let previous, previous.id != record.id {
@@ -475,8 +508,8 @@ final class Updates {
     await run(release, record: record, staged: false)
   }
 
-  private func restore() async {
-    guard let record = pending else { return }
+  private func restore(_ record: PendingInstall) async {
+    guard pending?.id == record.id else { return }
     let installer = Installer(app: appURL(), id: record.id)
     guard isNewer(record.version) else {
       // Already running this version or newer: never swap backwards.
@@ -488,13 +521,15 @@ final class Updates {
       return
     }
     do {
-      if let limit = schedule.limit(.downloads, now: now()) { throw limit }
+      try validateOwner(record)
+      if let limit = schedule.limit(.latest, now: now()) ?? schedule.limit(.downloads, now: now()) { throw limit }
       // The published release, its source, the package hash and the signature are read again.
       let result = try await fetchLatest(current, nil)
-      try Task.checkCancellation()
+      try validateOwner(record)
       let stillPublished = try result.newer(than: current)
       if result.tag_name != record.tag || !stillPublished {
         await discard(record, installer)
+        try Task.checkCancellation()
         schedule.recovered()
         try await accept(result, source: .automatic)
         return
@@ -505,11 +540,13 @@ final class Updates {
       status = availableStatus
       announce(true)
       let sum = try await fetchChecksum(result)
-      try Task.checkCancellation()
+      try validateOwner(record)
       var ready = false
       if (try? await verifyImage(result, installer.package, sum)) != nil {
+        try validateOwner(record)
         ready = (try? await revalidate(installer, result.version)) != nil
       }
+      try validateOwner(record)
       if !ready { await discardStaging(installer) }
       await run(result, record: record, staged: ready)
     } catch {
@@ -529,10 +566,11 @@ final class Updates {
       progress = nil
     }
     do {
+      try validateOwner(record)
       if !staged {
         progress = 0
         status = "正在下载…"
-        try Task.checkCancellation()
+        try validateOwner(record)
         try await stage(release, installer) { [weak self] value in
           Task { @MainActor in
             guard let self, self.activeID == installer.id, let old = self.progress else { return }
@@ -540,7 +578,7 @@ final class Updates {
             if value >= 1 { self.status = "正在验证安装包…" }
           }
         }
-        try Task.checkCancellation()
+        try validateOwner(record)
       }
       progress = nil
       ready = true
@@ -550,11 +588,11 @@ final class Updates {
         : "已验证。完成编辑、截图和保存后，关闭钉图和其他面板，返回软件更新即可重启 Flit。"
       log(record.source, "安装", (staged ? "已重新验证，继续等待 " : "已验证，等待空闲 ") + release.version)
       while true {
-        try Task.checkCancellation()
+        try validateOwner(record)
         if canRestart(background) {
           // Revalidate after a potentially long wait, then check UI state without yielding.
           try await revalidate(installer, release.version)
-          try Task.checkCancellation()
+          try validateOwner(record)
           if canRestart(background) && (!background || (automatic && autoInstall)) { break }
         }
         try await Task.sleep(for: idlePoll)
@@ -635,9 +673,10 @@ final class Updates {
     _ error: Error, installer: Installer, record: PendingInstall, staged: Bool,
     restoring: Bool = false
   ) async {
-    if let limit = error as? RateLimit {
+    guard pending?.id == record.id else { return }
+    if !Task.isCancelled, let limit = error as? RateLimit {
       schedule.record(limit, checking: false, now: now())
-      defaults.set(limit.until, forKey: "updatePendingRetry")
+      defaults.set(max(schedule.pendingRetry ?? .distantPast, limit.until), forKey: "updatePendingRetry")
       _ = mayRequest(limit.endpoint)
       log(record.source, "安装", "GitHub 限制请求，等待至 " + UpdateStamp.text(limit.until))
       return
@@ -670,11 +709,8 @@ final class Updates {
   // The running version is the one that was handed off: confirm it once, without a dialog.
   private func complete(_ record: PendingInstall, installer: Installer) {
     let updated = record.version == current
-    if let helper = record.helper, kill(helper, 0) == 0 {
-      // The finishing process still owns the folder and removes it after its watch.
-    } else {
-      Task { await discardStaging(installer) }
-    }
+    guard !observing else { return }
+    Task { await discardStaging(installer) }
     save(nil)
     schedule.recovered()
     if updated {
@@ -687,12 +723,20 @@ final class Updates {
     }
   }
 
-  private func discard(_ note: String? = nil) async {
-    if let record = pending {
-      await discardStaging(Installer(app: appURL(), id: record.id))
-      save(nil)
-    }
+  private func dropPending(_ note: String? = nil) {
+    guard let record = pending else { return }
+    if activeID == record.id { task?.cancel() }
+    save(nil)
+    let installer = Installer(app: appURL(), id: record.id)
+    Task { await discardStaging(installer) }
     if let note { status = note }
+    rearm()
+  }
+
+  private func validateOwner(_ record: PendingInstall) throws {
+    try Task.checkCancellation()
+    guard activeID == record.id, pending?.id == record.id, resumable(record)
+    else { throw CancellationError() }
   }
 
   private func discard(_ record: PendingInstall, _ installer: Installer, _ note: String? = nil) async

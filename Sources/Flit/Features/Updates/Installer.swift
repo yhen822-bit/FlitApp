@@ -182,7 +182,7 @@ struct Installer: Sendable {
         }
       }
       cleanup()
-      config.arguments = ["--update-failed"]
+      config.arguments = ["--update-failed", version]
       do { _ = try await workspace.openApplication(at: app, configuration: config) } catch {
         let alert = NSAlert()
         alert.messageText = "请手动重新打开 " + app.path

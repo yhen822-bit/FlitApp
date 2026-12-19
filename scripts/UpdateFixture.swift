@@ -28,6 +28,16 @@ enum Fixture {
         }
         if failed { model.failedLaunch() }
         model.tick()
+        if version == "2.0.0", FileManager.default.fileExists(atPath: root.appending(path: "late").path) {
+          try await Task.sleep(for: .seconds(2))
+          precondition(model.pending != nil && !model.events.contains { $0.result.contains("已更新到") })
+          try Data().write(to: root.appending(path: "observed"))
+          exit(2)
+        }
+        for _ in 0..<80 where model.pending != nil {
+          try await Task.sleep(for: .milliseconds(100))
+          model.tick()
+        }
         await model.task?.value
         try await Task.sleep(for: .milliseconds(400))
         let state = [
@@ -98,6 +108,20 @@ enum Fixture {
     model.tick()
     precondition(task == model.task)
     preferences.synchronize()
+    if mode == "stall" {
+      for _ in 0..<200 {
+        if FileManager.default.fileExists(atPath: root.appending(path: "downloading").path) { break }
+        try await Task.sleep(for: .milliseconds(25))
+      }
+      precondition(FileManager.default.fileExists(atPath: root.appending(path: "downloading").path))
+      let start = ContinuousClock.now
+      task.cancel()
+      await task.value
+      precondition(ContinuousClock.now - start < .seconds(2))
+      precondition(!model.busy && model.pending == nil && model.status == "已取消")
+      forgetPreferences()
+      exit(0)
+    }
     if mode == "cancel" || mode == "disable" {
       while model.busy && !model.waiting {
         try await Task.sleep(for: .milliseconds(50))
@@ -266,7 +290,7 @@ enum Fixture {
       alarm(60)
       Task {
         switch mode {
-        case "cancel", "disable", "tamper", "auto", "manual":
+        case "stall", "cancel", "disable", "tamper", "auto", "manual":
           try await waiting(mode, root: root, preferences: preferences, application: application)
         case "manual-schedule": await manualSchedule(preferences: preferences)
         case "backoff": try await backoff(root: root)

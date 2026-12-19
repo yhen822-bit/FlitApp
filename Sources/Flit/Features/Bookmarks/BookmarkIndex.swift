@@ -76,7 +76,7 @@ struct Bookmark: Sendable, Identifiable, Equatable {
 struct BookmarkIndex: Sendable, Equatable {
   struct Entry: Sendable, Equatable {
     let bookmark: Bookmark
-    let terms: [String]
+    var terms: [String]
     /// The profiles that save this address, in Chrome's order. Only their own
     /// favicon stores may answer for the row.
     var profiles: [String] = []
@@ -218,6 +218,7 @@ struct BookmarkIndex: Sendable, Equatable {
     var profiles: [String: Set<String>] = [:]
     var kept: [Entry] = []
     for entry in parsed {
+      if Task.isCancelled { break }
       let key = entry.bookmark.id
       if positions[key] != nil {
         terms[key]?.formUnion(entry.terms)
@@ -231,6 +232,7 @@ struct BookmarkIndex: Sendable, Equatable {
     }
     entries = kept.map { entry in
       var merged = entry
+      merged.terms = (terms[entry.bookmark.id] ?? []).sorted()
       merged.profiles = (profiles[entry.bookmark.id] ?? []).sorted(by: ChromeBookmarks.precedes)
       return merged
     }.sorted {
@@ -241,7 +243,7 @@ struct BookmarkIndex: Sendable, Equatable {
       ResultRow(
         id: Self.prefix + entry.bookmark.id, title: entry.bookmark.title,
         subtitle: entry.bookmark.domain, symbol: "bookmark.fill",
-        group: Strings.chromeBookmarks, terms: (terms[entry.bookmark.id] ?? []).sorted())
+        group: Strings.chromeBookmarks, terms: entry.terms)
     }
     lookup = Dictionary(
       uniqueKeysWithValues: entries.map { (Self.prefix + $0.bookmark.id, $0) })
@@ -309,10 +311,17 @@ enum ChromeBookmarks {
 
   /// `Default` and numbered `Profile N` directories, in Chrome's own order.
   static func profiles(in root: URL) -> [URL] {
+    func directory(_ url: URL) -> Bool {
+      let fd = open(url.chromePath, O_DIRECTORY | O_EVTONLY | O_NOFOLLOW_ANY | O_CLOEXEC)
+      guard fd >= 0 else { return false }
+      close(fd)
+      return true
+    }
+    guard directory(root) else { return [] }
     let names = (try? FileManager.default.contentsOfDirectory(
-      at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+      at: root, includingPropertiesForKeys: [], options: [.skipsHiddenFiles])) ?? []
     return names.filter { url in
-      guard (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+      guard directory(url) else {
         return false
       }
       let name = url.lastPathComponent
@@ -346,7 +355,10 @@ enum ChromeBookmarks {
         return
       }
       if let children = item["children"] as? [Any] {
-        for child in children { walk(child, depth: depth + 1) }
+        for child in children {
+          if truncated || Task.isCancelled { return }
+          walk(child, depth: depth + 1)
+        }
         return
       }
       guard let address = item["url"] as? String,
@@ -360,14 +372,22 @@ enum ChromeBookmarks {
       entries.append(.init(bookmark: bookmark, terms: bookmark.matchingTerms))
     }
     // Later versions add roots; values that are not folders carry no bookmarks.
-    for case let value as [String: Any] in roots.values { walk(value, depth: 1) }
+    for case let value as [String: Any] in roots.values where !truncated { walk(value, depth: 1) }
     return (entries, truncated)
   }
 
   static func load(_ file: URL, limit: Int = maximumNodes) throws
     -> (entries: [BookmarkIndex.Entry], truncated: Bool)
   {
-    let data = try Data(contentsOf: file, options: [.mappedIfSafe])
+    let fd = open(file.chromePath, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
+    guard fd >= 0 else { throw Failure.invalid }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    defer { try? handle.close() }
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw Failure.invalid }
+    guard info.st_size <= maximumBytes else { throw Failure.oversized }
+    let data = try handle.read(upToCount: Int(info.st_size) + 1) ?? Data()
+    guard data.count == info.st_size else { throw Failure.invalid }
     guard data.count <= maximumBytes else { throw Failure.oversized }
     guard nesting(data) <= maximumDepth else { throw Failure.nested }
     return try parse(data, limit: limit)
@@ -425,6 +445,12 @@ actor BookmarkSource {
   }
 
   private var cache: [String: Kept] = [:]
+  private struct FailureStamp {
+    let stamp: FileStamp
+    let excessive: Bool
+    let retry: ContinuousClock.Instant
+  }
+  private var failures: [String: FailureStamp] = [:]
   private var loaded = false
 
   func read(root: URL) -> Snapshot {
@@ -443,6 +469,13 @@ actor BookmarkSource {
         keep.insert(file.path)
         snapshot.files.append(file)
         snapshot.found += 1
+        if let failure = failures[file.path], failure.stamp == stamp, failure.retry > .now {
+          snapshot.failed += 1
+          snapshot.truncated = snapshot.truncated || failure.excessive
+          if let kept = cache[file.path] { snapshot.entries += kept.entries }
+          continue
+        }
+        if failures.removeValue(forKey: file.path) != nil { fresh = true }
         if let kept = cache[file.path], kept.stamp == stamp {
           snapshot.entries += kept.entries
           continue
@@ -450,12 +483,17 @@ actor BookmarkSource {
         fresh = true
         do {
           let (entries, truncated) = try ChromeBookmarks.load(file)
-          snapshot.truncated = snapshot.truncated || truncated
+          guard !Task.isCancelled else { return Snapshot() }
+          guard !truncated else { throw ChromeBookmarks.Failure.oversized }
+          guard FileStamp(file) == stamp else { throw ChromeBookmarks.Failure.invalid }
           // A row only takes an icon from a profile that saves its address.
           let located = entries.map { $0.saved(in: directory.lastPathComponent) }
           cache[file.path] = Kept(stamp: stamp, entries: located)
           snapshot.entries += located
         } catch {
+          let excessive = (error as? ChromeBookmarks.Failure).map { $0 != .invalid } ?? false
+          failures[file.path] = FailureStamp(stamp: stamp, excessive: excessive, retry: .now + .seconds(30))
+          snapshot.truncated = snapshot.truncated || excessive
           // A half-written or damaged file keeps the last complete reading.
           snapshot.failed += 1
           if let kept = cache[file.path] { snapshot.entries += kept.entries }
@@ -465,7 +503,8 @@ actor BookmarkSource {
     }
     // Chrome writes its profile constantly. A reading that saw no change must cost
     // no more than the listing and the stamps, never a rebuilt index.
-    fresh = fresh || cache.count != keep.count
+    fresh = fresh || !Set(cache.keys).union(failures.keys).isSubset(of: keep)
+    failures = failures.filter { keep.contains($0.key) }
     cache = cache.filter { keep.contains($0.key) }
     snapshot.unchanged = loaded && !fresh
     loaded = true
@@ -485,7 +524,7 @@ actor BookmarkWatcher {
     sources.forEach { $0.cancel() }
     sources.removeAll()
     for url in urls {
-      let descriptor = open(url.path, O_EVTONLY)
+      let descriptor = open(url.chromePath, O_EVTONLY | O_NOFOLLOW_ANY | O_CLOEXEC)
       guard descriptor >= 0 else { continue }
       let source = DispatchSource.makeFileSystemObjectSource(
         fileDescriptor: descriptor, eventMask: [.write, .extend, .attrib, .link, .delete, .rename, .revoke],
@@ -508,10 +547,11 @@ actor BookmarkWatcher {
 
   private func changed(_ notify: @escaping @Sendable () async -> Void) {
     // Chrome writes in bursts; one reading serves the whole burst.
-    delay?.cancel()
+    guard delay == nil else { return }
     delay = Task {
       try? await Task.sleep(for: .milliseconds(400))
       guard !Task.isCancelled else { return }
+      delay = nil
       await notify()
     }
   }

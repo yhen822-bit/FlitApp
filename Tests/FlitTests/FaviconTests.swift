@@ -470,20 +470,22 @@ private func contents(_ root: URL) throws -> [String: String] {
   defer { try? FileManager.default.removeItem(at: root) }
   let ink = BookmarkFixture.Ink.self
   var fixture: [BookmarkFixture.Icon] = []
-  var requests: [BookmarkIcons.Request] = []
+  var entries: [BookmarkIndex.Entry] = []
   for index in 0..<(BookmarkIcons.limit * 2) {
     let address = "https://site\(index).example.invalid/"
     fixture.append(.init(address, png: ink.red.png))
-    requests.append(.init(key: "bookmark:\(index)", page: page(address), profiles: ["Default"]))
+    entries.append(.init(bookmark: Bookmark(name: address, address: address)!, terms: [], profiles: ["Default"]))
   }
   try write(fixture, to: root)
   let suite = "Flit.Test." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
+  defaults.set(true, forKey: Bookmarks.key)
   let model = Bookmarks(defaults: defaults, root: root)
-  model.setEnabled(true)
+  model.adopt(entries)
   defer { model.setEnabled(false) }
   let icons = model.icons
+  let requests = model.index.rows.map { icons.request(for: $0.id)! }
 
   func now() -> Double { ProcessInfo.processInfo.systemUptime }
   var cold: [Double] = []
@@ -494,7 +496,7 @@ private func contents(_ root: URL) throws -> [String: String] {
   }
   // The least recently shown icons go first; the rest stay.
   #expect(icons.images.count == BookmarkIcons.limit)
-  #expect(icons.images["bookmark:\(requests.count - 1)"] != nil && icons.images["bookmark:0"] == nil)
+  #expect(icons.images[requests.last!.key] != nil && icons.images[requests.first!.key] == nil)
   let sorted = cold.sorted()
   print(
     "Icons cold read+decode p50 \(Int(sorted[sorted.count / 2] * 1000)) ms, p95 \(Int(sorted[sorted.count * 95 / 100] * 1000)) ms"
@@ -519,20 +521,51 @@ private func contents(_ root: URL) throws -> [String: String] {
   let slowSuite = "Flit.Test." + UUID().uuidString
   let slowDefaults = try #require(UserDefaults(suiteName: slowSuite))
   defer { slowDefaults.removePersistentDomain(forName: slowSuite) }
+  slowDefaults.set(true, forKey: Bookmarks.key)
   let slow = Bookmarks(
     defaults: slowDefaults, root: slowRoot,
     connect: { url in
       Thread.sleep(forTimeInterval: 0.4)
       return try Connection.forReading(url)
     })
-  slow.setEnabled(true)
+  slow.adopt([.init(bookmark: Bookmark(name: "docs", address: "https://docs.example.invalid/")!, terms: [], profiles: ["Default"])])
+  let request = slow.icons.request(for: slow.index.rows[0].id)!
   let late = slow.icons
   let flight = Task {
-    await late.load(.init(key: "bookmark:x", page: page("https://docs.example.invalid/"), profiles: ["Default"]))
+    await late.load(request)
   }
   try await Task.sleep(for: .milliseconds(80))
   #expect(late.pending == 1)
   slow.setEnabled(false)
   await flight.value
-  #expect(late.images.isEmpty && late.pending == 0 && late.request(for: "bookmark:x") == nil)
+  #expect(late.images.isEmpty && late.pending == 0 && late.request(for: request.key) == nil)
+}
+
+@Test @MainActor func visibleBookmarkRetriesLockedDatabase() async throws {
+  let root = try chromeRoot()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let h = try UpdateHome.make()
+  defer { h.clean() }
+  h.defaults.set(true, forKey: Bookmarks.key)
+  let opens = Opens()
+  let model = Bookmarks(defaults: h.defaults, root: root, connect: opens.connect)
+  let address = "https://retry.invalid/"
+  try write([.init(address, png: BookmarkFixture.Ink.green.png)], to: root)
+  let lock = try WriteLock(root.appending(path: "Default/Favicons").path)
+  defer { lock.release() }
+  let bookmark = try #require(Bookmark(name: "Retry", address: address))
+  model.adopt([.init(bookmark: bookmark, terms: [], profiles: ["Default"])])
+  let icons = model.icons
+  let request = try #require(icons.request(for: model.index.rows[0].id))
+  let visible = Task { await icons.watch(request) }
+  defer { visible.cancel() }
+  for _ in 0..<200 where opens.names.isEmpty || icons.pending != 0 {
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  #expect(opens.names.count == 1 && icons.image(for: request.key) == nil)
+  lock.release()
+  for _ in 0..<300 where icons.image(for: request.key) == nil {
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  #expect(color(icons.image(for: request.key)) == .green && opens.names.count == 2)
 }
