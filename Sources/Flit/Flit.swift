@@ -94,6 +94,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         if smoke {
 
+          precondition(NSApp is FlitApplication)
+          print("PASS: FlitApplication handles termination")
           precondition(NSApp.activationPolicy() == .accessory && settingsWindow == nil)
           precondition(item.button != nil && item.menu != nil)
           await state.catalog.refresh()

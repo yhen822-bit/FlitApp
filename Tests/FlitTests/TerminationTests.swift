@@ -130,3 +130,26 @@ import Testing
   let folder = try await reopened.folder(clip.id)
   #expect(FileManager.default.fileExists(atPath: folder.appending(path: "thumbnail.png").path))
 }
+
+@Test @MainActor func terminationRetryWhileWriteIsStillPending() async throws {
+  try #require(Preferences.testSuite != nil)
+  let home = try UpdateHome.make()
+  defer { home.clean() }
+  let rig = UpdateRig.make(home)
+  let clipboard = Clipboard()
+  let writes = PendingWrites()
+  let quit = Termination(timeout: .milliseconds(75))
+  var replies = [Bool]()
+  clipboard.pendingOperations = 1
+  func request() -> NSApplication.TerminateReply {
+    quit.request(clipboard: clipboard, writes: writes, updates: rig.updates) { replies.append($0) }
+  }
+  #expect(request() == .terminateLater)
+  await rig.wait { !replies.isEmpty }
+  #expect(replies == [false] && !quit.requested && clipboard.pendingOperations == 1)
+  #expect(request() == .terminateLater)
+  #expect(request() == .terminateLater)
+  clipboard.pendingOperations = 0
+  await rig.wait { replies.count == 2 }
+  #expect(replies == [false, true] && quit.requested)
+}
