@@ -86,9 +86,15 @@ struct ClipConfig: Codable, Sendable {
 
   func trimmed(_ entries: [Clip], now: Date) -> [Clip] {
     let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: now) ?? now
-    var result = Clip.sorted(entries.filter { $0.pinned || days == 0 || $0.date >= cutoff }, byUsage: false)
+    var result = entries.filter { $0.pinned || days == 0 || $0.date >= cutoff }
     var bytes = result.reduce(0) { $0 + $1.bytes }
-    while bytes > capacityMB * 1024 * 1024, let last = result.last, !last.pinned {
+    let limit = capacityMB * 1024 * 1024
+    // Eviction follows copy dates, display follows usage. Preserve stable ordering
+    // for imported zero recencies, which can tie with legacy nil values.
+    if bytes > limit || result.contains(where: { $0.recency == 0 }) {
+      result = Clip.sorted(result, byUsage: false)
+    }
+    while bytes > limit, let last = result.last, !last.pinned {
       bytes -= result.removeLast().bytes
     }
     return Clip.sorted(result)
@@ -141,12 +147,16 @@ extension Storage {
     return attachments.appending(path: id)
   }
 
+  private func storedClips() throws -> [Clip] {
+    Array(try load(Clip.self, scope: "clips").values)
+  }
+
   func history() throws -> [Clip] {
-    Clip.sorted(Array(try load(Clip.self, scope: "clips").values))
+    Clip.sorted(try storedClips())
   }
 
   func prune(_ config: ClipConfig, now: Date = .now) throws -> [Clip] {
-    let current = try history()
+    let current = try storedClips()
     let kept = config.trimmed(current, now: now)
     let valid = Set(kept.map(\.id))
     try erase(current.filter { !valid.contains($0.id) }.map(\.id))
@@ -179,8 +189,8 @@ extension Storage {
   }
 
   func insert(_ payload: ClipPayload, config: ClipConfig, now: Date = .now) throws -> [Clip] {
-    let current = try history()
-    guard !payload.containsProtectedText else { return current }
+    let current = try storedClips()
+    guard !payload.containsProtectedText else { return Clip.sorted(current) }
     let id = payload.fingerprint()
     let previous = current.first { $0.id == id }
     let bytes = try PropertyListEncoder().encode(payload)
@@ -203,7 +213,7 @@ extension Storage {
       clip.text = Strings.clipKinds[4]
     } else if clip.text.isEmpty {
       clip.text = payload.plainText()
-      guard !clip.text.contains("github_pat_") else { return current }
+      guard !clip.text.contains("github_pat_") else { return Clip.sorted(current) }
     }
     clip.bytes = bytes.count + (thumbnail?.count ?? 0)
     clip.date = now

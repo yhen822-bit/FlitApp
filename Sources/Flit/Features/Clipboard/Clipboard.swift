@@ -258,6 +258,15 @@ final class Clipboard {
     if !paused { lastCount = monitored.changeCount }
   }
 
+  // Always advance the source exclusion window, even on unchanged ticks.
+  func consumeChange(_ count: Int, excluded: Bool, secure: @autoclosure () -> Bool) -> Bool {
+    let ignore = selectionPaused || skip || excluded
+    skip = excluded
+    guard lastCount != count else { return false }
+    lastCount = count
+    return !ignore && !config.paused && !secure()
+  }
+
   private func poll() async {
     guard let store else { return }
     if nextCleanup <= Date() {
@@ -269,11 +278,8 @@ final class Clipboard {
     let board = monitored
     let count = board.changeCount
     let excluded = config.excludes(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
-    let ignore = selectionPaused || skip || excluded || IsSecureEventInputEnabled()
-    skip = excluded
-    guard lastCount != count else { return }
-    lastCount = count
-    guard !ignore, !config.paused, board !== Board.current || count != Board.ownCount,
+    guard consumeChange(count, excluded: excluded, secure: IsSecureEventInputEnabled()),
+      board !== Board.current || count != Board.ownCount,
       !terminating, epoch == captureEpoch,
       let payload = Board.snapshot(board), count == board.changeCount,
       !terminating, epoch == captureEpoch
