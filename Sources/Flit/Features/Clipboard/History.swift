@@ -100,6 +100,17 @@ struct ClipPayload: Codable, Sendable {
   var text: String
   var truncated = false
 
+  // A benign string flavor can accompany a sensitive rich representation.
+  // Scan on the storage actor before creating any attachments or previews.
+  private static let tokenPrefix = Data("github_pat_".utf8)
+  fileprivate var containsProtectedText: Bool {
+    text.contains("github_pat_") || items.contains { item in
+      ["public.html", "public.rtf"].contains { type in
+        item[type]?.range(of: Self.tokenPrefix) != nil
+      }
+    }
+  }
+
   func fingerprint() -> String {
     var hash = SHA256()
     func add(_ data: Data) {
@@ -168,8 +179,9 @@ extension Storage {
   }
 
   func insert(_ payload: ClipPayload, config: ClipConfig, now: Date = .now) throws -> [Clip] {
-    let id = payload.fingerprint()
     let current = try history()
+    guard !payload.containsProtectedText else { return current }
+    let id = payload.fingerprint()
     let previous = current.first { $0.id == id }
     let bytes = try PropertyListEncoder().encode(payload)
     var clip =
@@ -191,6 +203,7 @@ extension Storage {
       clip.text = Strings.clipKinds[4]
     } else if clip.text.isEmpty {
       clip.text = payload.plainText()
+      guard !clip.text.contains("github_pat_") else { return current }
     }
     clip.bytes = bytes.count + (thumbnail?.count ?? 0)
     clip.date = now
@@ -200,13 +213,20 @@ extension Storage {
     let keep = Set(next.map(\.id))
     guard keep.contains(id) else { throw HistoryError.full }
     let directory = try folder(id)
+    let newFolder = previous == nil && !FileManager.default.fileExists(atPath: directory.path)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    var committed = false
+    defer {
+      // Never remove a previously committed attachment on a failed duplicate.
+      if !committed && newFolder { try? FileManager.default.removeItem(at: directory) }
+    }
     try bytes.write(to: directory.appending(path: "content.plist"), options: .atomic)
     if let thumbnail {
       try thumbnail.write(to: directory.appending(path: "thumbnail.png"), options: .atomic)
     }
     let evicted = current.filter { !keep.contains($0.id) }.map(\.id)
     try save([id: clip], scope: "clips", deleting: evicted)
+    committed = true
     for old in evicted {
       let folder = try folder(old)
       if FileManager.default.fileExists(atPath: folder.path) {
