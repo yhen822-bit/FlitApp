@@ -23,6 +23,8 @@ final class PinnedShots: NSObject {
   private(set) var panels: [PinPanel] = []
   private let areas: () -> [CGRect]
   var capturing = false
+  var onCompare: ((CGImage, CGImage) -> Void)?
+  let recovery = PinRecovery()
 
   init(areas: @escaping () -> [CGRect] = { NSScreen.screens.map(\.visibleFrame) }) {
     self.areas = areas
@@ -53,6 +55,7 @@ final class PinnedShots: NSObject {
     let panel = PinPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered, defer: false)
     panel.owner = self
+    panel.originalSize = rect.size
     panel.isReleasedWhenClosed = false
     panel.isRestorable = false
     panel.isOpaque = false
@@ -72,14 +75,18 @@ final class PinnedShots: NSObject {
 
 final class PinPanel: NSPanel {
   weak var owner: PinnedShots?
+  var originalSize: CGSize = .zero
+  var pendingZoom: CGFloat = 0
+  var recoveryTask: Task<Void, Never>?
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
   override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
   override func sendEvent(_ event: NSEvent) {
-    guard owner?.capturing != true else { return }
+    guard !ignoresMouseEvents, owner?.capturing != true else { return }
     super.sendEvent(event)
   }
   override func close() {
+    restoreInteraction()
     owner?.remove(self)
     contentView = nil
     super.close()
@@ -109,6 +116,17 @@ final class PinView: NSView {
 
   override func draw(_ dirtyRect: NSRect) {
     NSGraphicsContext.current?.cgContext.draw(image, in: imageRect)
+  }
+
+  override func menu(for event: NSEvent) -> NSMenu? {
+    guard press == nil else { return nil }
+    return (window as? PinPanel)?.controls()
+  }
+
+  override func scrollWheel(with event: NSEvent) {
+    guard press == nil, event.momentumPhase.isEmpty, let panel = window as? PinPanel else { return }
+    panel.zoom(at: panel.convertPoint(toScreen: event.locationInWindow),
+      delta: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas)
   }
 
   override func mouseDown(with event: NSEvent) {
