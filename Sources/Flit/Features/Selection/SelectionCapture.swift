@@ -1,0 +1,186 @@
+import AppKit
+import Carbon.HIToolbox
+
+struct SelectionSnapshot: Sendable {
+  let text: String
+  let anchor: NSRect
+  let isEditable: Bool
+  fileprivate let id: UUID
+}
+
+struct SelectionContext: Sendable {
+  let pid: pid_t
+  let bundleID: String
+  let primaryHeight: CGFloat
+  let pointer: CGPoint
+
+  func anchor(_ bounds: CGRect?) -> CGRect {
+    guard let bounds, bounds.width > 0, bounds.height > 0,
+      bounds.maxY.isFinite, bounds.maxX.isFinite, bounds.minX.isFinite
+    else { return CGRect(origin: pointer, size: CGSize(width: 1, height: 1)) }
+    return CGRect(
+      x: bounds.minX, y: primaryHeight - bounds.maxY,
+      width: bounds.width, height: bounds.height)
+  }
+}
+
+// Confine both live AX references and synthetic identities to the AX executor.
+@AXWorker final class SelectionReading {
+  let window: CFTypeRef
+  let control: CFTypeRef
+  nonisolated let pid: pid_t
+  nonisolated let range: NSRange
+  nonisolated let text: String
+  nonisolated let bounds: CGRect?
+  nonisolated let editable: Bool
+
+  init(
+    pid: pid_t, window: CFTypeRef, control: CFTypeRef, range: NSRange, text: String,
+    bounds: CGRect?, editable: Bool
+  ) {
+    self.pid = pid
+    self.window = window
+    self.control = control
+    self.range = range
+    self.text = text
+    self.bounds = bounds
+    self.editable = editable
+  }
+
+  func matches(_ other: SelectionReading) -> Bool {
+    pid == other.pid && CFEqual(window, other.window) && CFEqual(control, other.control)
+      && range == other.range && text.utf16.elementsEqual(other.text.utf16)
+  }
+}
+
+@AXWorker protocol SelectionSource: Sendable {
+  func read(pid: pid_t, limit: Int, geometry: Bool) -> SelectionReading?
+  func write(_ text: String, to reading: SelectionReading, deadline: ContinuousClock.Instant)
+    -> Bool
+}
+
+extension SelectionSource {
+  func replace(
+    _ original: SelectionReading, with text: String, limit: Int,
+    deadline: ContinuousClock.Instant
+  ) -> Bool {
+    guard original.editable, !Task.isCancelled, ContinuousClock.now < deadline,
+      let current = read(pid: original.pid, limit: limit, geometry: false),
+      current.editable, original.matches(current), !Task.isCancelled,
+      ContinuousClock.now < deadline
+    else { return false }
+    return write(text, to: current, deadline: deadline)
+  }
+}
+
+@MainActor final class SelectionCaptureService {
+  var onInvalidated: (() -> Void)?
+  var excludedBundleIDs: Set<String> = [] { didSet { invalidate() } }
+  var maximumLength = 4096 { didSet { invalidate() } }
+  private let source: any SelectionSource
+  private let context: () -> SelectionContext?
+  private let lifetime: Duration
+  private(set) var generation = UUID()
+  private var active: (reading: SelectionReading, deadline: ContinuousClock.Instant)?
+  private var expiration: Task<Void, Never>?
+  private var writing: Task<Bool, Never>?
+  private var reading: Task<SelectionReading?, Never>?
+
+  convenience init() {
+    self.init(source: SelectionAXSource()) {
+      guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
+        let app = NSWorkspace.shared.frontmostApplication, app != .current, !app.isTerminated,
+        let bundle = app.bundleIdentifier, let primary = NSScreen.screens.first
+      else { return nil }
+      return SelectionContext(
+        pid: app.processIdentifier, bundleID: bundle,
+        primaryHeight: primary.frame.maxY, pointer: NSEvent.mouseLocation)
+    }
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self, selector: #selector(focusLost), name: NSWorkspace.didDeactivateApplicationNotification,
+      object: nil)
+  }
+
+  @objc private func focusLost() { invalidate() }
+
+  init(
+    source: any SelectionSource, lifetime: Duration = .seconds(30),
+    context: @escaping () -> SelectionContext?
+  ) {
+    self.source = source
+    self.context = context
+    self.lifetime = lifetime
+  }
+
+  func invalidate() {
+    generation = UUID()
+    expiration?.cancel()
+    reading?.cancel()
+    writing?.cancel()
+    expiration = nil
+    reading = nil
+    writing = nil
+    guard active != nil else { return }
+    active = nil
+    onInvalidated?()
+  }
+
+  private func allowed() -> SelectionContext? {
+    guard let app = context(), !app.bundleID.isEmpty, !excludedBundleIDs.contains(app.bundleID)
+    else { return nil }
+    return app
+  }
+
+  func capture() async -> SelectionSnapshot? {
+    guard !Task.isCancelled else { return nil }
+    invalidate()
+    guard let app = allowed(), maximumLength > 0 else { return nil }
+    let id = generation
+    let limit = maximumLength
+    let task = Task { @AXWorker [source] in
+      guard !Task.isCancelled else { return nil as SelectionReading? }
+      return source.read(pid: app.pid, limit: limit, geometry: true)
+    }
+    reading = task
+    let result = await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+    }
+    guard generation == id else { return nil }
+    reading = nil
+    guard !Task.isCancelled, let value = result, value.pid == app.pid,
+      let now = allowed(), now.pid == app.pid, now.bundleID == app.bundleID,
+      value.range.length > 0, value.range.length <= limit,
+      value.text.utf16.count <= limit,
+      !value.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { return nil }
+    let deadline = ContinuousClock.now.advanced(by: lifetime)
+    active = (value, deadline)
+    expiration = Task { [weak self] in
+      try? await Task.sleep(until: deadline, clock: .continuous)
+      guard !Task.isCancelled, self?.generation == id else { return }
+      self?.invalidate()
+    }
+    return SelectionSnapshot(
+      text: value.text, anchor: app.anchor(value.bounds),
+      isEditable: value.editable, id: id)
+  }
+
+  func replace(_ snapshot: SelectionSnapshot, with text: String) async -> Bool {
+    guard generation == snapshot.id, let active, writing == nil else { return false }
+    defer { if generation == snapshot.id { invalidate() } }
+    guard !Task.isCancelled, allowed()?.pid == active.reading.pid, snapshot.isEditable,
+      text.utf16.count <= maximumLength
+    else { return false }
+    let task = Task { @AXWorker [source, maximumLength] in
+      source.replace(active.reading, with: text, limit: maximumLength, deadline: active.deadline)
+    }
+    writing = task
+    return await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+    }
+  }
+}

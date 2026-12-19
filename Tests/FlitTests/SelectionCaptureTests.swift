@@ -1,0 +1,139 @@
+import AppKit
+import Testing
+
+@testable import Flit
+
+@AXWorker private final class SelectionFixture: SelectionSource {
+  private var current: SelectionReading?
+  private(set) var writes = 0
+  private(set) var reads = 0
+
+  func set(
+    pid: pid_t = 10, window: String = "w", control: String = "c", start: Int = 2,
+    text: String = "abc", editable: Bool = true
+  ) {
+    current = SelectionReading(
+      pid: pid, window: window as NSString, control: control as NSString,
+      range: NSRange(location: start, length: text.utf16.count), text: text,
+      bounds: nil, editable: editable)
+  }
+
+  func read(pid: pid_t, limit: Int, geometry: Bool) -> SelectionReading? {
+    reads += 1
+    return current
+  }
+
+  func write(_ text: String, to reading: SelectionReading, deadline: ContinuousClock.Instant)
+    -> Bool
+  {
+    writes += 1
+    return true
+  }
+}
+
+@MainActor struct SelectionCaptureTests {
+  private let app = SelectionContext(
+    pid: 10, bundleID: "test.app", primaryHeight: 900,
+    pointer: CGPoint(x: -40, y: 60))
+
+  @Test func geometry() {
+    #expect(
+      app.anchor(CGRect(x: -500, y: -200, width: 120, height: 30))
+        == CGRect(x: -500, y: 1070, width: 120, height: 30))
+    #expect(app.anchor(CGRect(x: 10, y: 920, width: 80, height: 20)).minY == -40)
+    #expect(app.anchor(nil).origin == app.pointer)
+    #expect(app.anchor(.zero).origin == app.pointer)
+  }
+
+  @Test func recheckEveryField() async throws {
+    let source = SelectionFixture()
+    let service = SelectionCaptureService(source: source) { app }
+    for change in 0...5 {
+      await source.set()
+      let original = try #require(await service.capture())
+      switch change {
+      case 0: await source.set(pid: 12)
+      case 1: await source.set(window: "other")
+      case 2: await source.set(control: "other")
+      case 3: await source.set(start: 3)
+      case 4: await source.set(text: "abd")
+      default: await source.set(editable: false)
+      }
+      #expect(await service.replace(original, with: "test") == false)
+    }
+    #expect(await source.writes == 0)
+  }
+
+  @Test func singleUse() async throws {
+    let source = SelectionFixture()
+    await source.set()
+    let service = SelectionCaptureService(source: source) { app }
+    var invalidations = 0
+    service.onInvalidated = { invalidations += 1 }
+    let old = try #require(await service.capture())
+    let new = try #require(await service.capture())
+    #expect(await service.replace(old, with: "test") == false)
+    async let first = service.replace(new, with: "test")
+    async let second = service.replace(new, with: "test")
+    let results = await [first, second]
+    #expect(results.filter { $0 }.count == 1)
+    #expect(await source.writes == 1)
+    #expect(invalidations == 2)
+  }
+
+  @Test func deniedAndExpired() async throws {
+    let source = SelectionFixture()
+    await source.set()
+    let denied = SelectionCaptureService(source: source) { nil }
+    #expect(await denied.capture() == nil)
+    let service = SelectionCaptureService(source: source, lifetime: .zero) { app }
+    service.excludedBundleIDs = ["test.app"]
+    #expect(await service.capture() == nil)
+    #expect(await source.reads == 0)
+    service.excludedBundleIDs = []
+    let stale = try #require(await service.capture())
+    #expect(await service.replace(stale, with: "test") == false)
+    service.maximumLength = 2
+    #expect(await service.capture() == nil)
+    await source.set(text: " ")
+    #expect(await service.capture() == nil)
+    #expect(await source.writes == 0)
+  }
+
+  @Test func delayedWake() async throws {
+    let source = SelectionFixture()
+    await source.set()
+    let service = SelectionCaptureService(source: source) { app }
+    var events: [SelectionTriggers.Trigger] = []
+    let triggers = SelectionTriggers(service: service) { _, reason in events.append(reason) }
+    triggers.wake(.mouse)
+    await Task.yield()
+    service.invalidate()
+    try await Task.sleep(for: .milliseconds(350))
+    #expect(await source.reads == 0)
+    triggers.wake(.mouse)
+    triggers.hotkey()
+    try await Task.sleep(for: .milliseconds(350))
+    #expect(events == [.hotkey])
+    triggers.wake(.mouse)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(await source.reads == 1)
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(events == [.hotkey, .mouse])
+    triggers.stop()
+  }
+
+  @Test func taps() {
+    for count: UInt32 in [0, 1] {
+      var taps = SelectionOptionTaps()
+      let step0 = taps.change(optionOnly: true, released: false, time: 0, keyCount: 0)
+      #expect(!step0)
+      let step1 = taps.change(optionOnly: false, released: true, time: 0.1, keyCount: 0)
+      #expect(!step1)
+      let step2 = taps.change(optionOnly: true, released: false, time: 0.2, keyCount: 0)
+      #expect(!step2)
+      let fired = taps.change(optionOnly: false, released: true, time: 0.3, keyCount: count)
+      #expect(fired == (count == 0))
+    }
+  }
+}
