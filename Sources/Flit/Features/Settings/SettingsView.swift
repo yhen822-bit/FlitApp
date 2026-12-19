@@ -26,13 +26,14 @@ final class AppState {
     links.catalog = catalog
     catalog.links = links
   }
+  let selection = SelectionHost()
   let shots = ScreenshotController()
   let clipboard = Clipboard()
   let keys = Hotkeys { CarbonRegistry.shared.replace($0, $1) }
 }
 
 enum SettingsPage: CaseIterable, Identifiable {
-  case general, updates, launcher, apps, clipboard, capture, links, windows
+  case general, updates, launcher, apps, clipboard, capture, selectionTools, links, windows
   // Keep the old update route as a deep link into General.
   static let sidebar = allCases.filter { $0 != .updates }
   var selection: Self { self == .updates ? .general : self }
@@ -44,6 +45,7 @@ enum SettingsPage: CaseIterable, Identifiable {
     case .clipboard: (Strings.clips, "clipboard.fill")
     case .links: (Strings.links, "link")
     case .launcher: (Strings.launcherSection, "magnifyingglass")
+    case .selectionTools: ("划词", "text.cursor")
     case .capture: (Strings.capture, "viewfinder")
     case .windows: (Strings.window, "macwindow")
     }
@@ -77,6 +79,10 @@ struct SettingsView: View {
           case .windows: windows
           case .launcher: launchOptions
           case .capture: captureOptions
+          case .selectionTools:
+            SelectionSettingsView(preferences: Binding(get: { state.selection.preferences },
+              set: { state.selection.preferences = $0 }), keys: state.keys,
+              actions: state.selection.catalog, links: state.selection.linkOptions)
           }
         }.scrollContentBackground(.hidden)
           .frame(maxWidth: .infinity, maxHeight: .infinity)

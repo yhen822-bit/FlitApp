@@ -45,6 +45,13 @@ extension SelectionTools {
   struct Timestamp {
     let kind: Kind
     let ms: Int64
+    var local: String {
+      let formatter = DateFormatter()
+      formatter.locale = Locale(identifier: "en_US_POSIX")
+      formatter.timeZone = .current
+      formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS XXX VV"
+      return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+    }
     var utc: String {
       let formatter = DateFormatter()
       formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -65,7 +72,8 @@ extension SelectionTools {
       options: .regularExpression) != nil else { return nil }
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.timeZone = .gmt
+    let zoneSpecified = value.dropFirst(19).contains { "Z+-".contains($0) }
+    formatter.timeZone = zoneSpecified ? .gmt : .current
     formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
     let base = value.count == 10 ? value + " 00:00:00"
       : String(value.prefix(19)).replacingOccurrences(of: "T", with: " ")

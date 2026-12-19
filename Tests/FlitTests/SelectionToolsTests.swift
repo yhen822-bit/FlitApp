@@ -13,7 +13,7 @@ struct SelectionToolsTests {
       ("https://example.invalid/abc", .url, .openURL), ("192.0.2.1", .ip, .lookupIP),
       ("2001:db8::1", .ip, .lookupIP), ("~/example file", .path, .revealPath),
       ("/tmp/example", .path, .revealPath), ("[1,2]", .json, .prettyJSON),
-      ("1700000000", .seconds, .utc), ("1700000000123", .milliseconds, .utc),
+      ("1700000000", .seconds, .localDate), ("1700000000123", .milliseconds, .localDate),
       ("2024-02-29", .date, .milliseconds), ("#fa0", .color, .rgb),
       ("RGB(12, 0, 1)", .color, .hex), ("SGVsbG8=", .base64, .base64Decode),
       ("2+3", .expression, .calculate),
@@ -39,8 +39,8 @@ struct SelectionToolsTests {
       (.rgb, "#abc", "rgb(170, 187, 204)"), (.urlEncode, "a +/", "a%20%2B%2F"),
       (.utc, "1700000000123", "2023-11-14T22:13:20.123Z"),
       (.milliseconds, "2023-11-15T06:13:20.123+08:00", "1700000000123"),
-      (.seconds, "1969-12-31 23:59:59.999", "-0.001"),
-      (.seconds, "1970-01-01", "0"), (.calculate, "-(2+3) * 4 / 2 + 1", "-9"),
+      (.seconds, "1969-12-31 23:59:59.999Z", "-0.001"),
+      (.seconds, "1970-01-01T00:00:00Z", "0"), (.calculate, "-(2+3) * 4 / 2 + 1", "-9"),
       (.calculate, "0.1 + 0.2", "0.3"), (.calculate, "8/4/2", "1"),
     ]
     for (action, input, expected) in examples {

@@ -877,3 +877,14 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - [x] 初次测试编译因 #expect 包裹可变方法失败（退出 1），改为先取值。第二次夹具缺少存储，智能排序写入触发保存失败模态框，可能短暂打断桌面，定位后终止该测试进程。改用独立临时存储并检查落盘后，单测与联合复测均退出 0。离线 swift build --disable-automatic-resolution -j 2 退出 0，swift test --disable-automatic-resolution -j 2 --no-parallel 定向 52 项通过，5.145 秒。FLIT_AWAKE_PREVIEW 与 FLIT_INSTANT_PREVIEW 指向已有测试输出目录，生成明暗合成预览。
 - [x] 独立 Swift 进程逐个调用 SystemAwakePower 创建系统和屏幕空闲断言，IOPMAssertionCopyProperties 验证存在后立即释放，持有约 1.2 / 3.0 毫秒。释放均成功且原 ID 随即不可查，进程退出 0，前后 pmset -g custom 摘要相同。
 - [ ] 未运行正式应用、全量测试、物理键鼠、真实长时间计时、系统睡眠唤醒、锁屏合盖、菜单持续跟踪及 macOS 14 验收。后续人工复核菜单状态和退出清理。未改版号、发布、安装或合入主线。
+
+## 2026-12-20 · 0.4.0（35）划词本地集成候选，事项 71
+
+- 基于 70dcb5a 独立分支，依次纳入界面 b66f65a、本机工具 c6625de、受控服务 aba26ab。已接入 AppState、AppDelegate、设置侧栏、Carbon 分发、截图、链接目录与剪贴板监视。仅开发测试，未安装、合入主线、推送或发布。删除分支交接示例，正式操作说明见 README 和 SPEC。
+- 已实现默认 ⌥D 迁移、可关闭手势与延迟、排除、排序、长短结果和可撤销的短期选区。AX 通知只在会话内订阅，目标不支持通知时仍在执行前复核。临时方向键、回车、Esc 只在显示期间注册，关键按键注册冲突时收起，防止回车误入原编辑器。兼容路径仅在静态文本明确缺失选区范围时允许手动读取，提示期间暂停历史。授权按链接名和模板摘要绑定，改动撤销。截图识别、翻译、转换不自动外发。
+- Swift 6.3.3、arm64，本地依赖缓存，GIT_ALLOW_PROTOCOL=file。初始构建退出 0。加入 AXObserver 后 Swift 前端在 SendNonSendable 阶段 signal 6，拆出独立 C 回调解决，未关闭并发检查。增量链接曾保留旧 attach 签名，重新编译调用方通过。新增 OCR 分支导致图片导出测试 switch 不完整，补齐并单测 OCR。定向 12 项退出 0，含合成截图实际 Vision、过期/并发取消、模拟外部服务与私有板。首轮 swift build -j 2、FLIT_TEST_TRASH=1 swift test -j 2 --no-parallel 均加 --disable-automatic-resolution，退出 0，Debug 268 项 108.301 秒。之后将授权候选准备移入 LinkIndex，与目录同步构建。
+- 独立签名临时应用链接 Debug 对象，使用隐藏 NSTextView、模拟 AX 来源和私有粘贴板。首次测试偏好套件名与临时应用标识重复，改用独立后缀后两次进程运行通过。七个导航键逐一在临时进程注册后立即释放，均为 noErr。仅验证注册和合成分发，未向真实应用投递按键。
+- 最终串行 Debug 268 项 104.417 秒，Release 268 项 80.610 秒。两者 swift build 及 FLIT_TEST_TRASH=1 swift test --no-parallel 均带 -j 2 --disable-automatic-resolution，Release 加 -c release，退出 0。无新增依赖。合成截图 Vision 经导出回调打开只读面板，私有板变化计数不变。兼容提示期间启用真实历史轮询但使用临时库和私有板，超过轮询间隔仍未入库。
+- FLIT_UNIVERSAL=0 scripts/build-app.sh、scripts/build-dmg.sh、严格验签、叶证书与仓库固定身份比对、hdiutil verify、SHA-256、只读挂载 diff -qr 全部通过。org.yhen.flit，0.4.0（35），arm64 自签未公证。DMG 3,663,746 字节，SHA-256 a256536dd0c76ccc2df4352810e30f3b8e1373b856a01804e4ad67f6a0cb4213。
+- 首次构建包冒烟退出 1，最后通过剪贴板条目身份及预览跟随，后续未输出具体失败断言，原因未确定。未改包、未降级检查，在最终单测退出后重新依次运行构建包和只读挂载包 --smoke-test --system-only --check-bookmarks --check-history，均退出 0 各 16 条 PASS，已推出。升级采用固定签名、随机标识的临时应用，复用 Installer.prepare、handoff 和启动观察，直接提交本地测试 DMG，不经过网络。模拟 0.4.0 早退后回滚至 0.3.0 以及正常升级至 0.4.0 均保留测试偏好，退出 0。
+- 本地证据见 build/verify40/REPORT.md、测试日志和 images 下 settings、toolbar 明暗预览。未验真实跨应用 AX、目标不支持通知的瞬时切换、硬件键鼠和输入法、真实安全输入、物理多屏、语言包切换、真实网址/访达交接、实际屏幕截取、系统玻璃合成、macOS 14 和跨机器升级。AX 复核与写入不具原子性，兼容路径不能证明剪贴板内容来源。后续按 README 在授权测试环境复核，尤其关注首次冒烟偶发失败。没有访问真实选区、剪贴板内容或历史数据，没有修改权限、下载语言包或发起外部请求。

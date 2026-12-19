@@ -62,6 +62,7 @@ private final class CapturePanel: NSPanel {
 @MainActor
 final class ScreenshotController: NSObject {
   weak var launcher: Launcher?
+  weak var selectionHost: SelectionHost?
   var exports = 0
   var blocksRestart: Bool { capturing || exports > 0 || !pins.panels.isEmpty }
   let pins: PinnedShots
@@ -104,6 +105,7 @@ final class ScreenshotController: NSObject {
 
   private func beginCapture() {
     guard !capturing else { return }
+    selectionHost?.cancel()
     capturing = true
     pins.capturing = true
     launcher?.beginCapture()
