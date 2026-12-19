@@ -778,3 +778,11 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - bash scripts/build-app.sh、codesign --verify --deep --strict、bash scripts/build-dmg.sh、shasum -a 256 -c 均退出 0。arm64，org.yhen.flit，0.2.21（28），LSUIElement 为真，最低 macOS 14，Flit Local Code Signing 本地自签。Flit-0.2.21-arm64.dmg 的 SHA-256 为 9a782e197d6a14f61377c1d6617faba6c6477a356fe4d35bfebc1c42d8901450。
 - 桌面空闲时，构建应用和只读挂载应用分别运行 --smoke-test --system-only --check-bookmarks --check-history，退出 0，各 15 条 PASS。覆盖 65 个系统应用、中文组字和首字、参数短码、合成账号书签与图标、截图焦点、历史侧图与选择、设置菜单及退出。挂载应用验签、diff -qr 一致，已推出。bash scripts/check-update.sh 退出 0，16 条 PASS，覆盖回环下载、校验拒绝、取消、重启复用、替换新版本、启动即退与延迟退出回滚、手动及自动更新。
 - 本地 build/verify 保存 exits、编译和测试日志、mounted.log、update.log、三版 .audit、rounds.log、九份 .ok 原始样本和 summary.txt。initial 下旧样本和失败日志不用于验收。未安装、改授权、推送、合并或发布。未验证物理键盘与真实输入法、全局热键争用、多屏、真实 Chrome、真实数据升级、跨机权限及 macOS 14。后续可在专用测试机用合成历史逐一切换筛选并检查同键全局绑定和真实组字。
+
+## 2026-12-19 · v0.2.21 书签冷建与临时内存复测
+
+- 16:32 匿名 HEAD + Flit-Updater 请求 GitHub releases/latest 返回 302 指向 v0.2.21。普通 GET 首次仍指向 20，另行重查为 21。REST API 匿名额度用尽返回 403。1699f0d 通过 fe43564 对齐 045ac36 的实现与差分测试，两个文件逐字节相同。
+- 独立提交 7833ca9。来源数组改为每个文件共享，取消逐条取目录名再复制数组，复用 256 个十六进制字节字符串，按文件在自动释放池内完成读取与解析。生产净减 5 行，测试增 50 行。仅包住解析时仍每轮增加约 0.64 MiB，扩大到文件读取后，后台连续 22 次冷建当前堆由首轮 22.32 到末轮 22.34 MiB，原版末轮 105.11 MiB。未改评分、同分、取消、文件校验及来源隔离。
+- M2 Pro、Swift 6.3.3、arm64 -O 合成数据，先跑 21 再候选再 19，正式轮各一次均 PASS，未检测到构建重叠。初次诊断存在编译重叠，排除计时。按 19、21、候选顺序，联合测试 1 万条书签冷建中位数 392.22、398.00、290.40 ms，累计峰值 135.8、176.6、109.6 MiB。各 7 个独立进程单次冷建峰值中位数 45.62、41.05、39.52 MiB。主要改善是临时内存。21 → 候选冷建吞吐 2.51 → 3.44 次/秒，宽查 4.20 → 4.17 ms，七前缀 29.09 → 29.28 ms。暖读均约 0.258 ms，仍慢于 19 的 0.205 ms。
+- swift build -j 4、swift test -j 4 --no-parallel --filter 定向用例（Debug、Release 各 24 项）、FLIT_SIGN_IDENTITY=- scripts/build-app.sh、codesign --verify --strict build/Flit.app 均退出 0。13,440 组差分、重复网址、三配置两文件、别名、旧 ID 及取消用例通过。2 万条压力测试 Release 冷建 608 ms，查询 P95 3.0 ms。产物为 arm64、org.yhen.flit、LSUIElement 真，本地临时签名。仅合成数据，未运行完整回归、桌面冒烟、真实 Chrome 或跨机测试，未推送、安装或发布。
+- 本地 build/verify-cold21/REPORT.md 附复测方法、样本说明和边界。后续在空闲机多轮反序验证，预解析后构建仍约 154 ms，继续优化前需进一步拆分测量。
