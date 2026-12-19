@@ -83,3 +83,63 @@ import Testing
   let complete = ClipPayload(items: preview.items, text: preview.text)
   #expect(complete.fingerprint() != preview.fingerprint())
 }
+
+@Test func legacyHistoryRecency() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try await Storage.open(at: root)
+  let now = Date()
+  let a = Clip(id: "a", date: now, text: "fixture a", kind: .text, bytes: 600000)
+  let b = Clip(id: "b", date: now, text: "fixture b", kind: .text, bytes: 600000)
+  let c = Clip(id: "c", date: now.addingTimeInterval(-86400), text: "fixture c",
+               kind: .text, bytes: 600000)
+  // Nil optional keys are omitted, as in pre-recency databases.
+  try await store.save(["a": a, "b": b, "c": c], scope: "clips")
+  #expect(try await store.history() == [a, b, c])
+  try await store.change(a.id, pin: true)
+  try await store.change(c.id, name: "renamed")
+  let promoted = try await store.promote(c)
+  #expect(promoted.map(\.id) == ["a", "c", "b"])
+  #expect(promoted[1].name == "renamed" && promoted[1].date == c.date)
+  #expect(HistoryFilter.text.rows(promoted, query: "fixture", recognize: false).map(\.id)
+    == ["a", "c", "b"])
+  let reopened = try await Storage.open(at: root)
+  #expect(try await reopened.history() == promoted)
+  var quota = ClipConfig()
+  quota.capacityMB = 1
+  #expect(quota.trimmed(Array(promoted.dropFirst()), now: now) == [b])
+  quota.days = 1
+  #expect(quota.trimmed([promoted[1]], now: now.addingTimeInterval(3600)).isEmpty)
+}
+
+@Test @MainActor func historyCopyAndCancellation() async throws {
+  try #require(Preferences.testSuite != nil && Board.current !== NSPasteboard.general)
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try await Storage.open(at: root)
+  let model = Clipboard()
+  model.store = store
+  let now = Date()
+  func value(_ text: String) -> ClipPayload {
+    ClipPayload(items: [["public.utf8-plain-text": Data(text.utf8)]], text: text)
+  }
+  for text in ["one", "two", "three"] {
+    model.entries = try await store.insert(value(text), config: ClipConfig(), now: now)
+  }
+  let original = model.entries
+  #expect(original.map(\.text) == ["three", "two", "one"])
+  let front = Frontmost()
+  await model.send(original[2], action: .copy, front: front, dismiss: { Issue.record("dismiss") },
+                   active: { false })
+  #expect(try await store.history() == original)
+  for index in [2, 1, 2] {
+    await model.send(original[index], action: .copy, front: front, dismiss: {}, active: { true })
+    #expect(Board.current.string(forType: .string) == original[index].text)
+    #expect(model.entries.first?.id == original[index].id)
+  }
+  #expect(model.entries.map(\.text) == ["one", "two", "three"])
+  let duplicate = try await store.insert(value("three"), config: ClipConfig(), now: now)
+  #expect(duplicate.map(\.text) == ["three", "one", "two"])
+  try await store.erase([original[2].id])
+  #expect(try await store.promote(original[2]).map(\.text) == ["three", "two"])
+}

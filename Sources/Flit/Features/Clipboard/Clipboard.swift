@@ -297,6 +297,12 @@ final class Clipboard {
     } catch { message = Strings.clipError }
   }
 
+  func recordUse(_ clip: Clip) async {
+    guard let store else { return }
+    do { entries = try await store.promote(clip) }
+    catch { message = Strings.clipError }
+  }
+
   func send(
     _ clip: Clip, action: ClipAction, front: Frontmost, dismiss: @escaping () -> Void,
     active: @escaping () -> Bool
@@ -314,19 +320,22 @@ final class Clipboard {
       if active() { Dialog.message(problem) }
       return
     }
-    guard active() else { return }
+    guard !Task.isCancelled, active() else { return }
     let output = action == .plain ? ClipPayload(items: [], text: clip.text) : payload
     guard let count = Board.write(output, plain: action == .plain, board: monitored) else {
       message = Strings.clipError
       return
     }
+    lastCount = count
     dismiss()
-    if action == .copy { return }
-    if monitored !== NSPasteboard.general && app?.bundleIdentifier != "org.yhen.flit.windowfixture"
+    if action == .copy ||
+      (monitored !== NSPasteboard.general && app?.bundleIdentifier != "org.yhen.flit.windowfixture")
     {
+      await recordUse(clip)
       return
     }
     guard authorized else {
+      await recordUse(clip)
       reportCopyOnly()
       return
     }
@@ -341,7 +350,7 @@ final class Clipboard {
     let stillAuthorized = permissions.refresh()
     let check = PasteCheck(expected: app.processIdentifier, change: count)
     guard
-      check.allows(
+      !Task.isCancelled, check.allows(
         front: NSWorkspace.shared.frontmostApplication?.processIdentifier,
         current: monitored.changeCount, sameWindow: focused),
       !app.isTerminated, !IsSecureEventInputEnabled()
@@ -350,6 +359,7 @@ final class Clipboard {
       return
     }
     guard stillAuthorized else {
+      await recordUse(clip)
       reportCopyOnly()
       return
     }
@@ -365,6 +375,7 @@ final class Clipboard {
     up.flags = .maskCommand
     down.postToPid(app.processIdentifier)
     up.postToPid(app.processIdentifier)
+    await recordUse(clip)
   }
 }
 

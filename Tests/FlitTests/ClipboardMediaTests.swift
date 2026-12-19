@@ -230,3 +230,39 @@ private func fixture(_ format: NSBitmapImageRep.FileType = .png) throws -> Data 
     try bytes.write(to: URL(fileURLWithPath: path).appending(path: "history-\(filter).png"))
   }
 }
+
+@Test @MainActor func mediaUseOrder() async throws {
+  try #require(Preferences.testSuite != nil && Board.current !== NSPasteboard.general)
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try await Storage.open(at: root)
+  let model = Clipboard()
+  model.store = store
+  let files = ["first", "second"].map { root.appending(path: $0) }
+  for file in files { try Data("fixture".utf8).write(to: file) }
+  let png = try fixture()
+  let picture = ClipPayload(items: [["public.png": png]], text: "")
+  for count in 1...2 {
+    let references = files.prefix(count).map { ["public.file-url": $0.dataRepresentation] }
+    model.entries = try await store.insert(ClipPayload(items: references, text: ""), config: ClipConfig())
+  }
+  model.entries = try await store.insert(picture, config: ClipConfig())
+  let initial = model.entries
+  let front = Frontmost()
+  for clip in initial.reversed() {
+    await model.send(clip, action: .paste, front: front, dismiss: {}, active: { true })
+    #expect(model.entries.first?.id == clip.id)
+    #expect(model.entries.count == 3)
+    #expect(Board.snapshot(Board.current)?.files == clip.paths)
+  }
+  #expect(Board.current.data(forType: .png) == png)
+  let before = model.entries
+  let change = Board.current.changeCount
+  try FileManager.default.removeItem(at: files[0])
+  for clip in initial.dropFirst() {
+    await model.send(clip, action: .copy, front: front, dismiss: { Issue.record("dismiss") },
+                     active: { false })
+  }
+  #expect(Board.current.changeCount == change)
+  #expect(try await store.history() == before)
+}

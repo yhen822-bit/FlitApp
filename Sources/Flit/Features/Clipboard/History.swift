@@ -19,6 +19,7 @@ enum ClipKind: String, Codable, CaseIterable, Sendable {
 struct Clip: Codable, Identifiable, Sendable, Equatable {
   let id: String
   var date: Date
+  var recency: Int?
   var text: String
   var kind: ClipKind
   var bytes: Int
@@ -56,9 +57,12 @@ struct Clip: Codable, Identifiable, Sendable, Equatable {
     return .text
   }
 
-  static func sorted(_ clips: [Clip]) -> [Clip] {
+  static func sorted(_ clips: [Clip], byUsage: Bool = true) -> [Clip] {
     clips.sorted { a, b in
       if a.pinned != b.pinned { return a.pinned }
+      if byUsage && !a.pinned && a.recency != b.recency {
+        return (a.recency ?? 0) > (b.recency ?? 0)
+      }
       return a.date == b.date ? a.id < b.id : a.date > b.date
     }
   }
@@ -82,12 +86,12 @@ struct ClipConfig: Codable, Sendable {
 
   func trimmed(_ entries: [Clip], now: Date) -> [Clip] {
     let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: now) ?? now
-    var result = Clip.sorted(entries.filter { $0.pinned || days == 0 || $0.date >= cutoff })
+    var result = Clip.sorted(entries.filter { $0.pinned || days == 0 || $0.date >= cutoff }, byUsage: false)
     var bytes = result.reduce(0) { $0 + $1.bytes }
     while bytes > capacityMB * 1024 * 1024, let last = result.last, !last.pinned {
       bytes -= result.removeLast().bytes
     }
-    return result
+    return Clip.sorted(result)
   }
 }
 
@@ -190,6 +194,7 @@ extension Storage {
     }
     clip.bytes = bytes.count + (thumbnail?.count ?? 0)
     clip.date = now
+    clip.recency = try nextRecency(current)
     clip.truncated = payload.truncated
     let next = config.trimmed(current.filter { $0.id != id } + [clip], now: now)
     let keep = Set(next.map(\.id))
@@ -209,6 +214,24 @@ extension Storage {
       }
     }
     return next
+  }
+
+  // Allocate in the storage actor so equal copy times and clock changes cannot tie.
+  private func nextRecency(_ clips: [Clip]) throws -> Int {
+    let last = clips.compactMap(\.recency).max() ?? 0
+    guard last < Int.max else { throw HistoryError.full }
+    return last + 1
+  }
+
+  func promote(_ used: Clip) throws -> [Clip] {
+    let clips = try history()
+    guard var current = clips.first(where: { $0.id == used.id }),
+      current.date == used.date, !current.pinned,
+      clips.first(where: { !$0.pinned })?.id != used.id
+    else { return clips }
+    current.recency = try nextRecency(clips)
+    try save([current.id: current], scope: "clips")
+    return try history()
   }
 
   func change(_ id: String, name: String? = nil, pin: Bool? = nil) throws {

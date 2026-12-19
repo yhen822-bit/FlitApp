@@ -240,7 +240,9 @@ extension Clipboard {
             Dialog.message(action == .copyQR ? Strings.noQR : Strings.noText)
             return
           }
-          Board.copy(text)
+          guard Board.write(ClipPayload(items: [], text: text), plain: true) != nil
+          else { throw HistoryError.removed }
+          await recordUse(clip)
         } else {
           let destination = output
           let png = try await Task.detached {
@@ -248,7 +250,11 @@ extension Clipboard {
             if let destination { try bytes.write(to: destination, options: .atomic) }
             return bytes
           }.value
-          if destination == nil { Board.write(ClipPayload(items: [["public.png": png]], text: "")) }
+          if destination == nil {
+            guard Board.write(ClipPayload(items: [["public.png": png]], text: "")) != nil
+            else { throw HistoryError.removed }
+            await recordUse(clip)
+          }
         }
       } catch { Dialog.message(Strings.clipError) }
     }
