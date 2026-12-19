@@ -15,6 +15,7 @@ struct ResultRow: Identifiable, Sendable {
   var clipImage = false
   var copiedAt: Date?
   var windowCommand: WindowCommand?
+  var awake: AwakeRequest?
   static let capture = ResultRow(
     id: "capture", title: Strings.takeShot, subtitle: "Screenshot",
     symbol: "viewfinder", group: Strings.commands, terms: [Strings.capture, "screenshot"])
@@ -334,7 +335,7 @@ struct ResultsView: View {
       {
         Text(item.subtitle).foregroundStyle(detailInk).font(.system(size: 12))
           .lineLimit(1).truncationMode(.middle)
-          .frame(maxWidth: model.history ? 100 : 190, alignment: .trailing)
+          .frame(maxWidth: model.history ? 100 : (item.awake == nil ? 190 : 360), alignment: .trailing)
           .layoutPriority(model.history ? 2 : 0)
       }
       if selected && differentiate { Image(systemName: "checkmark") }
@@ -381,7 +382,7 @@ private struct WindowGlyph: View {
 }
 
 enum LauncherFeature: String, CaseIterable {
-  case settings, links, clipboard, capture, windows
+  case settings, links, clipboard, capture, windows, awake
 
   private static let windowRows = WindowCommand.allCases.map(\.row)
   private var definition: (title: String, rows: [ResultRow]) {
@@ -391,6 +392,7 @@ enum LauncherFeature: String, CaseIterable {
     case .clipboard: (Strings.clips, [.history])
     case .capture: (Strings.capture, [.capture])
     case .windows: (Strings.window, Self.windowRows)
+    case .awake: (AwakeRequest.start, AwakeRequest.rows)
     }
   }
 

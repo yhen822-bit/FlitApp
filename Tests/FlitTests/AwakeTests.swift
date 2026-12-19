@@ -1,3 +1,4 @@
+import SwiftUI
 import AppKit
 import Testing
 @testable import Flit
@@ -102,6 +103,7 @@ struct AwakeTests {
   }
 
   @Test func menu() throws {
+    _ = NSApplication.shared
     let power = TestPower()
     let session = power.make()
     let menu = AwakeMenu(session)
@@ -114,5 +116,59 @@ struct AwakeTests {
     #expect(power.live.count == 2)
     submenu.performActionForItem(at: submenu.numberOfItems - 1)
     #expect(power.live.isEmpty)
+  }
+}
+
+extension AwakeTests {
+  @Test func commands() throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let commands = LauncherCommands(defaults: defaults)
+    #expect(AwakeRequest.match("防休眠 2h", visible: commands.visible)?.awake == .minutes(120))
+    #expect(AwakeRequest.match("防休眠 0h", visible: commands.visible)?.awake == .invalid)
+    commands.setVisible(false, for: .awake)
+    #expect(AwakeRequest.match("防休眠 2h", visible: commands.visible) == nil)
+    #expect(AwakeRequest.match("恢复休眠", visible: commands.visible) == nil)
+  }
+
+  @Test func preview() async throws {
+    guard let path = ProcessInfo.processInfo.environment["FLIT_AWAKE_PREVIEW"] else { return }
+    let power = TestPower()
+    power.time.date = Date(timeIntervalSince1970: 1797764400)
+    let session = power.make()
+    let menu = AwakeMenu(session)
+    session.select(.display)
+    session.run(.minutes(30))
+    defer { session.run(.stop) }
+    let model = Results()
+    model.rows = [try #require(AwakeRequest.match("防休眠 18:00", visible: AwakeRequest.rows, now: power.time.date))]
+    let items = try #require(menu.root.submenu).items.filter { !$0.isHidden }
+    let bounds = CGRect(x: 0, y: 0, width: 620, height: 490)
+    for dark in [false, true] {
+      let window = NSWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      defer { window.close() }
+      window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+      let view = NSHostingView(rootView: VStack(alignment: .leading, spacing: 10) {
+        Text("防休眠 18:00").font(.title2).padding(.leading)
+        ResultsView(model: model).frame(height: 156)
+        Label(menu.root.title, systemImage: "cup.and.saucer.fill").font(.headline)
+        ForEach(items.indices, id: \.self) { index in
+          let item = items[index]
+          if item.isSeparatorItem { Divider() }
+          else { Text((item.state == .on ? "✓  " : "　  ") + item.title) }
+        }
+      }.padding(22).frame(width: bounds.width, height: bounds.height)
+        .background(Color(nsColor: .windowBackgroundColor)))
+      window.contentView = view
+      view.frame = bounds
+      try await Task.sleep(for: .milliseconds(250))
+      view.layoutSubtreeIfNeeded()
+      let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: rep)
+      let data = try #require(rep.representation(using: .png, properties: [:]))
+      try data.write(to: URL(fileURLWithPath: path).appendingPathComponent(dark ? "dark.png" : "light.png"))
+    }
   }
 }

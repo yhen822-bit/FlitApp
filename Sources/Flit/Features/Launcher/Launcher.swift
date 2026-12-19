@@ -442,6 +442,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     } else if let match = state.links.match(query) {
       results.rows = [match]
       offerParameterShortcut(for: match)
+    } else if let match = AwakeRequest.match(query, visible: commands) {
+      results.rows = [match]
     } else {
       let apps = state.catalog.apps
       let links = state.links.index
@@ -595,6 +597,9 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     } else if !state.commands.isVisible(target) {
       commandsChanged()
       return
+    } else if let request = target.awake {
+      hide()
+      if let error = state.awake.run(request) { Dialog.message(error) } else { success() }
     } else if let command = WindowCommand.allCases.first(where: { $0.id == target.id }) {
       hide()
       windowActions.run(command, front: front, success: success)

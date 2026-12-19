@@ -40,14 +40,14 @@ import Testing
   let defaults = try #require(UserDefaults(suiteName: suite))
   defer { defaults.removePersistentDomain(forName: suite) }
   let features = LauncherFeature.allCases
-  let groups = [["settings"], ["create"], ["history"], ["capture"], WindowCommand.allCases.map(\.id)]
+  let groups = [["settings"], ["create"], ["history"], ["capture"], WindowCommand.allCases.map(\.id), ["awake.start", "awake.stop"]]
   #expect(features.map(\.title) == [
-    Strings.settingsTitle, Strings.linkCommands, Strings.clips, Strings.capture, Strings.window,
+    Strings.settingsTitle, Strings.linkCommands, Strings.clips, Strings.capture, Strings.window, AwakeRequest.start,
   ])
   let commands = LauncherCommands(defaults: defaults)
   var observed = commands.visible.map(\.id)
   commands.changed = { [weak commands] in observed = commands?.visible.map(\.id) ?? [] }
-  for mask in 0..<32 {
+  for mask in 0..<(1 << features.count) {
     var ids: [String] = []
     for (index, feature) in features.enumerated() {
       let enabled = mask & (1 << index) != 0
