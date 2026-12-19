@@ -418,6 +418,11 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     let query = input.trimmingCharacters(in: .whitespacesAndNewlines)
     cancelSearch()
     let token = request
+    if let answer = results.rows.first(where: { $0.instantInput != nil }),
+      answer.instantInput != input || !results.mainSearch
+    {
+      results.rows = []
+    }
     if id == nil {
       keyboardID = nil
       results.selection.index = 0
@@ -439,16 +444,17 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       results.rows = query.isEmpty ? menu : Fuzzy.search(menu, query: query)
     } else if query.isEmpty {
       results.rows = compact ? [] : state.catalog.favorites + commands
-    } else if let match = state.links.match(query) {
+    } else if !query.hasPrefix("="), let match = state.links.match(query) {
       results.rows = [match]
       offerParameterShortcut(for: match)
     } else {
       let apps = state.catalog.apps
       let links = state.links.index
       let work = Task.detached(priority: .userInitiated) {
-        Fuzzy.search(
+        let rows = Fuzzy.search(
           sections: [candidates, links.rows, commands], query: query, ranking: ranking,
           prescored: bookmarks.matches(query))
+        return InstantResults.merge(rows, input: input)
       }
       searchTask = work
       Task {
@@ -547,7 +553,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     guard renaming == nil, parameters == nil, results.current != nil, !results.actionMode else {
       return
     }
-    guard searchTask == nil else { return }
+    guard searchTask == nil, results.current?.instantInput == nil else { return }
     actionTarget = results.current
     results.targetTitle = actionTarget?.title ?? Strings.actions
     previousQuery = search.stringValue
@@ -583,6 +589,15 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
     results.selection.index = index
     let row = results.rows[index]
+    if let input = row.instantInput {
+      guard acceptsReturn(for: input), !resigned else { return }
+      if Board.write(ClipPayload(items: [], text: row.title), plain: true) != nil {
+        hide()
+      } else {
+        NSSound.beep()
+      }
+      return
+    }
     let target = results.actionMode ? actionTarget ?? row : row
     let success = results.history ? {} : state.catalog.success(
       target.id, query: results.actionMode ? previousQuery : search.stringValue)
@@ -1611,6 +1626,11 @@ extension Launcher {
 extension Launcher {
   /// Renders the panel on a solid background. Documentation previews and checks only.
   func renderPreview(dark: Bool) async throws -> NSBitmapImageRep {
+    if anchor.isEmpty {
+      // Offscreen fixtures have no presentation screen.
+      anchor = CGRect(x: 0, y: 0, width: 1440, height: 900)
+      layout()
+    }
     let appearance = panel.appearance
     panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
     applyDisplayOptions(reduceMotion: true, reduceTransparency: true, opening: false)

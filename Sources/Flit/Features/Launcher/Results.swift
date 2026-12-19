@@ -6,6 +6,7 @@ struct ResultRow: Identifiable, Sendable {
   var subtitle: String
   let symbol: String
   let group: String
+  var instantInput: String?
   var terms: [String] = []
   var iconPath: String?
   var sortIndex: Int?
@@ -227,6 +228,7 @@ struct ResultsView: View {
     if model.renaming { return Strings.save }
     if model.actionMode || model.enteringParameter { return Strings.run }
     if model.history { return Strings.paste }
+    if model.current?.instantInput != nil { return Strings.copyAnswer }
     if model.parameterShortcut != nil { return Strings.enterArguments }
     return model.current?.windowCommand == nil ? Strings.openItem : Strings.run
   }
@@ -253,7 +255,9 @@ struct ResultsView: View {
           }
         }.buttonStyle(.plain)
       } else if model.current != nil {
-        if !model.actionMode && !model.enteringParameter && !model.renaming {
+        if !model.actionMode && !model.enteringParameter && !model.renaming,
+          model.current?.instantInput == nil
+        {
           Button {
             model.actions?()
           } label: {
@@ -320,8 +324,13 @@ struct ResultsView: View {
     let selected = model.selection.index == index
     return HStack(spacing: 12) {
       icon(item).frame(width: 34)
-      Text(item.title).font(.system(size: 15, weight: selected ? .semibold : .medium))
-        .lineLimit(model.history ? 2 : 1).layoutPriority(1)
+      if item.instantInput != nil {
+        Text(item.title).font(.system(size: 21, weight: .semibold)).monospacedDigit()
+          .lineLimit(1).minimumScaleFactor(0.65).layoutPriority(1).help(item.title)
+      } else {
+        Text(item.title).font(.system(size: 15, weight: selected ? .semibold : .medium))
+          .lineLimit(model.history ? 2 : 1).layoutPriority(1)
+      }
       Spacer(minLength: 4)
       if let alias = item.alias, !alias.isEmpty { KeyCap(alias).help(alias) }
       if let date = item.copiedAt {
