@@ -128,6 +128,12 @@ extension AwakeTests {
     let commands = LauncherCommands(defaults: defaults)
     #expect(AwakeRequest.match("防休眠 2h", visible: commands.visible)?.awake == .minutes(120))
     #expect(AwakeRequest.match("防休眠 0h", visible: commands.visible)?.awake == .invalid)
+    let invalid = try #require(AwakeRequest.match("防休眠 24:00", visible: commands.visible))
+    #expect(invalid.awake == .invalid)
+    #expect(invalid.subtitle.contains("00:00–23:59"))
+    // Reserve space for the icon, title, padding and selection mark in a 420 pt row.
+    let width = (invalid.subtitle as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width
+    #expect(width <= 220)
     commands.setVisible(false, for: .awake)
     #expect(AwakeRequest.match("防休眠 2h", visible: commands.visible) == nil)
     #expect(AwakeRequest.match("恢复休眠", visible: commands.visible) == nil)

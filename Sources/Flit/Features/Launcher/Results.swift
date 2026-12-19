@@ -325,32 +325,55 @@ struct ResultsView: View {
     }
   }
 
+  private func instantAnswer(_ item: ResultRow) -> some View {
+    func labeled(_ size: CGFloat) -> some View {
+      HStack(spacing: 8) {
+        Text(verbatim: item.title).font(.system(size: size, weight: .semibold))
+        Spacer(minLength: 0)
+        Text(verbatim: item.subtitle).font(.system(size: 12)).foregroundStyle(detailInk)
+      }
+    }
+
+    // Drop the visual caption before sacrificing digits. Keep both in help and VoiceOver.
+    return ViewThatFits(in: .horizontal) {
+      labeled(21)
+      labeled(15)
+      Text(verbatim: item.title).font(.system(size: 16, weight: .semibold))
+        .minimumScaleFactor(0.75)
+    }
+    .lineLimit(1).monospacedDigit()
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .help(Text(verbatim: item.title + "\n" + item.subtitle))
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(verbatim: item.subtitle))
+    .accessibilityValue(Text(verbatim: item.title))
+  }
+
   private func row(_ item: ResultRow, index: Int) -> some View {
     let selected = model.selection.index == index
     return HStack(spacing: 12) {
       icon(item).frame(width: 34)
       if item.instantInput != nil {
-        Text(item.title).font(.system(size: 21, weight: .semibold)).monospacedDigit()
-          .lineLimit(1).minimumScaleFactor(0.65).layoutPriority(1).help(item.title)
+        instantAnswer(item)
       } else {
         Text(item.title).font(.system(size: 15, weight: selected ? .semibold : .medium))
           .lineLimit(model.history ? 2 : 1).layoutPriority(1)
-      }
-      Spacer(minLength: 4)
-      if let alias = item.alias, !alias.isEmpty { KeyCap(alias).help(alias) }
-      if let date = item.copiedAt {
-        Text(date, style: .time).font(.caption).foregroundStyle(detailInk).lineLimit(1)
-          .layoutPriority(2)
-      }
-      if model.actionMode && model.history && !item.subtitle.isEmpty {
-        KeyCap(item.subtitle)
-      } else if !model.actionMode && !item.subtitle.isEmpty
-        && (!item.id.hasPrefix("app:") || selected || hovering == index)
-      {
-        Text(item.subtitle).foregroundStyle(detailInk).font(.system(size: 12))
-          .lineLimit(1).truncationMode(.middle)
-          .frame(maxWidth: model.history ? 100 : (item.awake == nil ? 190 : 360), alignment: .trailing)
-          .layoutPriority(model.history ? 2 : 0)
+        Spacer(minLength: 4)
+        if let alias = item.alias, !alias.isEmpty { KeyCap(alias).help(alias) }
+        if let date = item.copiedAt {
+          Text(date, style: .time).font(.caption).foregroundStyle(detailInk).lineLimit(1)
+            .layoutPriority(2)
+        }
+        if model.actionMode && model.history && !item.subtitle.isEmpty {
+          KeyCap(item.subtitle)
+        } else if !model.actionMode && !item.subtitle.isEmpty
+          && (!item.id.hasPrefix("app:") || selected || hovering == index)
+        {
+          Text(item.subtitle).foregroundStyle(detailInk).font(.system(size: 12))
+            .lineLimit(1).truncationMode(.middle)
+            .frame(maxWidth: model.history ? 100 : (item.awake == nil ? 190 : 360), alignment: .trailing)
+            .layoutPriority(model.history ? 2 : 0)
+        }
       }
       if selected && differentiate { Image(systemName: "checkmark") }
     }.padding(.horizontal, 12).frame(height: model.rowHeight - 2)

@@ -364,13 +364,42 @@ import Testing
   #expect(throws: HistoryError.self) { try Media.decode(Data(), maxSize: 640) }
 }
 
-@Test @MainActor func historyPreviewTimeSurvivesLongTitles() throws {
+@MainActor private func compactResultsBitmap(_ results: Results) throws -> Data {
   _ = NSApplication.shared
   let frame = CGRect(x: 0, y: 0, width: 420, height: 240)
   let panel = SelectionUIPanel(
     contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
     backing: .buffered, defer: false)
   defer { panel.contentView = nil }
+  let host = NSHostingView(rootView: ResultsView(model: results).environment(\.timeZone, .gmt))
+  host.sizingOptions = []
+  host.frame = frame
+  panel.contentView = host
+  panel.displayIfNeeded()
+  host.layoutSubtreeIfNeeded()
+  let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: frame))
+  host.cacheDisplay(in: frame, to: bitmap)
+  #expect(!panel.isVisible && !panel.isKeyWindow)
+  return try #require(bitmap.representation(using: .png, properties: [:]))
+}
+
+@Test @MainActor func instantLastDigitFitsCompactRow() throws {
+  func render(_ digit: String) throws -> Data {
+    let results = Results()
+    let value = "0." + String(repeating: "3", count: 37) + digit
+    results.rows = [ResultRow(
+      id: "instant", title: value, subtitle: Strings.calculation, symbol: "equal",
+      group: Strings.instantResult, instantInput: "fixture")]
+    return try compactResultsBitmap(results)
+  }
+
+  // A truncated value renders the same pixels for two distinct final digits.
+  let first = try render("1")
+  let second = try render("8")
+  #expect(first != second)
+}
+
+@Test @MainActor func historyPreviewTimeSurvivesLongTitles() throws {
   func render(_ minutes: Int) throws -> Data {
     let clip = Clip(
       id: "example", date: Date(timeIntervalSince1970: 1_700_000_000 + Double(minutes * 60)),
@@ -378,16 +407,7 @@ import Testing
     let results = Results()
     results.history = true
     results.rows = HistoryFilter.all.rows([clip], query: "", recognize: false)
-    let host = NSHostingView(rootView: ResultsView(model: results).environment(\.timeZone, .gmt))
-    host.sizingOptions = []
-    host.frame = frame
-    panel.contentView = host
-    panel.displayIfNeeded()
-    host.layoutSubtreeIfNeeded()
-    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: frame))
-    host.cacheDisplay(in: frame, to: bitmap)
-    #expect(!panel.isVisible && !panel.isKeyWindow)
-    return try #require(bitmap.representation(using: .png, properties: [:]))
+    return try compactResultsBitmap(results)
   }
 
   // Only the minutes change. A squeezed-out time leaves identical rows.
