@@ -8,6 +8,7 @@ final class SelectionServicesWeb {
     let name: String
     let host: String
     private let digest: Data
+    var id: String { "link." + digest.base64EncodedString() + "." + name }
 
     // Only present this candidate in settings. Approval requires a separate user action.
     init?(_ item: Quicklink) {

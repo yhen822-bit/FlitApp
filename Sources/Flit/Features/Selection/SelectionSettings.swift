@@ -2,7 +2,7 @@ import SwiftUI
 
 struct SelectionPreferences: Codable, Equatable, Sendable {
   static let shortcutName = "selection.toolbar"
-  var enabled = false
+  var enabled = true
   var mouseSelection = false
   var doubleOption = false
   var delayMilliseconds = 300
@@ -51,7 +51,8 @@ struct SelectionSettingsView: View {
     Form {
       Section("划词工具栏", symbol: "text.cursor") {
         Toggle("启用划词工具栏", isOn: $preferences.enabled)
-        ShortcutRow(keys: keys, name: SelectionPreferences.shortcutName, title: "显示工具栏", initial: nil)
+        Text("需要辅助功能权限。面板打开时用方向键选择、回车执行、Esc 关闭。").font(.caption).foregroundStyle(.secondary)
+        ShortcutRow(keys: keys, name: SelectionPreferences.shortcutName, title: "显示工具栏", initial: .selection)
         Toggle("鼠标划选后显示", isOn: $preferences.mouseSelection)
         Stepper("显示延迟  \(preferences.delayMilliseconds) 毫秒",
                 value: $preferences.delayMilliseconds, in: 0...1500, step: 50)
@@ -90,7 +91,9 @@ struct SelectionSettingsView: View {
       }
       Section("兼容与隐私", symbol: "hand.raised") {
         Toggle("启用兼容模式", isOn: $preferences.compatibilityMode)
+        Text("仅在主动唤醒且能确认是只读静态文本时，提示自行复制。点按读取后仅在本机处理。").font(.caption)
         Toggle("允许联网操作", isOn: $preferences.networkEnabled)
+        Text("打开网址或 IP 会交给默认浏览器，可能留下记录。快捷链接还需逐项授权。").font(.caption)
         if !links.isEmpty {
           Text("仅在手动执行时，允许以下快捷链接使用选中文字。").foregroundStyle(.secondary)
           ForEach(links) { link in

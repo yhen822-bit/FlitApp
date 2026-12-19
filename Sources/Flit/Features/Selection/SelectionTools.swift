@@ -22,7 +22,7 @@ enum SelectionTools {
   }
 
   enum Action: String, CaseIterable, Identifiable, Sendable {
-    case openURL, lookupIP, revealPath, qr, calculate, hex, rgb, utc, seconds, milliseconds
+    case openURL, lookupIP, revealPath, qr, calculate, hex, rgb, localDate, utc, seconds, milliseconds
     case uppercase, lowercase, capitalize, removeSpaces, removeBlankLines, fullWidth, halfWidth
     case camel, snake, kebab, prettyJSON, compactJSON
     case urlEncode, urlDecode, base64Encode, base64Decode, unicodeEncode, unicodeDecode
@@ -31,12 +31,13 @@ enum SelectionTools {
     var title: String {
       switch self {
       case .openURL: "打开网址"
-      case .lookupIP: "查看 IP 地址"
+      case .lookupIP: "用浏览器打开 IP 地址"
       case .revealPath: "在访达中显示"
       case .qr: "生成二维码"
       case .calculate: "计算"
       case .hex: "转为 HEX"
       case .rgb: "转为 RGB"
+      case .localDate: "转为本地日期（" + TimeZone.current.identifier + "）"
       case .utc: "转为日期（UTC）"
       case .seconds: "转为 Unix 秒"
       case .milliseconds: "转为 Unix 毫秒"
@@ -125,8 +126,8 @@ enum SelectionTools {
       if let stamp = timestamp(value) {
         switch stamp.kind {
         case .date: return result(.date, [.milliseconds, .seconds], String(stamp.ms))
-        case .seconds: return result(.seconds, [.utc, .milliseconds], stamp.utc)
-        default: return result(.milliseconds, [.utc, .seconds], stamp.utc)
+        case .seconds: return result(.seconds, [.localDate, .milliseconds], stamp.local)
+        default: return result(.milliseconds, [.localDate, .seconds], stamp.local)
         }
       }
       if let answer = try? SelectionToolsMath.evaluate(value) {

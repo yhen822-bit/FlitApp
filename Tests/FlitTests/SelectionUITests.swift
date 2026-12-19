@@ -13,7 +13,7 @@ private let fixtures = [
 @Suite struct SelectionUITests {
   @Test func preferences() throws {
     var p = SelectionPreferences()
-    #expect(!p.enabled && !p.mouseSelection && !p.doubleOption)
+    #expect(p.enabled && !p.mouseSelection && !p.doubleOption)
     #expect(!p.networkEnabled && !p.compatibilityMode && p.allowedLinks.isEmpty)
     #expect(p.delayMilliseconds == 300)
     p.order = ["gone", "translate", "translate"]

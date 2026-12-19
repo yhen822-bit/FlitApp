@@ -113,6 +113,23 @@ private func fixtureLink(_ template: String) -> Quicklink {
   let data = try #require(bitmap.representation(using: .png, properties: [:]))
   let result = try await SelectionServicesLocal.recognize(png: data)
   #expect(result.text.uppercased().contains("HELLO"))
+  try #require(Preferences.testSuite != nil)
+  _ = NSApplication.shared
+  let app = AppState()
+  app.selection.attach(app)
+  let count = Board.current.changeCount
+  let frame = CGRect(x: 0, y: 0, width: 960, height: 540)
+  app.selection.ocr("previous", anchor: frame)
+  let panel = app.shots.prepare(try ShotImage(#require(bitmap.cgImage)), frame: frame, editing: true)
+  defer { app.shots.finish(); app.selection.cancel() }
+  #expect(!app.selection.visible)
+  let view = try #require(panel.contentView as? SelectionView)
+  view.export(.recognize)
+  for _ in 0..<200 where !app.selection.visible { try await Task.sleep(for: .milliseconds(25)) }
+  #expect(!app.shots.capturing && app.selection.visible)
+  #expect(app.selection.toolbar.state?.text?.uppercased().contains("HELLO") == true)
+  #expect(app.selection.toolbar.state?.controls.contains(.replace) == false)
+  #expect(Board.current.changeCount == count && app.clipboard.entries.isEmpty)
 }
 
 @Test func selectionServicesOCRFailureAndCancellation() async throws {

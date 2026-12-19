@@ -6,6 +6,7 @@ struct Shortcut: Codable, Equatable, Sendable {
   let modifiers: UInt32
   let label: String
 
+  static let selection = Shortcut(code: UInt32(kVK_ANSI_D), modifiers: UInt32(optionKey), label: "D")
   static let history = Shortcut(
     code: UInt32(kVK_ANSI_V), modifiers: UInt32(optionKey | shiftKey), label: "V")
   static let launcher = Shortcut(
@@ -144,8 +145,32 @@ final class Hotkeys {
     }
   }
 
+  func installSelectionDefault() {
+    let name = SelectionPreferences.shortcutName
+    guard !preferences.read("selectionShortcutInstalled", fallback: false) else { return }
+    if let data = preferences.defaults.data(forKey: "shortcuts"),
+      (try? JSONDecoder().decode([String: Shortcut].self, from: data)) == nil { return }
+    var next = values
+    if next[name] == nil && !next.values.contains(.selection) { next[name] = .selection }
+    do {
+      try preferences.write(next, key: "shortcuts")
+      values = next
+      try preferences.write(true, key: "selectionShortcutInstalled")
+    } catch { lastFailure = (name, Strings.failed) }
+  }
+
+  private var selectionEnabled = true
+
+  func setSelectionEnabled(_ enabled: Bool) {
+    guard enabled != selectionEnabled else { return }
+    selectionEnabled = enabled
+    let id = SelectionPreferences.shortcutName
+    if replace(id, enabled ? values[id] : nil) { unavailable.remove(id) }
+    else { unavailable.insert(id) }
+  }
+
   func start() {
-    for (id, shortcut) in values {
+    for (id, shortcut) in values where selectionEnabled || id != SelectionPreferences.shortcutName {
       if !replace(id, shortcut) { unavailable.insert(id) }
     }
   }
@@ -157,8 +182,9 @@ final class Hotkeys {
       if unavailable.contains(id), replace(id, shortcut) { unavailable.remove(id) }
       return
     }
+    let suppressed = id == SelectionPreferences.shortcutName && !selectionEnabled
     guard !values.contains(where: { $0.key != id && $0.value == shortcut }),
-      replace(id, shortcut)
+      suppressed || replace(id, shortcut)
     else {
       lastFailure = (id, Strings.conflict)
       return
@@ -170,7 +196,7 @@ final class Hotkeys {
       values = updated
       unavailable.remove(id)
     } catch {
-      if !replace(id, values[id]) {
+      if !suppressed && !replace(id, values[id]) {
         _ = replace(id, nil)
         unavailable.insert(id)
       } else {

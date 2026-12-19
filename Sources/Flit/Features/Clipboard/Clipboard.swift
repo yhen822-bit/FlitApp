@@ -238,6 +238,13 @@ final class Clipboard {
     } catch { message = Strings.clipError }
   }
 
+  private var selectionPaused = false
+  func pauseForSelection(_ paused: Bool) {
+    guard selectionPaused != paused else { return }
+    selectionPaused = paused
+    if !paused { lastCount = monitored.changeCount }
+  }
+
   private func poll() async {
     guard let store else { return }
     if nextCleanup <= Date() {
@@ -247,7 +254,7 @@ final class Clipboard {
     let board = monitored
     let count = board.changeCount
     let excluded = config.excludes(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
-    let ignore = skip || excluded || IsSecureEventInputEnabled()
+    let ignore = selectionPaused || skip || excluded || IsSecureEventInputEnabled()
     skip = excluded
     guard lastCount != count else { return }
     lastCount = count

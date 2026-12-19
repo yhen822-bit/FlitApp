@@ -29,7 +29,10 @@ struct SelectionOptionTaps {
 }
 
 @MainActor final class SelectionTriggers {
-  static let hotkeyID = "selection"
+  var compatibility = false
+  var delayMilliseconds = 300
+  var canWake: () -> Bool = { true }
+  var willWake: () -> Void = {}
   enum Trigger: Sendable { case hotkey, mouse, doubleOption }
 
   private let service: SelectionCaptureService
@@ -120,14 +123,17 @@ struct SelectionOptionTaps {
 
   func wake(_ trigger: Trigger) {
     cancel()
+    guard canWake() else { return }
+    willWake()
+    let delay = min(1500, max(0, delayMilliseconds))
     let generation = service.generation
     pending = Task { [weak self, service] in
       if trigger == .mouse {
-        do { try await Task.sleep(for: .milliseconds(300)) } catch { return }
+        do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
       }
-      guard !Task.isCancelled, service.generation == generation, self != nil else { return }
-      let snapshot = await service.capture()
-      guard !Task.isCancelled else { return }
+      guard !Task.isCancelled, service.generation == generation, self?.canWake() == true else { return }
+      let snapshot = await service.capture(allowManualCopy: trigger != .mouse && self?.compatibility == true)
+      guard !Task.isCancelled, self?.canWake() == true else { return }
       self?.deliver(snapshot, trigger)
     }
   }

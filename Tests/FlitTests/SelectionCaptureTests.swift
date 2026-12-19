@@ -3,19 +3,19 @@ import Testing
 
 @testable import Flit
 
-@AXWorker private final class SelectionFixture: SelectionSource {
+@AXWorker final class SelectionFixture: SelectionSource {
   private var current: SelectionReading?
   private(set) var writes = 0
   private(set) var reads = 0
 
   func set(
     pid: pid_t = 10, window: String = "w", control: String = "c", start: Int = 2,
-    text: String = "abc", editable: Bool = true
+    text: String = "abc", editable: Bool = true, unsupported: Bool = false
   ) {
     current = SelectionReading(
       pid: pid, window: window as NSString, control: control as NSString,
       range: NSRange(location: start, length: text.utf16.count), text: text,
-      bounds: nil, editable: editable)
+      bounds: nil, editable: editable, unsupported: unsupported)
   }
 
   func read(pid: pid_t, limit: Int, geometry: Bool) -> SelectionReading? {

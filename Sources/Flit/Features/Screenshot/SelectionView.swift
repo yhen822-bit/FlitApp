@@ -306,7 +306,7 @@ final class SelectionView: NSView {
       state.scrollSizeValid = (try? ScrollTarget.local(selection, size: bounds.size)) != nil
     }
     let size = CGSize(
-      width: min(scrolling ? 288 : 588, bounds.width - 16), height: state.tool == .text || state.palette ? 84 : 48)
+      width: min(scrolling ? 288 : 619, bounds.width - 16), height: state.tool == .text || state.palette ? 84 : 48)
     toolbar?.frame = ShotLayout.toolbar(size, selection: selection, bounds: bounds)
     needsDisplay = true
   }
@@ -447,7 +447,7 @@ final class SelectionView: NSView {
       window?.makeKey()
     }
   }
-  enum Destination: Sendable { case copy, save(URL), pin }
+  enum Destination: Sendable { case copy, save(URL), pin, recognize }
 
   func export(_ destination: Destination = .copy) {
     guard !scrolling, exportID == nil, resize == nil, controller != nil, !selection.isEmpty else { return }
@@ -469,13 +469,22 @@ final class SelectionView: NSView {
           let frame = window.convertToScreen(convert(selection, to: nil))
           controller.completeExport()
           controller.pins.show(output, at: frame)
-        case .copy, .save:
+        case .copy, .save, .recognize:
           let data = try await Task.detached(priority: .userInitiated) { [image] in
             let data = try image.png(marks, selection: rect)
             if case .save(let url) = destination { try data.write(to: url, options: .atomic) }
             return data
           }.value
           guard exportID == id, controller != nil else { return }
+          if case .recognize = destination {
+            let output = try await SelectionServicesLocal.recognize(png: data)
+            guard exportID == id, let controller, let window else { return }
+            let frame = window.convertToScreen(convert(selection, to: nil))
+            let host = controller.selectionHost
+            controller.completeExport()
+            host?.ocr(output.text, anchor: frame)
+            return
+          }
           if case .copy = destination { try ScreenshotController.copy(data) }
           controller?.completeExport()
         }
@@ -483,7 +492,7 @@ final class SelectionView: NSView {
         guard exportID == id, controller != nil else { return }
         exportID = nil
         controller?.setHidden(true)
-        Dialog.message(Strings.shotFailed)
+        Dialog.message((error as? SelectionServicesError)?.localizedDescription ?? Strings.shotFailed)
         guard controller != nil else { return }
         controller?.setHidden(false)
         window?.makeKey()
@@ -563,6 +572,9 @@ private struct ShotToolbar: View {
         state.history.undone.isEmpty)
       if state.view?.editing != true {
         icon("viewfinder", Strings.selectAgain) { state.view?.reset() }
+      }
+      if state.view?.controller?.selectionHost?.preferences.enabled == true {
+        icon("text.viewfinder", "识别文字并打开划词工具栏") { state.view?.export(.recognize) }
       }
       icon("pin", Strings.pinShot) { state.view?.export(.pin) }
       icon("square.and.arrow.down", Strings.save) { state.view?.save() }

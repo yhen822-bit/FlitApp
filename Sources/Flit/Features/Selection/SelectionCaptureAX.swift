@@ -61,8 +61,19 @@ struct SelectionAXSource: SelectionSource {
 
   func read(pid: pid_t, limit: Int, geometry: Bool) -> SelectionReading? {
     var range = CFRange()
-    guard let (window, control) = focused(pid),
-      let raw = attribute(control, kAXSelectedTextRangeAttribute),
+    guard let (window, control) = focused(pid) else { return nil }
+    var selected: CFTypeRef?
+    let status = AXUIElementCopyAttributeValue(
+      control, kAXSelectedTextRangeAttribute as CFString, &selected)
+    if status == .attributeUnsupported,
+      attribute(control, kAXRoleAttribute) as? String == kAXStaticTextRole,
+      !IsSecureEventInputEnabled()
+    {
+      return SelectionReading(
+        pid: pid, window: window, control: control, range: NSRange(),
+        text: "", bounds: nil, editable: false, unsupported: true)
+    }
+    guard status == .success, let raw = selected,
       CFGetTypeID(raw) == AXValueGetTypeID(),
       AXValueGetValue(raw as! AXValue, .cfRange, &range),
       range.location >= 0, range.length > 0, range.length <= limit,
@@ -106,4 +117,66 @@ struct SelectionAXSource: SelectionSource {
       reading.control as! AXUIElement,
       kAXSelectedTextAttribute as CFString, text as CFString) == .success
   }
+}
+
+// Subscribe only while a snapshot exists. AX sends metadata, never a stream of selected text.
+@AXWorker enum SelectionFocus {
+  private struct Watch {
+    let observer: AXObserver
+    let invalidate: @MainActor @Sendable () -> Void
+  }
+  private static var watches: [UUID: Watch] = [:]
+
+  static func start(
+    _ id: UUID, reading: SelectionReading,
+    invalidate: @escaping @MainActor @Sendable () -> Void
+  ) {
+    guard !Task.isCancelled, CFGetTypeID(reading.control) == AXUIElementGetTypeID() else { return }
+    guard let observer = create(reading.pid), !Task.isCancelled else { return }
+    register(observer, reading)
+    guard !Task.isCancelled else { return }
+    watches[id] = Watch(observer: observer, invalidate: invalidate)
+    CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+  }
+
+  private nonisolated static func create(_ pid: pid_t) -> AXObserver? {
+    var observer: AXObserver?
+    guard AXObserverCreate(pid, selectionFocusChanged, &observer) == .success else { return nil }
+    return observer
+  }
+
+  nonisolated static func notify(_ observer: AXObserver) {
+    let key = ObjectIdentifier(observer)
+    Task { @AXWorker in
+      if let watch = watches.values.first(where: { ObjectIdentifier($0.observer) == key }) {
+        await watch.invalidate()
+      }
+    }
+
+  }
+
+  private static func register(_ observer: AXObserver, _ reading: SelectionReading) {
+    let app = AXUIElementCreateApplication(reading.pid)
+    AXUIElementSetMessagingTimeout(app, 0.15)
+    for name in [kAXFocusedWindowChangedNotification, kAXFocusedUIElementChangedNotification] {
+      AXObserverAddNotification(observer, app, name as CFString, nil)
+    }
+    let control = reading.control as! AXUIElement
+    for name in [kAXSelectedTextChangedNotification, kAXUIElementDestroyedNotification] {
+      AXObserverAddNotification(observer, control, name as CFString, nil)
+    }
+  }
+
+  static func stop(_ id: UUID) {
+    guard let old = watches.removeValue(forKey: id) else { return }
+    CFRunLoopRemoveSource(
+      CFRunLoopGetMain(), AXObserverGetRunLoopSource(old.observer), .commonModes)
+  }
+}
+
+private func selectionFocusChanged(
+  _ observer: AXObserver, _ element: AXUIElement,
+  _ notification: CFString, _ context: UnsafeMutableRawPointer?
+) {
+  SelectionFocus.notify(observer)
 }

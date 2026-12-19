@@ -7,7 +7,7 @@ struct SelectionUIButton: Identifiable, Equatable, Sendable {
 }
 
 enum SelectionUIResult: Equatable, Sendable {
-  case idle, loading, error(String), value(String, canReplace: Bool)
+  case idle, loading, image(Data), error(String), value(String, canReplace: Bool)
 }
 
 enum SelectionUICommand: Equatable, Sendable {
@@ -15,6 +15,7 @@ enum SelectionUICommand: Equatable, Sendable {
 }
 
 struct SelectionUIState {
+  var swatch: SelectionTools.Color?
   var actions: [SelectionUIButton]
   var result: SelectionUIResult = .idle
   var menu = false
@@ -31,6 +32,7 @@ struct SelectionUIState {
 
   var controls: [SelectionUICommand] {
     var items: [SelectionUICommand] = []
+    if case .image = result { items += [.expand, .copy] }
     if text != nil { items.append(.expand) }
     if case .value(_, let replace) = result {
       items.append(.copy)
@@ -42,6 +44,7 @@ struct SelectionUIState {
   var inlineWidth: CGFloat {
     switch result {
     case .idle: 0
+    case .image: 0
     case .loading: min(86, available.width * 0.4)
     default: min(166, available.width * 0.40)
     }

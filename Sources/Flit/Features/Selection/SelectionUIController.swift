@@ -1,5 +1,5 @@
-import SwiftUI
 import Carbon.HIToolbox
+import SwiftUI
 
 final class SelectionUIPanel: NSPanel {
   override var canBecomeKey: Bool { false }
@@ -12,12 +12,15 @@ private final class SelectionUIHost: NSHostingView<SelectionUIBar> {
 
 @MainActor
 final class SelectionToolbarController {
-  private let panel = SelectionUIPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                       backing: .buffered, defer: true)
+  private let panel = SelectionUIPanel(
+    contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+    backing: .buffered, defer: true)
   private var monitors: [Any] = []
   private var anchor = CGRect.zero
   private var visible = CGRect.zero
-  private var state: SelectionUIState?
+  var request: SelectionServicesTranslation? { didSet { render() } }
+  var receive: @MainActor (UUID, Result<String, SelectionServicesError>) -> Void = { _, _ in }
+  private(set) var state: SelectionUIState?
   private var callback: ((SelectionUICommand) -> Void)?
   private(set) var session: UUID?
   var onDismiss: (() -> Void)?
@@ -40,27 +43,45 @@ final class SelectionToolbarController {
 
   // Anchor and visible frame use AppKit global screen coordinates in points.
   @discardableResult
-  func show(anchor: CGRect, visibleFrame: CGRect, actions: [SelectionUIButton],
-            result: SelectionUIResult = .idle, perform: @escaping (SelectionUICommand) -> Void) -> UUID? {
+  func show(
+    anchor: CGRect, visibleFrame: CGRect, actions: [SelectionUIButton],
+    swatch: SelectionTools.Color? = nil, result: SelectionUIResult = .idle,
+    perform: @escaping (SelectionUICommand) -> Void
+  ) -> UUID? {
     dismiss()
     guard visibleFrame.width >= 80, visibleFrame.height >= 36,
-          !actions.isEmpty || result != .idle else { return nil }
+      !actions.isEmpty || result != .idle
+    else { return nil }
     self.anchor = anchor
     visible = visibleFrame
     callback = perform
     session = UUID()
-    state = SelectionUIState(actions: actions, result: result, available: visibleFrame.size)
+    state = SelectionUIState(
+      swatch: swatch, actions: actions, result: result, available: visibleFrame.size)
+    expandLongResult()
     render()
-    panel.orderFrontRegardless()
-    monitorClicks()
+    if Preferences.testSuite == nil {
+      panel.orderFrontRegardless()
+      monitorClicks()
+    }
     return session
   }
 
   func update(_ result: SelectionUIResult, session token: UUID) {
     guard token == session, let state else { return }
-    if result == .idle && state.actions.isEmpty { dismiss(); return }
-    self.state = SelectionUIState(actions: state.actions, result: result, available: visible.size)
+    if result == .idle && state.actions.isEmpty {
+      dismiss()
+      return
+    }
+    self.state = SelectionUIState(
+      swatch: state.swatch, actions: state.actions, result: result, available: visible.size)
+    expandLongResult()
     render()
+  }
+
+  private func expandLongResult() {
+    if case .image = state?.result { state?.expanded = true }
+    if let text = state?.text, text.contains("\n") || text.count > 24 { state?.expanded = true }
   }
 
   func dismiss() {
@@ -71,6 +92,7 @@ final class SelectionToolbarController {
     panel.orderOut(nil)
     panel.contentView = nil
     state = nil
+    request = nil
     callback = nil
     onDismiss?()
   }
@@ -79,7 +101,9 @@ final class SelectionToolbarController {
   func handleKey(_ code: UInt16) -> Bool {
     guard var state else { return false }
     switch Int(code) {
-    case kVK_Escape: dismiss(); return true
+    case kVK_Escape:
+      dismiss()
+      return true
     case kVK_LeftArrow, kVK_UpArrow: state.step(-1)
     case kVK_RightArrow, kVK_DownArrow: state.step(1)
     case kVK_Return, kVK_ANSI_KeypadEnter:
@@ -119,7 +143,9 @@ final class SelectionToolbarController {
 
   private func render() {
     guard let state else { return }
-    let view = SelectionUIBar(state: state) { [weak self] in self?.perform($0) }
+    let view = SelectionUIBar(state: state, request: request, receive: receive) { [weak self] in
+      self?.perform($0)
+    }
     if let host = panel.contentView as? SelectionUIHost {
       host.rootView = view
     } else {
@@ -132,12 +158,22 @@ final class SelectionToolbarController {
 
   private func monitorClicks() {
     let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-    if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
-      if let self, event.window !== self.panel { self.dismiss() }
-      return event
-    }) { monitors.append(local) }
-    if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
-      self?.dismiss()
-    }) { monitors.append(global) }
+    if let local = NSEvent.addLocalMonitorForEvents(
+      matching: mask,
+      handler: { [weak self] event in
+        if let self, event.window !== self.panel { self.dismiss() }
+        return event
+      })
+    {
+      monitors.append(local)
+    }
+    if let global = NSEvent.addGlobalMonitorForEvents(
+      matching: mask,
+      handler: { [weak self] _ in
+        self?.dismiss()
+      })
+    {
+      monitors.append(global)
+    }
   }
 }

@@ -27,8 +27,9 @@ extension SelectionTools {
     case .calculate: return .text(try SelectionToolsMath.evaluate(value))
     case .hex, .rgb:
       if let color = parseColor(value) { return .text(action == .hex ? color.hex : color.rgb) }
-    case .utc, .seconds, .milliseconds:
+    case .localDate, .utc, .seconds, .milliseconds:
       guard let stamp = timestamp(value) else { throw Failure.invalid }
+      if action == .localDate { return .text(stamp.local) }
       if action == .utc { return .text(stamp.utc) }
       if action == .milliseconds { return .text(String(stamp.ms)) }
       return .text(NSDecimalNumber(decimal: Decimal(stamp.ms) / 1000).stringValue)

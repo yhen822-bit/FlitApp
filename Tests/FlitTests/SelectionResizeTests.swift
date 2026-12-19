@@ -225,6 +225,7 @@ extension ScreenshotBoardTests {
       try #require(!scene.controller.capturing && scene.controller.exports == 0)
       let output: CGImage
       switch destination {
+      case .recognize: Issue.record("Expected an image export"); return
       case .copy:
         let data = try #require(board.data(forType: .png))
         output = try #require(NSBitmapImageRep(data: data)?.cgImage)
