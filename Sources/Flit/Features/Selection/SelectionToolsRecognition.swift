@@ -1,0 +1,86 @@
+import Darwin
+import Foundation
+
+extension SelectionTools {
+  static func webURL(_ value: String) -> URL? {
+    guard value.utf8.count <= 4096,
+      let url = URL(string: value, encodingInvalidCharacters: false),
+      ["https", "http"].contains(url.scheme?.lowercased() ?? ""),
+      let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+      (0...65535).contains(url.port ?? 0) else { return nil }
+    return url
+  }
+
+  static func isIP(_ value: String) -> Bool {
+    guard value.utf8.count <= 45, !value.utf8.contains(0) else { return false }
+    var address = in6_addr()
+    return inet_pton(AF_INET, value, &address) == 1 || inet_pton(AF_INET6, value, &address) == 1
+  }
+
+  static func isPath(_ value: String) -> Bool {
+    value.utf8.count <= 4096 && (value.hasPrefix("/") || value.hasPrefix("~/"))
+      && !value.hasPrefix("//") && value.rangeOfCharacter(from: .controlCharacters) == nil
+  }
+
+  static func parseColor(_ value: String) -> Color? {
+    guard value.utf8.count <= 64 else { return nil }
+    if value.hasPrefix("#") {
+      let digits = value.dropFirst()
+      guard [3, 6].contains(digits.count), digits.allSatisfy({ $0.isASCII && $0.isHexDigit })
+      else { return nil }
+      let expanded = digits.count == 3 ? digits.map { "\($0)\($0)" }.joined() : String(digits)
+      guard let n = Int(expanded, radix: 16) else { return nil }
+      return Color(red: UInt8(n >> 16), green: UInt8(n >> 8 & 255), blue: UInt8(n & 255))
+    }
+    guard value.lowercased().hasPrefix("rgb("), value.hasSuffix(")") else { return nil }
+    let parts = value.dropFirst(4).dropLast().split(separator: ",", omittingEmptySubsequences: false)
+    let bytes = parts.compactMap { part -> UInt8? in
+      let s = part.trimmingCharacters(in: .whitespaces)
+      return s.allSatisfy { $0.isASCII && $0.isNumber } ? UInt8(s) : nil
+    }
+    guard parts.count == 3, bytes.count == 3 else { return nil }
+    return Color(red: bytes[0], green: bytes[1], blue: bytes[2])
+  }
+
+  struct Timestamp {
+    let kind: Kind
+    let ms: Int64
+    var utc: String {
+      let formatter = DateFormatter()
+      formatter.locale = Locale(identifier: "en_US_POSIX")
+      formatter.timeZone = .gmt
+      formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
+      return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+    }
+  }
+
+  static func timestamp(_ value: String) -> Timestamp? {
+    guard value.utf8.count <= 32 else { return nil }
+    let digits = value.hasPrefix("-") ? value.dropFirst() : value[...]
+    if let n = Int64(value), digits.allSatisfy({ $0.isASCII && $0.isNumber }) {
+      if digits.count == 10 || value == "0" { return Timestamp(kind: .seconds, ms: n * 1000) }
+      if digits.count == 13 { return Timestamp(kind: .milliseconds, ms: n) }
+    }
+    guard value.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,3})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])?)?$"#,
+      options: .regularExpression) != nil else { return nil }
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.timeZone = .gmt
+    formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
+    let base = value.count == 10 ? value + " 00:00:00"
+      : String(value.prefix(19)).replacingOccurrences(of: "T", with: " ")
+    guard let date = formatter.date(from: base), formatter.string(from: date) == base else { return nil }
+    var suffix = value.dropFirst(19)
+    var fractional = 0
+    if suffix.first == "." {
+      let fraction = suffix.dropFirst().prefix(while: \.isNumber)
+      fractional = Int((String(fraction) + "00").prefix(3)) ?? 0
+      suffix = suffix.dropFirst(fraction.count + 1)
+    }
+    var offset = 0
+    if suffix.count == 6, let hours = Int(suffix.dropFirst().prefix(2)), let minutes = Int(suffix.suffix(2)) {
+      offset = (hours * 60 + minutes) * (suffix.first == "-" ? -60 : 60)
+    }
+    return Timestamp(kind: .date, ms: (Int64(date.timeIntervalSince1970.rounded()) - Int64(offset)) * 1000 + Int64(fractional))
+  }
+}
