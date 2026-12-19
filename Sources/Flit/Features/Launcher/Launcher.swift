@@ -289,7 +289,13 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     restoreKey = false
   }
 
-  func windowDidBecomeKey(_ notification: Notification) { refreshSide() }
+  private var resigned = false
+
+  func windowDidBecomeKey(_ notification: Notification) {
+    resigned = false
+    refreshSide()
+  }
+
   func windowDidChangeScreen(_ notification: Notification) { refreshSide() }
 
   private func refreshSide() {
@@ -303,6 +309,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   func windowDidResignKey(_ notification: Notification) {
+    resigned = true
     pendingEnter = nil
     side.clear()
     guard !panel.captureActive else { return }
@@ -657,7 +664,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       let target = results.actionMode ? actionTarget : results.current
       if copy, target?.id.hasPrefix(BookmarkIndex.prefix) == true {
         guard visible, acceptsReturn(for: search.stringValue, allowActions: true) else { return false }
-        if searchTask != nil {
+        if event.isARepeat || resigned || searchTask != nil {
           pendingEnter = nil
           return true
         }

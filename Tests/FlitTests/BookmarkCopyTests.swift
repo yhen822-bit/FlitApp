@@ -107,3 +107,65 @@ import Testing
   #expect(search.opened.addresses.first?.0.absoluteString == "https://docs.example.invalid/guide")
   #expect(board.changeCount == count)
 }
+
+@Test(arguments: [true, false]) @MainActor func bookmarkCopyRepeatAndResignedPanel(repeatKey: Bool) async throws {
+  let search = try BookmarkSearch()
+  defer { search.clean() }
+  try await search.enable()
+  try search.showWithoutTakingFocus()
+  search.replace("zeta api")
+  try await search.settle { search.results.current?.title == "Zeta API" }
+  let panel = try #require(search.launcher.search.window)
+  let board = Board.current
+  try #require(board !== NSPasteboard.general)
+  let count = board.changeCount
+  let repeated = try #require(NSEvent.keyEvent(
+    with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+    windowNumber: panel.windowNumber, context: nil, characters: "\r",
+    charactersIgnoringModifiers: "\r", isARepeat: true, keyCode: UInt16(kVK_Return)))
+  if repeatKey {
+    _ = search.launcher.handle(repeated)
+  } else {
+    search.launcher.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+    _ = search.key(kVK_Return, flags: .command)
+  }
+  #expect(search.launcher.visible)
+  #expect(board.changeCount == count && search.opened.addresses.isEmpty)
+}
+
+@Test @MainActor func bookmarkCopyRefreshAndKeypad() async throws {
+  let search = try BookmarkSearch()
+  defer { search.clean() }
+  try await search.enable()
+  try search.showWithoutTakingFocus()
+  let board = Board.current
+  try #require(board !== NSPasteboard.general)
+  let count = board.changeCount
+  search.replace("zeta api")
+  let mirror = BookmarkFixture.entry("Zeta API", "https://mirror.example.invalid/")
+  search.bookmarks.adopt([mirror])
+  try #require(search.key(kVK_Return, flags: .command))
+  try await search.settle { search.results.current?.subtitle == "mirror.example.invalid" }
+  #expect(board.changeCount == count && search.opened.addresses.isEmpty)
+  try #require(search.key(kVK_ANSI_KeypadEnter, flags: [.numericPad, .command]))
+  #expect(search.opened.addresses.map { $0.0 } == [mirror.bookmark.url])
+  #expect(board.changeCount == count && !search.launcher.visible)
+}
+
+@Test @MainActor func bookmarkCopyDoesNotOverrideLinkParameters() async throws {
+  let search = try BookmarkSearch()
+  defer { search.clean() }
+  try await search.enable()
+  try search.showWithoutTakingFocus()
+  let board = Board.current
+  try #require(board !== NSPasteboard.general)
+  let count = board.changeCount
+  var item = search.state.links.items[0]
+  item.link = #"https://example.invalid/?q={argument name="term"}"#
+  search.state.links.items = [item]
+  search.replace("zw")
+  try #require(search.key(kVK_Return, flags: .command))
+  #expect(search.results.enteringParameter && search.launcher.visible)
+  #expect(search.key(kVK_Escape) && search.editor.string == "zw")
+  #expect(search.opened.addresses.isEmpty && board.changeCount == count)
+}

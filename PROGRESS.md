@@ -800,3 +800,12 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 基线 e190498。主搜索选中书签或该书签的动作菜单内，主键盘 ⌘↵ 通过 Bookmarks.perform 执行原拷贝链接动作，沿用 Board.copy 和原收起顺序。动作菜单复用键帽。历史 ⌘↵ 仅拷贝、组字、参数录入、附加修饰键及非书签结果仍走原路径。尚未确认书签选中时不把提前按键转为打开书签或复制旧行。合并目录更新与动作退出逻辑。生产代码 +60/-64，净减 4 行。
 - swift build -j 2 退出 0。swift test -j 2 --no-parallel 与 -c release 定向过滤 bookmarkCopy、bookmarkRowsOpenInBrowser、bookmarkReturnRejectsStaleResults、historyFilterShortcuts、quicklinkPending、quicklinkReturn、quicklinkSpace、launcherStaleRowActivation、launcherCommandFiltering，各 21/21 通过（2.085、4.661 秒），均退出 0。覆盖焦点、组字、取消、删除、切换目标、菜单、修改键和延后执行。scripts/build-app.sh（临时签名、arm64、单任务）及 codesign --verify --strict 退出 0。
 - FLIT_COPY_TIMING=1 swift test -c release --no-parallel --filter bookmarkCopyRoutes。首次包含在上述 Release 套件，第二次加 --skip-build 单独跑，退出 0。两轮各预热两次再各 40 次。候选内从已选中虚构书签到处理返回，原菜单 ⌘K ↓ ↓ ↵ 四键变为 ⌘↵ 一键，核对私有粘贴板完整 URL、ownCount、面板关闭及浏览器零调用。合计各 0/80 失败。P50 6.768→3.451 ms，P95 8.969→10.082 ms，第二轮直达尾延迟较高，未证实稳定两倍。合成发送不含真人间隔或绘制等待。未运行打包应用和桌面全套。真实键盘、用户绑定、实际组字、焦点回原应用、macOS 14 待验。未安装、合入、推送或发布。
+
+## 2026-12-19 · 0.2.23（30）书签快捷拷贝本地候选
+
+- 基线 v0.2.22（e190498）。5d0b6c5 在两个隔离合成用例中误写私有板，自动重复键和失焦通知到延时隐藏之间的按键均可复现，首次定向退出 1。现已拦截重复，在窗口重新获得焦点前不接受书签快捷拷贝。分开复现后定向复测退出 0。新增覆盖刷新、⌘小键盘 Enter 和参数链接，保持普通回车、动作菜单、组字和历史语义。
+- 初测与修复后各用同一套 Swift 6.3.3 arm64 -O 夹具，按六种顺序交替跑旧菜单、候选菜单、候选直达。每条路径每轮预热 12 次、计 240 次，全部正确写入私有粘贴板并关闭面板，无误开。两起点同时计到同步处理返回，面板透明，合成输入 zeta，首行与次行等量。已选中后 4 键变 1 键。依次为以上三路径 P50/P95，单位 ms。
+- 初测选中起 7.162/11.729、7.711/12.084、7.983/11.633；模拟唤起起 16.511/21.206、16.838/20.824、17.234/20.950。修复后选中起 7.335/12.844、7.292/11.953、7.173/12.380；模拟唤起起 16.723/22.117、16.517/20.574、16.675/22.106。分段和换序时尾部有波动，未见相对旧菜单稳定退化，亦未证实真人耗时减半。模拟不含 Carbon 分派、前台窗口捕获、屏幕绘制完成和人手间隔。
+- 统一 audit.py 排除空行、注释、探针，生产 10,611→10,612（Launcher +1）。Sources 物理行 +68/-65。swift build -j 4、FLIT_TEST_TRASH=1 swift test -j 4 --no-parallel 及 -c release 均退出 0，Debug、Release 各 220/220（94.155、73.840 秒）。
+- scripts/build-app.sh 和 scripts/build-dmg.sh 退出 0，项目固定证书签名、未公证、arm64、最低 macOS 14、org.yhen.flit、LSUIElement 真。DMG 2,733,575 字节，SHA-256 为 94a1a976878634c8fc1bc8bd10a5a45c47df62a3702104382a41928b1f384558。额外校验脚本初次因步骤变量覆盖镜像名而读错路径，退出 1，修正局部变量后同一镜像 hdiutil verify、shasum -a 256 -c 均退出 0。构建及只读挂载应用严格验签通过，证书与项目配置一致，diff -qr 退出 0，两包 --smoke-test --system-only --check-bookmarks --check-history 各 15 条 PASS，退出 0，镜像已推出。
+- bash scripts/check-update.sh 退出 0，16 条 PASS。独立应用标识和回环服务覆盖限流、取消、签名、校验、重启恢复、坏包与观察期失败回滚、手动和自动升级及偏好保留。未验真实跨版本用户资料、物理键盘、真实输入法、跨机器、系统回焦及 macOS 14。未安装、合入主线、推送或发布。日志、差异和复测脚本见本地 build/verify23/REPORT.md 与 build/Flit-0.2.23-evidence.zip。
