@@ -1365,6 +1365,20 @@ extension Launcher {
     guard !visible, side.displayed == nil, board.data(forType: .png) == samples.last
     else { throw HistoryError.removed }
     print("PASS: side preview, hover delay, keyboard priority, focus, Command-Y and Return target")
+    showHistory()
+    results.filterChanged?(.image)
+    for _ in 0..<100 where side.displayed != first { try await Task.sleep(for: .milliseconds(10)) }
+    guard selectedClip()?.id == first, side.displayed == first else { throw HistoryError.removed }
+    side.hover(second, inside: true, at: point)
+    try await Task.sleep(for: .milliseconds(255))
+    try send(kVK_DownArrow)
+    try send(kVK_UpArrow)
+    board.clearContents()
+    try send(kVK_Return)
+    try await Task.sleep(for: .milliseconds(300))
+    guard !visible, side.displayed == nil, board.data(forType: .png) == samples.last
+    else { throw HistoryError.removed }
+    print("PASS: immediate keyboard paste after hovering uses the keyboard selection")
   }
 
   func checkHistorySelection(_ board: NSPasteboard) async throws {

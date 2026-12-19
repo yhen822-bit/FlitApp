@@ -26,6 +26,7 @@ final class SidePreview {
     return nil
   }
 
+  private static let coalescingDelay = Duration.milliseconds(30)
   private let window: NSPanel
   private let image = NSImageView()
   private let decoder = PreviewDecoder()
@@ -96,14 +97,15 @@ final class SidePreview {
       delay?.cancel()
       hovered = id
       delay = Task {
-        try? await Task.sleep(for: .milliseconds(250))
+        // Keep the current image until the hover and coalescing periods both expire.
+        try? await Task.sleep(for: .milliseconds(250) + Self.coalescingDelay)
         guard !Task.isCancelled else { return }
         show(id, coalesce: false)
       }
     } else if hovered == id {
       delay?.cancel()
       hovered = nil
-      show(selected)
+      if requested != selected { show(selected) }
     }
   }
 
@@ -126,7 +128,7 @@ final class SidePreview {
     image.image = nil
     guard let id, let store else { return }
     loading = Task {
-      if coalesce { try? await Task.sleep(for: .milliseconds(30)) }
+      if coalesce { try? await Task.sleep(for: Self.coalescingDelay) }
       let cg = try? await decoder.load(id, from: store)
       guard !Task.isCancelled else { return }
       guard let cg else { requested = nil; return }

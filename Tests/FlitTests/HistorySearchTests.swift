@@ -150,6 +150,20 @@ private final class HiddenHistoryPanel: NSPanel {
   try await Task.sleep(for: .milliseconds(260))
   #expect(side.displayed == second && panel.presented.allSatisfy { $0.width == 120 })
 
+  // Crossing the dwell threshold must not discard the selected image during coalescing.
+  let retained = try #require(view.image)
+  panel.presented.removeAll()
+  let entered = ContinuousClock.now
+  side.hover(first, inside: true, at: point)
+  try await Task.sleep(for: .milliseconds(255))
+  if entered.duration(to: .now) < .milliseconds(280) {
+    side.hover(first, inside: false, at: point)
+    #expect(view.image === retained && panel.presented.isEmpty)
+  } else {
+    select(second)
+    try await wait(second)
+  }
+
   // A settled hover is temporary. Leaving restores the keyboard target.
   let start = ContinuousClock.now
   side.hover(first, inside: true, at: point)
