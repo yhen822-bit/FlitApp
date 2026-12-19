@@ -363,3 +363,35 @@ import Testing
   #expect(small.width == 640 && small.height == 160)
   #expect(throws: HistoryError.self) { try Media.decode(Data(), maxSize: 640) }
 }
+
+@Test @MainActor func historyPreviewTimeSurvivesLongTitles() throws {
+  _ = NSApplication.shared
+  let frame = CGRect(x: 0, y: 0, width: 420, height: 240)
+  let panel = SelectionUIPanel(
+    contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+    backing: .buffered, defer: false)
+  defer { panel.contentView = nil }
+  func render(_ minutes: Int) throws -> Data {
+    let clip = Clip(
+      id: "example", date: Date(timeIntervalSince1970: 1_700_000_000 + Double(minutes * 60)),
+      text: String(repeating: "Long history title 示例内容 ", count: 12), kind: .text, bytes: 512)
+    let results = Results()
+    results.history = true
+    results.rows = HistoryFilter.all.rows([clip], query: "", recognize: false)
+    let host = NSHostingView(rootView: ResultsView(model: results).environment(\.timeZone, .gmt))
+    host.sizingOptions = []
+    host.frame = frame
+    panel.contentView = host
+    panel.displayIfNeeded()
+    host.layoutSubtreeIfNeeded()
+    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: frame))
+    host.cacheDisplay(in: frame, to: bitmap)
+    #expect(!panel.isVisible && !panel.isKeyWindow)
+    return try #require(bitmap.representation(using: .png, properties: [:]))
+  }
+
+  // Only the minutes change. A squeezed-out time leaves identical rows.
+  let first = try render(0)
+  let later = try render(35)
+  #expect(first != later)
+}

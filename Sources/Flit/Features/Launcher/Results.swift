@@ -241,7 +241,9 @@ struct ResultsView: View {
       if model.history && !model.actionMode && !model.renaming {
         KeyCap("⌘F")
         Text(model.filter.title)
-        if let message = model.message { Text(message).foregroundStyle(.orange).lineLimit(1) }
+        if let message = model.message {
+          Text(message).foregroundStyle(.primary).fontWeight(.semibold).lineLimit(1).help(message)
+        }
       } else {
         if model.current != nil {
           Text("\(model.selection.index + 1) / \(model.rows.count)").monospacedDigit().lineLimit(1)
@@ -338,6 +340,7 @@ struct ResultsView: View {
       if let alias = item.alias, !alias.isEmpty { KeyCap(alias).help(alias) }
       if let date = item.copiedAt {
         Text(date, style: .time).font(.caption).foregroundStyle(detailInk).lineLimit(1)
+          .layoutPriority(2)
       }
       if model.actionMode && model.history && !item.subtitle.isEmpty {
         KeyCap(item.subtitle)
