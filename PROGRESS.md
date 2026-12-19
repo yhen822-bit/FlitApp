@@ -794,3 +794,9 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 联合书签冷建后累计峰值中位数按 19、21、本版为 144.5、160.2、105.6 MiB。每版每场景 7 个独立进程，单配置冷建峰值 45.62、41.05、39.52 MiB，双配置 58.06、59.06、54.14 MiB。联合峰值包含先前应用扫描、预热及重复冷建，不代表单份索引常驻用量。
 - swift build -j 4、swift test -j 4 --no-parallel、swift test -c release -j 4 --no-parallel、Release 定向差分重跑均退出 0。两配置各 214 项（93.130、73.213 秒），定向 4 项，含 13,440 组差分及重复地址、多配置、多语言、旧 ID、取消检查。scripts/build-app.sh、scripts/build-dmg.sh、hdiutil verify、shasum -a 256 -c、严格验签、只读挂载与 diff -qr 通过。arm64，org.yhen.flit，0.2.22（29），最低 14.0，LSUIElement 真。正式本地自签未公证，叶证书与校验过的公开 0.2.21 DMG 内应用逐字节一致。Flit-0.2.22-arm64.dmg 为 2,733,495 字节，SHA-256 d9de964c8333d245f2993c1b32dee5addfd8abb779edafa23216c8072eaf5b95。
 - 构建应用与只读挂载应用 --smoke-test --system-only --check-bookmarks --check-history 各 15 条 PASS，已推出镜像。bash scripts/check-update.sh 退出 0，16 条 PASS，含签名、校验失败、取消、重启复用、观察期回滚和偏好保留。均使用隔离测试。未合并、推送、打标签、发布、安装或调整权限。完整数据、波动、原始日志与复测方法在本地 build/verify22/REPORT.md。未验真实资料升级、跨机、物理键盘、真实组字、多屏、长期功耗、并发吞吐和 macOS 14，后续在专用机复测。
+
+## 2026-12-19 · 书签 ⌘↵ 拷贝网址（本地开发）
+
+- 基线 e190498。主搜索选中书签或该书签的动作菜单内，主键盘 ⌘↵ 通过 Bookmarks.perform 执行原拷贝链接动作，沿用 Board.copy 和原收起顺序。动作菜单复用键帽。历史 ⌘↵ 仅拷贝、组字、参数录入、附加修饰键及非书签结果仍走原路径。尚未确认书签选中时不把提前按键转为打开书签或复制旧行。合并目录更新与动作退出逻辑。生产代码 +60/-64，净减 4 行。
+- swift build -j 2 退出 0。swift test -j 2 --no-parallel 与 -c release 定向过滤 bookmarkCopy、bookmarkRowsOpenInBrowser、bookmarkReturnRejectsStaleResults、historyFilterShortcuts、quicklinkPending、quicklinkReturn、quicklinkSpace、launcherStaleRowActivation、launcherCommandFiltering，各 21/21 通过（2.085、4.661 秒），均退出 0。覆盖焦点、组字、取消、删除、切换目标、菜单、修改键和延后执行。scripts/build-app.sh（临时签名、arm64、单任务）及 codesign --verify --strict 退出 0。
+- FLIT_COPY_TIMING=1 swift test -c release --no-parallel --filter bookmarkCopyRoutes。首次包含在上述 Release 套件，第二次加 --skip-build 单独跑，退出 0。两轮各预热两次再各 40 次。候选内从已选中虚构书签到处理返回，原菜单 ⌘K ↓ ↓ ↵ 四键变为 ⌘↵ 一键，核对私有粘贴板完整 URL、ownCount、面板关闭及浏览器零调用。合计各 0/80 失败。P50 6.768→3.451 ms，P95 8.969→10.082 ms，第二轮直达尾延迟较高，未证实稳定两倍。合成发送不含真人间隔或绘制等待。未运行打包应用和桌面全套。真实键盘、用户绑定、实际组字、焦点回原应用、macOS 14 待验。未安装、合入、推送或发布。

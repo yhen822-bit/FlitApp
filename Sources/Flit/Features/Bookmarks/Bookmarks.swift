@@ -12,7 +12,7 @@ enum BookmarkAction: Int, CaseIterable {
     ]
     return ResultRow(
       id: String(rawValue), title: titles[rawValue], subtitle: String(describing: self),
-      symbol: symbols[rawValue], group: Strings.actions)
+      symbol: symbols[rawValue], group: Strings.actions, alias: self == .copyURL ? "⌘↵" : nil)
   }
 }
 
@@ -238,7 +238,7 @@ final class Bookmarks {
     }
   }
 
-  func open(_ bookmark: Bookmark, inChrome: Bool) {
+  private func open(_ bookmark: Bookmark, inChrome: Bool) {
     // Checked again here so that no other scheme can leave Flit through a stale row.
     guard let url = Bookmark.address(bookmark.url.absoluteString) else {
       Dialog.message(Strings.openLinkFailed)
@@ -266,7 +266,7 @@ final class Bookmarks {
     switch action {
     case .copyName: Board.copy(bookmark.title)
     case .copyURL: Board.copy(bookmark.url.absoluteString)
-    case .open, .browser: break
+    case .open, .browser: open(bookmark, inChrome: action == .open)
     }
   }
 }

@@ -141,7 +141,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     state.commands.changed = { [weak self] in self?.commandsChanged() }
     state.catalog.changed = { [weak self] in self?.catalogChanged() }
     state.links.changed = { [weak self] in self?.catalogChanged() }
-    state.bookmarks.changed = { [weak self] in self?.bookmarksChanged() }
+    state.bookmarks.changed = { [weak self] in self?.catalogChanged(bookmarksOnly: true) }
     state.clipboard.changed = { [weak self] in
       guard let self, self.visible, self.results.history, !self.results.actionMode,
         self.renaming == nil
@@ -238,7 +238,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
   private var searchTask: Task<[ResultRow], Never>?
   private var request = 0
-  private var pendingEnter = false
+  private enum PendingReturn { case primary, nonBookmark }
+  private var pendingEnter: PendingReturn?
   private var refreshAfterSearch = false
   private var expectedTarget: SearchTarget?
   private var actionTarget: ResultRow?
@@ -249,7 +250,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     request += 1
     searchTask?.cancel()
     searchTask = nil
-    pendingEnter = false
+    pendingEnter = nil
     refreshAfterSearch = false
     expectedTarget = nil
   }
@@ -278,7 +279,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     side.clear()
     panel.captureActive = true
     restoreKey = panel.isKeyWindow
-    pendingEnter = false
+    pendingEnter = nil
   }
 
   func endCapture() {
@@ -302,7 +303,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   func windowDidResignKey(_ notification: Notification) {
-    pendingEnter = false
+    pendingEnter = nil
     side.clear()
     guard !panel.captureActive else { return }
     let token = generation
@@ -348,60 +349,40 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
   }
 
-  private func bookmarksChanged() {
+  private func catalogChanged(bookmarksOnly: Bool = false) {
     guard visible, !results.history, !state.shots.capturing else { return }
     if let session = parameters {
       if !isCurrent(session) { restoreQuery(after: session) }
       return
     }
-    if results.actionMode {
+    if bookmarksOnly && results.actionMode {
       // The menu belongs to one bookmark. It follows a renamed one and closes with a removed one.
       guard let target = actionTarget, target.id.hasPrefix(BookmarkIndex.prefix) else { return }
       guard let current = bookmark(target) else {
-        actionTarget = nil
-        results.actionMode = false
-        results.targetTitle = ""
-        search.placeholderString = Strings.search
-        search.stringValue = previousQuery
+        leaveActions()
         update(restoring: previousIndex)
         return
       }
       results.targetTitle = current.title
-      update(restoring: results.selection.index, keeping: results.current?.id)
-      return
-    }
-    // Chrome can save while the list is open. Keep the user's row when it survives.
-    if results.mainSearch, searchTask != nil, pendingEnter {
-      refreshAfterSearch = true
-      return
-    }
-    update(restoring: results.selection.index, keeping: results.current?.id)
-  }
-
-  private func catalogChanged() {
-    guard visible, !results.history, !state.shots.capturing else { return }
-    if let session = parameters {
-      if !isCurrent(session) { restoreQuery(after: session) }
-      return
     }
     // Keep the original search just long enough to identify what Return meant.
     // Coalesce notifications and check that destination against a fresh search.
-    if results.mainSearch, searchTask != nil, pendingEnter {
+    if results.mainSearch, searchTask != nil, pendingEnter != nil {
       refreshAfterSearch = true
       return
     }
-    update()
+    if bookmarksOnly {
+      update(restoring: results.selection.index, keeping: results.current?.id)
+    } else {
+      update()
+    }
   }
 
   private func commandsChanged() {
     guard visible, !results.history, parameters == nil else { return }
     if results.actionMode {
       guard let target = actionTarget, !state.commands.isVisible(target) else { return }
-      actionTarget = nil
-      results.actionMode = false
-      results.targetTitle = ""
-      search.placeholderString = Strings.search
-      search.stringValue = previousQuery
+      leaveActions()
     }
     // Drop stale rows before the replacement search can suspend.
     results.rows = []
@@ -455,19 +436,22 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let restored = id.flatMap { key in rows.firstIndex { $0.id == key } }
         let selected = restored ?? min(index, max(0, rows.count - 1))
         var target: SearchTarget?
-        if pendingEnter, rows.indices.contains(selected), id == nil || restored != nil {
+        let intent = pendingEnter
+        if intent != nil, rows.indices.contains(selected), id == nil || restored != nil,
+          intent == .primary || !rows[selected].id.hasPrefix(BookmarkIndex.prefix)
+        {
           target = SearchTarget(rows[selected], apps: apps, links: links, bookmarks: bookmarks)
         }
         let canRun = target != nil && (expectedTarget == nil || expectedTarget == target)
           && acceptsReturn(for: input)
-        pendingEnter = false
+        pendingEnter = nil
         expectedTarget = nil
         if refreshAfterSearch {
           update(restoring: index, keeping: id)
           // A newly arrived exact shortcode is a different match. Show it without running it.
           if canRun, searchTask != nil {
             expectedTarget = target
-            pendingEnter = true
+            pendingEnter = intent
           }
           return
         }
@@ -490,8 +474,9 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     layout()
   }
 
-  private func acceptsReturn(for input: String) -> Bool {
-    guard results.mainSearch, !panel.captureActive, search.stringValue == input,
+  private func acceptsReturn(for input: String, allowActions: Bool = false) -> Bool {
+    guard results.mainSearch || (allowActions && results.actionMode),
+      !panel.captureActive, search.stringValue == input,
       let editor = search.currentEditor() as? NSTextView, editor === panel.firstResponder
     else { return false }
     return editor.string == input && !editor.hasMarkedText()
@@ -526,6 +511,14 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     list.frame = CGRect(x: 0, y: 0, width: width, height: max(0, height - header))
   }
 
+  private func leaveActions() {
+    actionTarget = nil
+    results.actionMode = false
+    results.targetTitle = ""
+    search.placeholderString = results.history ? Strings.clipboard : Strings.search
+    search.stringValue = previousQuery
+  }
+
   private func actions() {
     guard renaming == nil, parameters == nil, results.current != nil, !results.actionMode else {
       return
@@ -542,7 +535,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     panel.makeFirstResponder(search)
   }
 
-  private func execute(_ index: Int) {
+  private func execute(_ index: Int, copyBookmark: Bool = false) {
     guard !panel.captureActive else { return }
     if let clip = renaming {
       finishRename(clip, save: true)
@@ -556,7 +549,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       return
     }
     if searchTask != nil {
-      pendingEnter = true
+      // A shortcut must never open a bookmark that has not been selected yet.
+      pendingEnter = copyBookmark ? .nonBookmark : .primary
       return
     }
     guard results.rows.indices.contains(index) else {
@@ -609,16 +603,11 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         update()
         return
       }
-      let action =
-        results.actionMode
-        ? Int(row.id).flatMap(BookmarkAction.init(rawValue:)) : BookmarkAction.open
+      let action = results.actionMode && !copyBookmark
+        ? Int(row.id).flatMap(BookmarkAction.init(rawValue:)) : (copyBookmark ? .copyURL : .open)
       guard let action else { return }
       hide()
-      if action == .copyName || action == .copyURL {
-        state.bookmarks.perform(action, bookmark: item)
-      } else {
-        state.bookmarks.open(item, inChrome: action == .open)
-      }
+      state.bookmarks.perform(action, bookmark: item)
     } else if let app = application(target) {
       let action = results.actionMode ? Int(row.id).flatMap(AppAction.init(rawValue:)) : .open
       guard let action else {
@@ -653,7 +642,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       else { return false }
       beginParameters(ParameterSession(shortcut.item, shortcut.template, false))
     case kVK_UpArrow, kVK_DownArrow:
-      if results.mainSearch { pendingEnter = false }
+      if results.mainSearch { pendingEnter = nil }
       results.selection.move(
         event.keyCode == kVK_UpArrow ? -1 : 1,
         groups: results.rows.map(\.group), jump: command)
@@ -662,7 +651,18 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       }
       if results.preview != nil { results.preview = selectedClip() }
       if results.history { refreshSide() }
-    case kVK_Return, kVK_ANSI_KeypadEnter: execute(results.selection.index)
+    case kVK_Return, kVK_ANSI_KeypadEnter:
+      let copy = !results.history && event.keyCode == kVK_Return
+        && event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+      let target = results.actionMode ? actionTarget : results.current
+      if copy, target?.id.hasPrefix(BookmarkIndex.prefix) == true {
+        guard visible, acceptsReturn(for: search.stringValue, allowActions: true) else { return false }
+        if searchTask != nil {
+          pendingEnter = nil
+          return true
+        }
+      }
+      execute(results.selection.index, copyBookmark: copy)
     case kVK_ANSI_K where command: actions()
     case kVK_ANSI_Comma where command:
       hide()
@@ -672,9 +672,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         search.stringValue = ""
         update()
       } else if results.actionMode {
-        results.actionMode = false
-        search.placeholderString = results.history ? Strings.clipboard : Strings.search
-        search.stringValue = previousQuery
+        leaveActions()
         update(restoring: previousIndex)
       } else {
         hide()
@@ -781,9 +779,9 @@ extension Launcher {
     search.stringValue = WindowCommand.left.row.subtitle
     update()
     execute(0)
-    precondition(pendingEnter)
+    precondition(pendingEnter != nil)
     state.commands.setVisible(false, for: .windows)
-    precondition(!pendingEnter && results.rows.isEmpty)
+    precondition(pendingEnter == nil && results.rows.isEmpty)
     for _ in 0..<100 where searchTask != nil { try? await Task.sleep(for: .milliseconds(10)) }
     precondition(visible && searchTask == nil && !results.rows.contains { $0.windowCommand != nil })
     state.commands.setVisible(true, for: .windows)
@@ -1039,7 +1037,7 @@ extension Launcher {
         searchTask = nil
         let kept = results.applyHistory(rows, entries: entries, restoring: index, keeping: id)
         layout()
-        if pendingEnter && !rows.isEmpty && (id == nil || kept) { execute(results.selection.index) }
+        if pendingEnter != nil && !rows.isEmpty && (id == nil || kept) { execute(results.selection.index) }
       }
       return
     }
@@ -1124,9 +1122,7 @@ extension Launcher {
       return
     }
     if results.actionMode {
-      results.actionMode = false
-      search.stringValue = previousQuery
-      search.placeholderString = Strings.clipboard
+      leaveActions()
       update(restoring: previousIndex)
     } else {
       previousQuery = search.stringValue
