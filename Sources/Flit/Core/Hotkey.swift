@@ -14,34 +14,36 @@ struct Shortcut: Codable, Equatable, Sendable {
     lhs.code == rhs.code && lhs.modifiers == rhs.modifiers
   }
 
+  private static let modifiersTable: [(NSEvent.ModifierFlags, Int, String)] = [
+    (.control, controlKey, "⌃"), (.option, optionKey, "⌥"),
+    (.shift, shiftKey, "⇧"), (.command, cmdKey, "⌘"),
+  ]
+  private static let functionKeys = [
+    kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10,
+    kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20,
+  ]
+  private static let labels = [
+    kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "⇥", kVK_LeftArrow: "←",
+    kVK_RightArrow: "→", kVK_DownArrow: "↓", kVK_UpArrow: "↑", kVK_Delete: "⌫",
+  ]
+
   var title: String {
     var result = ""
-    for (bit, symbol) in [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")] {
-      if modifiers & UInt32(bit) != 0 { result += symbol }
+    for (_, mask, symbol) in Self.modifiersTable where modifiers & UInt32(mask) != 0 {
+      result += symbol
     }
     return result + label
   }
 
   static func capture(_ event: NSEvent) -> Self? {
     var bits: UInt32 = 0
-    for (flag, mask) in [
-      (NSEvent.ModifierFlags.control, controlKey), (.option, optionKey),
-      (.shift, shiftKey), (.command, cmdKey),
-    ] {
-      if event.modifierFlags.contains(flag) { bits |= UInt32(mask) }
+    for (flag, mask, _) in modifiersTable where event.modifierFlags.contains(flag) {
+      bits |= UInt32(mask)
     }
-    let functionKeys = [
-      kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10,
-      kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20,
-    ]
     if let index = functionKeys.firstIndex(of: Int(event.keyCode)) {
       return Self(code: UInt32(event.keyCode), modifiers: bits, label: "F" + String(index + 1))
     }
     guard bits != 0, let key = event.charactersIgnoringModifiers, !key.isEmpty else { return nil }
-    let labels = [
-      kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "⇥", kVK_LeftArrow: "←",
-      kVK_RightArrow: "→", kVK_DownArrow: "↓", kVK_UpArrow: "↑", kVK_Delete: "⌫",
-    ]
     return Self(
       code: UInt32(event.keyCode), modifiers: bits,
       label: labels[Int(event.keyCode)] ?? key.uppercased())
@@ -247,8 +249,5 @@ struct ShortcutRow: View {
       }
     }
     .onDisappear { if keys.recording == name { keys.cancel() } }
-    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
-      keys.cancel()
-    }
   }
 }

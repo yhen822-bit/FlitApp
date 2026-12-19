@@ -80,6 +80,9 @@ struct SettingsView: View {
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+      if state.keys.recording != nil { state.keys.cancel() }
+    }
     .padding(10)
     .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
     .frame(minWidth: 720, idealWidth: 812, minHeight: 510, idealHeight: 604)
@@ -272,12 +275,15 @@ struct SettingsView: View {
     }.formStyle(.grouped)
   }
 
-  private func shortcutTitle(_ command: WindowCommand) -> String {
-    guard command.cycles else { return command.title }
-    let widths = command == .fixedCenter
-      ? WindowWidths(stored: center, fallback: .center)
-      : WindowWidths(stored: side, fallback: .side)
-    return command.title + "  " + widths.sequence
+  private func shortcut(_ command: WindowCommand) -> ShortcutRow {
+    var title = command.title
+    if command.cycles {
+      let widths = command == .fixedCenter
+        ? WindowWidths(stored: center, fallback: .center)
+        : WindowWidths(stored: side, fallback: .side)
+      title += "  " + widths.sequence
+    }
+    return ShortcutRow(keys: state.keys, name: command.id, title: title, initial: nil)
   }
 
   private var windows: some View {
@@ -298,18 +304,14 @@ struct SettingsView: View {
         Text(Strings.widthHint)
       }
       Section {
-        ForEach(WindowCommand.allCases, id: \.id) { command in
-          ShortcutRow(keys: state.keys, name: command.id, title: shortcutTitle(command), initial: nil)
-        }
+        ForEach(WindowCommand.allCases, id: \.id, content: shortcut)
       } header: {
         SectionTitle(text: Strings.shortcuts, symbol: "keyboard")
       }
       let bound = WindowCommand.legacy.filter { state.keys.values[$0.id] != nil }
       if !bound.isEmpty {
         Section(Strings.legacyLayouts) {
-          ForEach(bound, id: \.id) { command in
-            ShortcutRow(keys: state.keys, name: command.id, title: command.title, initial: nil)
-          }
+          ForEach(bound, id: \.id, content: shortcut)
         }
       }
     }.formStyle(.grouped)
@@ -324,8 +326,8 @@ private struct WidthEditor: View {
 
   var body: some View {
     let current = WindowWidths(stored: stored, fallback: fallback)
-    let fields = draft ?? current.fields
-    let parsed = WindowWidths(fields)
+    let fields = Binding(get: { draft ?? current.fields }, set: { draft = $0 })
+    let parsed = WindowWidths(fields.wrappedValue)
     VStack(alignment: .leading) {
       HStack(spacing: 8) {
         Text(title)
@@ -333,18 +335,11 @@ private struct WidthEditor: View {
         ForEach(0..<3, id: \.self) { index in
           if index > 0 { Image(systemName: "arrow.right").foregroundStyle(.secondary) }
           HStack(spacing: 2) {
-            TextField("", text: Binding(
-              get: { (draft ?? current.fields)[index] },
-              set: { value in
-                var updated = draft ?? current.fields
-                updated[index] = value
-                draft = updated
-              }
-            ))
-            .labelsHidden()
-            .accessibilityLabel(title + Strings.widthSteps[index])
-            .textFieldStyle(.roundedBorder).multilineTextAlignment(.center)
-            .frame(width: 50)
+            TextField("", text: fields[index])
+              .labelsHidden()
+              .accessibilityLabel(title + Strings.widthSteps[index])
+              .textFieldStyle(.roundedBorder).multilineTextAlignment(.center)
+              .frame(width: 50)
             Text("%").foregroundStyle(.secondary)
           }
         }

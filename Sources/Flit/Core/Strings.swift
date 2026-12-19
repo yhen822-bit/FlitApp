@@ -138,7 +138,6 @@ extension Strings {
   static let delete = "删除"
   static let linkActions = ["打开", "用其他应用打开…", "编辑…", "复制一份", "拷贝链接", "拷贝名称", hidden, delete]
   static let arguments = "参数"
-  static let pick = "选择…"
 }
 
 extension Strings {
@@ -184,7 +183,6 @@ extension Strings {
   static let deleteWarning = "将永久删除本机所有剪贴板历史，包括置顶条目。"
   static let cancelledPaste = "目标或剪贴板已改变，已取消自动粘贴。"
   static let copiedOnly = "已拷贝，可按 ⌘V 粘贴。请在 Flit 设置 → 通用中检查模拟粘贴权限。"
-  static let preview = "快速预览"
   static let all = "全部"
   static func fileCount(_ count: Int) -> String { "文件 · \(count) 项" }
   static let invalidFiles = "文件引用不完整或无法打开，请重新复制。"

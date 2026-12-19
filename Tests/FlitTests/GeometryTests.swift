@@ -100,6 +100,31 @@ import Testing
   #expect(WindowCommand.resizeExact.exactFrame(["640", "480"], original: bounds)?.width == 640)
 }
 
+@Test func legacyWindowGridUsesTheSameBands() throws {
+  let bounds = CGRect(x: -1100, y: -700, width: 1003, height: 709)
+  let screen = ScreenArea(frame: bounds, visible: bounds)
+  let columns: [WindowCommand] = [.thirdLeft, .thirdMiddle, .thirdRight]
+  let sixths: [[WindowCommand]] = [[.sixthTL, .sixthTC, .sixthTR], [.sixthBL, .sixthBC, .sixthBR]]
+  for gap: CGFloat in [0, 6, 17] {
+    func target(_ command: WindowCommand) throws -> CGRect {
+      try #require(screen.target(command, original: bounds, edge: 7, gap: gap))
+    }
+    for (index, command) in [WindowCommand.top, .bottom].enumerated() {
+      let row = try target(command)
+      for (column, sixth) in zip(columns, sixths[index]) {
+        let expected = try target(column).intersection(row)
+        #expect(try target(sixth) == expected)
+      }
+      let left = try target(index == 0 ? .topLeft : .bottomLeft)
+      let right = try target(index == 0 ? .topRight : .bottomRight)
+      #expect(left.union(right) == row)
+      #expect(right.minX - left.maxX == gap)
+      #expect(left.width == floor((row.width - gap) / 2))
+    }
+  }
+  #expect(screen.target(.sixthTC, original: bounds, gap: 501) == nil)
+}
+
 @Test func fourPressesAcrossDisplays() throws {
   let options = WindowOptions(edge: 10, gap: 12)
   for bounds in [CGRect(x: -1220, y: 28, width: 1220, height: 890),

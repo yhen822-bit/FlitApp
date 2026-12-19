@@ -62,8 +62,21 @@ struct ScreenArea: Sendable, Equatable {
   {
     let region = visible.insetBy(dx: edge, dy: edge)
     guard region.width > gap, region.height > gap else { return nil }
-    let width = floor((region.width - gap) / 2)
-    let height = floor((region.height - gap) / 2)
+    func half(top: Bool, x: CGFloat, width: CGFloat) -> CGRect {
+      let height = floor((region.height - gap) / 2)
+      return CGRect(
+        x: x, y: top ? region.minY : region.minY + height + gap, width: width,
+        height: top ? height : region.height - height - gap)
+    }
+    func third(_ column: CGFloat, top: Bool? = nil) -> CGRect? {
+      let available = region.width - gap * 2
+      guard available >= 3 else { return nil }
+      let start = floor(available * column / 3)
+      let width = floor(available * (column + 1) / 3) - start
+      let x = region.minX + start + column * gap
+      if let top { return half(top: top, x: x, width: width) }
+      return CGRect(x: x, y: region.minY, width: width, height: region.height)
+    }
     switch command {
     case .left, .right, .fixedCenter:
       let centered = command == .fixedCenter
@@ -72,11 +85,8 @@ struct ScreenArea: Sendable, Equatable {
       let size = CGSize(width: ratios.width(available, step: step, command: command),
                         height: region.height)
       return anchored(command, size: size, edge: edge)
-    case .top: return CGRect(x: region.minX, y: region.minY, width: region.width, height: height)
-    case .bottom:
-      return CGRect(
-        x: region.minX, y: region.minY + height + gap, width: region.width,
-        height: region.height - height - gap)
+    case .top, .bottom:
+      return half(top: command == .top, x: region.minX, width: region.width)
     case .maximize: return region
     case .center:
       return CGRect(
@@ -87,30 +97,17 @@ struct ScreenArea: Sendable, Equatable {
     case .maxWidth:
       return CGRect(x: region.minX, y: original.minY, width: region.width, height: original.height)
     case .thirdLeft, .thirdMiddle, .thirdRight:
-      let column = CGFloat(command.rawValue - WindowCommand.thirdLeft.rawValue)
-      let available = region.width - gap * 2
-      guard available >= 3 else { return nil }
-      let start = floor(available * column / 3)
-      let end = floor(available * (column + 1) / 3)
-      return CGRect(
-        x: region.minX + start + column * gap, y: region.minY, width: end - start,
-        height: region.height)
+      return third(CGFloat(command.rawValue - WindowCommand.thirdLeft.rawValue))
     case .topLeft, .topRight, .bottomLeft, .bottomRight:
+      let width = floor((region.width - gap) / 2)
       let left = command == .topLeft || command == .bottomLeft
-      let top = command == .topLeft || command == .topRight
-      return CGRect(
+      return half(
+        top: command == .topLeft || command == .topRight,
         x: left ? region.minX : region.minX + width + gap,
-        y: top ? region.minY : region.minY + height + gap,
-        width: left ? width : region.width - width - gap,
-        height: top ? height : region.height - height - gap)
+        width: left ? width : region.width - width - gap)
     case .sixthTL, .sixthTC, .sixthTR, .sixthBL, .sixthBC, .sixthBR:
       let index = command.rawValue - WindowCommand.sixthTL.rawValue
-      let column: WindowCommand = [.thirdLeft, .thirdMiddle, .thirdRight][index % 3]
-      guard let horizontal = target(column, original: original, edge: edge, gap: gap),
-        let vertical = target(index < 3 ? .top : .bottom, original: original, edge: edge, gap: gap)
-      else { return nil }
-      return CGRect(
-        x: horizontal.minX, y: vertical.minY, width: horizontal.width, height: vertical.height)
+      return third(CGFloat(index % 3), top: index < 3)
     case .reasonable:
       let width = min(1025, round(region.width * 0.6))
       let height = min(900, round(region.height * 0.6))

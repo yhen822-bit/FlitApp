@@ -146,6 +146,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       guard let self, self.visible, self.results.history, !self.results.actionMode,
         self.renaming == nil
       else { return }
+      self.side.clear()
       let selected = self.results.preview?.id ?? self.results.current?.id
       if let preview = self.results.preview,
         !self.state.clipboard.entries.contains(where: { $0.id == preview.id })
@@ -1017,7 +1018,7 @@ extension Launcher {
   }
 
   private func updateHistory(_ query: String, restoring index: Int, keeping id: String?) {
-    side.clear()
+    side.clear(whileFiltering: results.showsFilters && results.preview == nil)
     let model = state.clipboard
     results.message = model.message ?? (model.config.paused ? Strings.pause : nil)
     if results.actionMode, let clip = selectedClip() {
@@ -1073,6 +1074,14 @@ extension Launcher {
       return true
     }
     guard !results.actionMode, event.modifierFlags.contains(.command) else { return false }
+    if event.type == .keyDown,
+      event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command, .option],
+      let index = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4].firstIndex(of: code),
+      let editor = search.currentEditor(), editor === panel.firstResponder
+    {
+      results.filterChanged?(HistoryFilter.allCases[index])
+      return true
+    }
     if code == kVK_ANSI_F {
       results.filterChanged?(results.filter.next)
       return true

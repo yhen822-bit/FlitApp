@@ -124,6 +124,7 @@ struct ResultsView: View {
                 .lineLimit(1)
                 .contentShape(Rectangle())
             }.buttonStyle(HoverButton(selected: selected)).focusable(false)
+              .help("\(filter.title)  ⌥⌘\(filter.rawValue + 1)")
               .accessibilityAddTraits(selected ? .isSelected : [])
           }
         }.padding(3)

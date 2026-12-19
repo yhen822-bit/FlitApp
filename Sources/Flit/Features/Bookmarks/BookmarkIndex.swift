@@ -81,6 +81,13 @@ struct BookmarkIndex: Sendable, Equatable {
     /// favicon stores may answer for the row.
     var profiles: [String] = []
 
+    var row: ResultRow {
+      ResultRow(
+        id: BookmarkIndex.prefix + bookmark.id, title: bookmark.title,
+        subtitle: bookmark.domain, symbol: "bookmark.fill",
+        group: Strings.chromeBookmarks, terms: terms)
+    }
+
     func saved(in profile: String) -> Entry {
       var copy = self
       copy.profiles = [profile]
@@ -151,13 +158,17 @@ struct BookmarkIndex: Sendable, Equatable {
         ? String(text.split(whereSeparator: Self.separator).compactMap(\.first)) : nil
     }
 
+    func lengthPenalty(_ query: Query) -> Double {
+      min(9, Double(count - query.count) * 0.25)
+    }
+
     /// Same values as `Fuzzy.score`. Plain terms never go through the general
     /// string search: lengths, initials and bytes are all ready beforehand.
     func score(_ query: Query) -> Double? {
       guard let bytes, let wanted = query.bytes else { return Fuzzy.score(query.text, in: text) }
       if query.text.isEmpty { return 0 }
       if bytes.elementsEqual(wanted) { return 100 }
-      let penalty = min(9, Double(count - query.count) * 0.25)
+      let penalty = lengthPenalty(query)
       if bytes.starts(with: wanted) { return 80 - penalty }
       let initial = initials?.hasPrefix(query.text) == true
       if Self.contains(bytes, wanted) { return (initial ? 65 : 50) - penalty }
@@ -202,61 +213,60 @@ struct BookmarkIndex: Sendable, Equatable {
   let entries: [Entry]
   /// Rows read before merging duplicates.
   let total: Int
-  private(set) var rows: [ResultRow] = []
-  private var lookup: [String: Entry] = [:]
+  var rows: [ResultRow] { entries.map(\.row) }
+  private var lookup: [String: Int] = [:]
   private var prepared: [Prepared] = []
+  private let sortLocale = Locale.current
 
   init() {
     entries = []
     total = 0
   }
 
+  private static func precedes(_ lhs: Entry, _ rhs: Entry) -> Bool {
+    let order = lhs.bookmark.title.localizedStandardCompare(rhs.bookmark.title)
+    return order == .orderedSame ? lhs.bookmark.id < rhs.bookmark.id : order == .orderedAscending
+  }
+
   init(_ parsed: [Entry]) {
     total = parsed.count
-    var positions: [String: Int] = [:]
-    var terms: [String: Set<String>] = [:]
-    var profiles: [String: Set<String>] = [:]
     var kept: [Entry] = []
     for entry in parsed {
       if Task.isCancelled { break }
-      let key = entry.bookmark.id
-      if positions[key] != nil {
-        terms[key]?.formUnion(entry.terms)
-        profiles[key]?.formUnion(entry.profiles)
-        continue
+      let key = Self.prefix + entry.bookmark.id
+      if let i = lookup[key] {
+        kept[i].terms.append(contentsOf: entry.terms)
+        kept[i].profiles.append(contentsOf: entry.profiles)
+      } else {
+        lookup[key] = kept.count
+        kept.append(entry)
       }
-      positions[key] = kept.count
-      terms[key] = Set(entry.terms)
-      profiles[key] = Set(entry.profiles)
-      kept.append(entry)
     }
-    entries = kept.map { entry in
-      var merged = entry
-      merged.terms = (terms[entry.bookmark.id] ?? []).sorted()
-      merged.profiles = (profiles[entry.bookmark.id] ?? []).sorted(by: ChromeBookmarks.precedes)
-      return merged
-    }.sorted {
-      let order = $0.bookmark.title.localizedStandardCompare($1.bookmark.title)
-      return order == .orderedSame ? $0.bookmark.id < $1.bookmark.id : order == .orderedAscending
-    }
-    rows = entries.map { entry in
-      ResultRow(
-        id: Self.prefix + entry.bookmark.id, title: entry.bookmark.title,
-        subtitle: entry.bookmark.domain, symbol: "bookmark.fill",
-        group: Strings.chromeBookmarks, terms: entry.terms)
-    }
-    lookup = Dictionary(
-      uniqueKeysWithValues: entries.map { (Self.prefix + $0.bookmark.id, $0) })
-    prepared = rows.map { row in
-      let words = row.terms.map(Word.init)
+    if !Task.isCancelled { kept.sort(by: Self.precedes) }
+    // Reuse the merge table for row lookup. Only one address needs scratch sets at a time.
+    prepared.reserveCapacity(kept.count)
+    for i in kept.indices {
+      if Task.isCancelled {
+        lookup = [:]
+        prepared = []
+        entries = []
+        return
+      }
+      lookup[Self.prefix + kept[i].bookmark.id] = i
+      kept[i].terms = Set(kept[i].terms).sorted()
+      if kept[i].profiles.count > 1 {
+        kept[i].profiles = Set(kept[i].profiles).sorted(by: ChromeBookmarks.precedes)
+      }
+      let words = kept[i].terms.map(Word.init)
       var coverage = Coverage()
       for word in words {
         coverage.low |= word.coverage.low
         coverage.high |= word.coverage.high
         coverage.rest.formUnion(word.coverage.rest)
       }
-      return Prepared(words: words, coverage: coverage)
+      prepared.append(Prepared(words: words, coverage: coverage))
     }
+    entries = kept
   }
 
   var isEmpty: Bool { entries.isEmpty }
@@ -265,35 +275,47 @@ struct BookmarkIndex: Sendable, Equatable {
     lhs.total == rhs.total && lhs.entries == rhs.entries
   }
 
-  func bookmark(forRow id: String) -> Bookmark? { lookup[id]?.bookmark }
+  func bookmark(forRow id: String) -> Bookmark? { entry(forRow: id)?.bookmark }
 
-  func entry(forRow id: String) -> Entry? { lookup[id] }
+  func entry(forRow id: String) -> Entry? { lookup[id].map { entries[$0] } }
 
   /// The best bookmarks for a non-empty query, already ranked and limited, so that the
   /// launcher only merges them with the other sections.
   func matches(_ raw: String) -> [(ResultRow, Double)] {
-    guard let query = Query(raw) else { return [] }
-    var scored: [(ResultRow, Double)] = []
-    for (row, entry) in zip(rows, prepared) {
+    guard !Task.isCancelled, let query = Query(raw) else { return [] }
+    // Traverse in tie-break order. Only a strictly higher score can displace a winner.
+    // A locale change can invalidate the natural title ordering of an existing index.
+    let order = sortLocale == Locale.current ? nil : entries.indices.sorted {
+      Self.precedes(entries[$0], entries[$1])
+    }
+    var top: [(index: Int, score: Double)] = []
+    top.reserveCapacity(Self.resultLimit)
+    var cutoff = -Double.infinity
+    for offset in prepared.indices {
       if Task.isCancelled { return [] }
-      guard entry.coverage.covers(query.coverage) else { continue }
-      var best: Double?
-      for word in entry.words {
+      let i = order?[offset] ?? offset
+      guard prepared[i].coverage.covers(query.coverage) else { continue }
+      var best = cutoff
+      for word in prepared[i].words {
+        // A longer term cannot match exactly. Its best possible score is a prefix.
+        if word.count > query.count,
+          80 - word.lengthPenalty(query) <= best { continue }
         guard word.coverage.covers(query.coverage), let value = word.score(query) else { continue }
-        if value == 100 {
-          best = value
-          break
-        }
-        best = max(best ?? -.infinity, value)
+        best = max(best, value)
+        if best == 100 { break }
       }
-      if let best { scored.append((row, best - Self.rankPenalty)) }
+      guard best > cutoff else { continue }
+      if top.count == Self.resultLimit { top.removeLast() }
+      var low = 0
+      var high = top.count
+      while low < high {
+        let mid = (low + high) / 2
+        if top[mid].score >= best { low = mid + 1 } else { high = mid }
+      }
+      top.insert((i, best), at: low)
+      if top.count == Self.resultLimit { cutoff = top[top.count - 1].score }
     }
-    scored.sort {
-      if $0.1 != $1.1 { return $0.1 > $1.1 }
-      let order = $0.0.title.localizedStandardCompare($1.0.title)
-      return order == .orderedSame ? $0.0.id < $1.0.id : order == .orderedAscending
-    }
-    return Array(scored.prefix(Self.resultLimit))
+    return top.map { (entries[$0.index].row, $0.score - Self.rankPenalty) }
   }
 }
 

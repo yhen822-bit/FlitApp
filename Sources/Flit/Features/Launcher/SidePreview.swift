@@ -26,8 +26,7 @@ final class SidePreview {
     return nil
   }
 
-  private let window = PreviewPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                    backing: .buffered, defer: true)
+  private let window: NSPanel
   private let image = NSImageView()
   private let decoder = PreviewDecoder()
   private weak var parent: NSWindow?
@@ -38,9 +37,11 @@ final class SidePreview {
   private var delay: Task<Void, Never>?
   private var loading: Task<Void, Never>?
   private var requested: String?
-  private(set) var displayed: String?
+  var displayed: String? { parent != nil && image.image != nil ? requested : nil }
 
-  init() {
+  init(window: NSPanel = PreviewPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                                      backing: .buffered, defer: true)) {
+    self.window = window
     window.ignoresMouseEvents = true
     window.sharingType = .none
     window.animationBehavior = .none
@@ -61,11 +62,16 @@ final class SidePreview {
     window.contentView = background
   }
 
-  func clear() {
+  func clear(whileFiltering: Bool = false) {
     delay?.cancel()
     hovered = nil
-    selected = nil
-    show(nil)
+    if whileFiltering, requested != nil, requested == selected {
+      // Keep only the current selection's in-flight or decoded image, never a hover.
+      detach()
+    } else {
+      show(nil)
+      selected = nil
+    }
     parent = nil
     store = nil
   }
@@ -101,23 +107,31 @@ final class SidePreview {
     }
   }
 
-  private func show(_ id: String?) {
-    guard requested != id else { return }
-    loading?.cancel()
-    requested = id
-    displayed = nil
+  private func detach() {
     window.parent?.removeChildWindow(window)
     window.orderOut(nil)
+  }
+
+  private func present() {
+    guard let parent, parent.isKeyWindow, image.image != nil, window.parent == nil else { return }
+    parent.addChildWindow(window, ordered: .above)
+    window.orderFront(nil)
+  }
+
+  private func show(_ id: String?) {
+    guard requested != id else { return present() }
+    loading?.cancel()
+    requested = id
+    detach()
     image.image = nil
     guard let id, let store else { return }
     loading = Task {
       try? await Task.sleep(for: .milliseconds(30))
-      guard !Task.isCancelled, let cg = try? await decoder.load(id, from: store),
-        !Task.isCancelled, let parent, parent.isKeyWindow else { return }
+      let cg = try? await decoder.load(id, from: store)
+      guard !Task.isCancelled else { return }
+      guard let cg else { requested = nil; return }
       image.image = NSImage(cgImage: cg, size: .zero)
-      displayed = id
-      parent.addChildWindow(window, ordered: .above)
-      window.orderFront(nil)
+      present()
     }
   }
 }

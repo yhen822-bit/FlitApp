@@ -299,6 +299,11 @@ enum HistoryFilter: Int, CaseIterable, Sendable {
 
   func rows(_ entries: [Clip], query: String, recognize: Bool) -> [ResultRow] {
     var rows: [ResultRow] = []
+    guard !entries.isEmpty, !Task.isCancelled else { return rows }
+    let kinds = query.isEmpty ? [] : ClipKind.allCases.filter {
+      $0.title.localizedCaseInsensitiveContains(query)
+    }
+    let screenshot = !query.isEmpty && Strings.screenshotTerms.localizedCaseInsensitiveContains(query)
     for clip in entries {
       if Task.isCancelled { break }
       let category: Self = switch clip.kind {
@@ -308,11 +313,11 @@ enum HistoryFilter: Int, CaseIterable, Sendable {
       }
       guard self == .all || self == category else { continue }
       let image = category == .image
-      guard query.isEmpty || clip.name.localizedCaseInsensitiveContains(query)
+      guard query.isEmpty || kinds.contains(clip.kind)
+        || (!clip.name.isEmpty && clip.name.localizedCaseInsensitiveContains(query))
         || clip.text.localizedCaseInsensitiveContains(query)
-        || clip.kind.title.localizedCaseInsensitiveContains(query)
         || clip.paths.contains(where: { $0.localizedCaseInsensitiveContains(query) })
-        || (image && (Strings.screenshotTerms.localizedCaseInsensitiveContains(query)
+        || (image && (screenshot
           || clip.format?.localizedCaseInsensitiveContains(query) == true
           || clip.dimensions?.contains(query) == true
           || (recognize && clip.ocr.localizedCaseInsensitiveContains(query))))

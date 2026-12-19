@@ -68,6 +68,29 @@ private func deliver(_ identifier: EventHotKeyID) throws {
   #expect(try key(kVK_ANSI_A, []) == nil)
 }
 
+@Test @MainActor func shortcutModifierCombinations() throws {
+  let modifiers: [(NSEvent.ModifierFlags, Int, String)] = [
+    (.control, controlKey, "⌃"), (.option, optionKey, "⌥"),
+    (.shift, shiftKey, "⇧"), (.command, cmdKey, "⌘"),
+  ]
+  for mask in 0..<16 {
+    let selected = modifiers.enumerated().filter { mask & (1 << $0.offset) != 0 }.map(\.element)
+    let flags = selected.reduce(NSEvent.ModifierFlags.capsLock) { $0.union($1.0) }
+    let event = try #require(NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+      context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false,
+      keyCode: UInt16(kVK_Space)))
+    let shortcut = Shortcut.capture(event)
+    if mask == 0 {
+      #expect(shortcut == nil)
+    } else {
+      let expected = selected.reduce(UInt32(0)) { $0 | UInt32($1.1) }
+      #expect(shortcut?.modifiers == expected)
+      #expect(shortcut?.title == selected.map(\.2).joined() + "Space")
+    }
+  }
+}
+
 @Test @MainActor func historyMigrationPreservesBindings() throws {
   let domain = "Flit.Test." + UUID().uuidString
   let defaults = try #require(UserDefaults(suiteName: domain))
