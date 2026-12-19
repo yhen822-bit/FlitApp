@@ -51,17 +51,28 @@ enum Fuzzy {
   static func search(
     _ items: [ResultRow], query: String, ranking: Ranking = Ranking(), now: Date = .now
   ) -> [ResultRow] {
+    search(sections: [items], query: query, ranking: ranking, now: now)
+  }
+
+  /// Sections are read in place so that a large bookmark index is never copied per keystroke.
+  /// `prescored` rows join the ranking as they are.
+  static func search(
+    sections: [[ResultRow]], query: String, ranking: Ranking = Ranking(), now: Date = .now,
+    prescored: [(ResultRow, Double)] = []
+  ) -> [ResultRow] {
     let needle = normalize(query)
-    var scored: [(ResultRow, Double)] = []
-    for item in items {
-      if Task.isCancelled { return [] }
-      let terms =
-        item.terms.isEmpty ? [normalize(item.title), normalize(item.subtitle)] : item.terms
-      guard let best = terms.compactMap({ score(needle, in: $0) }).max() else { continue }
-      let bonus =
-        item.id.hasPrefix("app:")
-        ? ranking.boost(String(item.id.dropFirst(4)), query: needle, now: now) : 0
-      scored.append((item, item.alias == needle ? 1000 : best + bonus))
+    var scored: [(ResultRow, Double)] = prescored
+    for items in sections {
+      for item in items {
+        if Task.isCancelled { return [] }
+        let terms =
+          item.terms.isEmpty ? [normalize(item.title), normalize(item.subtitle)] : item.terms
+        guard let best = terms.compactMap({ score(needle, in: $0) }).max() else { continue }
+        let bonus =
+          item.id.hasPrefix("app:")
+          ? ranking.boost(String(item.id.dropFirst(4)), query: needle, now: now) : 0
+        scored.append((item, item.alias == needle ? 1000 : best + bonus))
+      }
     }
     scored.sort {
       if $0.1 != $1.1 { return $0.1 > $1.1 }
@@ -75,12 +86,13 @@ enum Fuzzy {
       if rows[item.group] == nil { groups.append(item.group) }
       rows[item.group, default: []].append(item)
     }
-    let priority = [Strings.apps, Strings.links, Strings.commands]
+    let priority = [Strings.apps, Strings.links, Strings.commands, Strings.chromeBookmarks]
     groups.sort { lhs, rhs in
       let a = scored.first { $0.0.group == lhs }?.1 ?? 0
       let b = scored.first { $0.0.group == rhs }?.1 ?? 0
       return a == b
-        ? (priority.firstIndex(of: lhs) ?? 2) < (priority.firstIndex(of: rhs) ?? 2) : a > b
+        ? (priority.firstIndex(of: lhs) ?? priority.count) < (priority.firstIndex(of: rhs) ?? priority.count)
+        : a > b
     }
     return groups.flatMap { rows[$0] ?? [] }
   }

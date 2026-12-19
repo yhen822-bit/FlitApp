@@ -142,6 +142,27 @@ extension Strings {
 }
 
 extension Strings {
+  static let chromeBookmarks = "Chrome 书签"
+  static let searchBookmarks = "在启动器中搜索 Chrome 书签"
+  static let bookmarkIndex = "书签索引"
+  static let bookmarksHint =
+    "只读本机 Google Chrome 的 Default 和 Profile 配置文件中的书签，仅保存在内存中，文件变化后自动更新，关闭即清空。书签不上传、不写入日志，也不请求网站图标。回车只打开 http(s) 地址，已安装 Chrome 时优先用 Chrome 打开。"
+  static let bookmarksOff = "已关闭"
+  static let bookmarksLoading = "正在读取…"
+  static let bookmarksMissing = "未找到 Google Chrome 书签文件"
+  static let bookmarksUnreadable = "无法读取书签文件，请检查文件权限"
+  static func bookmarksReady(_ count: Int, _ profiles: Int) -> String {
+    "已索引 \(count) 条书签 · \(profiles) 个配置文件"
+  }
+  static let bookmarksPartial = "部分文件暂时无法读取，沿用上次结果"
+  static let bookmarksTruncated = "书签过多，仅索引前 \(ChromeBookmarks.maximumNodes) 条"
+  static let bookmarkOpenChrome = "在 Chrome 中打开"
+  static let bookmarkOpenBrowser = "用默认浏览器打开"
+  static let bookmarkCopyLink = "拷贝链接"
+  static let bookmarkCopyName = "拷贝名称"
+}
+
+extension Strings {
   static let clipboard = "剪贴板历史"
   static let clips = "剪贴板"
   static let clipKinds = ["文本", "链接", "邮件", "文件", "图片", "颜色"]

@@ -6,15 +6,20 @@ import SwiftUI
 private enum SearchTarget: Equatable {
   case application(IndexedApp)
   case link(Quicklink)
+  case bookmark(Bookmark)
   case command(String)
 
-  init?(_ row: ResultRow, apps: [IndexedApp], links: LinkIndex) {
+  init?(_ row: ResultRow, apps: [IndexedApp], links: LinkIndex, bookmarks: BookmarkIndex) {
     if row.id.hasPrefix("app:") {
       guard let app = apps.first(where: { "app:" + $0.id == row.id }) else { return nil }
       self = .application(app)
     } else if row.id.hasPrefix("link:") {
       guard let entry = links.entries[row.id] else { return nil }
       self = .link(entry.item)
+    } else if row.id.hasPrefix(BookmarkIndex.prefix) {
+      // The address is part of the identity: a bookmark saved again elsewhere is a new target.
+      guard let bookmark = bookmarks.bookmark(forRow: row.id) else { return nil }
+      self = .bookmark(bookmark)
     } else {
       self = .command(row.id)
     }
@@ -135,6 +140,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     state.commands.changed = { [weak self] in self?.commandsChanged() }
     state.catalog.changed = { [weak self] in self?.catalogChanged() }
     state.links.changed = { [weak self] in self?.catalogChanged() }
+    state.bookmarks.changed = { [weak self] in self?.bookmarksChanged() }
     state.clipboard.changed = { [weak self] in
       guard let self, self.visible, self.results.history, !self.results.actionMode,
         self.renaming == nil
@@ -330,6 +336,46 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     return state.catalog.apps.first { "app:" + $0.id == row.id }
   }
 
+  private func bookmark(_ row: ResultRow) -> Bookmark? {
+    state.bookmarks.index.bookmark(forRow: row.id)
+  }
+
+  private func bookmarkMenu(_ row: ResultRow) -> [ResultRow]? {
+    bookmark(row).map { _ in
+      BookmarkAction.allCases.map { $0.row(installed: state.bookmarks.chromeInstalled) }
+    }
+  }
+
+  private func bookmarksChanged() {
+    guard visible, !results.history, !state.shots.capturing else { return }
+    if let session = parameters {
+      if !isCurrent(session) { restoreQuery(after: session) }
+      return
+    }
+    if results.actionMode {
+      // The menu belongs to one bookmark. It follows a renamed one and closes with a removed one.
+      guard let target = actionTarget, target.id.hasPrefix(BookmarkIndex.prefix) else { return }
+      guard let current = bookmark(target) else {
+        actionTarget = nil
+        results.actionMode = false
+        results.targetTitle = ""
+        search.placeholderString = Strings.search
+        search.stringValue = previousQuery
+        update(restoring: previousIndex)
+        return
+      }
+      results.targetTitle = current.title
+      update(restoring: results.selection.index, keeping: results.current?.id)
+      return
+    }
+    // Chrome can save while the list is open. Keep the user's row when it survives.
+    if results.mainSearch, searchTask != nil, pendingEnter {
+      refreshAfterSearch = true
+      return
+    }
+    update(restoring: results.selection.index, keeping: results.current?.id)
+  }
+
   private func catalogChanged() {
     guard visible, !results.history, !state.shots.capturing else { return }
     if let session = parameters {
@@ -379,11 +425,12 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     let candidates = state.catalog.candidates
     let ranking = state.catalog.ranking
     let commands = state.commands.visible
+    let bookmarks = state.bookmarks.index
     if results.actionMode, let target = actionTarget {
       let menu =
         application(target)?.actions ?? link(target).map { item in
           LinkAction.allCases.map { $0.row(item) }
-        } ?? [target]
+        } ?? bookmarkMenu(target) ?? [target]
       results.rows = query.isEmpty ? menu : Fuzzy.search(menu, query: query)
     } else if query.isEmpty {
       results.rows = compact ? [] : state.catalog.favorites + commands
@@ -394,7 +441,9 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       let apps = state.catalog.apps
       let links = state.links.index
       let work = Task.detached(priority: .userInitiated) {
-        Fuzzy.search(candidates + links.rows + commands, query: query, ranking: ranking)
+        Fuzzy.search(
+          sections: [candidates, links.rows, commands], query: query, ranking: ranking,
+          prescored: bookmarks.matches(query))
       }
       searchTask = work
       Task {
@@ -405,7 +454,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let selected = restored ?? min(index, max(0, rows.count - 1))
         var target: SearchTarget?
         if pendingEnter, rows.indices.contains(selected), id == nil || restored != nil {
-          target = SearchTarget(rows[selected], apps: apps, links: links)
+          target = SearchTarget(rows[selected], apps: apps, links: links, bookmarks: bookmarks)
         }
         let canRun = target != nil && (expectedTarget == nil || expectedTarget == target)
           && acceptsReturn(for: input)
@@ -426,7 +475,9 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         layout()
         if canRun, token == request, acceptsReturn(for: input), let current = results.current,
           state.commands.isVisible(current),
-          SearchTarget(current, apps: state.catalog.apps, links: state.links.index) == target
+          SearchTarget(
+            current, apps: state.catalog.apps, links: state.links.index,
+            bookmarks: state.bookmarks.index) == target
         {
           execute(results.selection.index)
         }
@@ -548,6 +599,23 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       } else {
         hide()
         state.links.perform(action, item: item, apps: state.catalog.apps)
+      }
+    } else if target.id.hasPrefix(BookmarkIndex.prefix) {
+      // A row drawn before the bookmark was removed or saved elsewhere has nothing to open.
+      guard let item = bookmark(target) else {
+        NSSound.beep()
+        update()
+        return
+      }
+      let action =
+        results.actionMode
+        ? Int(row.id).flatMap(BookmarkAction.init(rawValue:)) : BookmarkAction.open
+      guard let action else { return }
+      hide()
+      if action == .copyName || action == .copyURL {
+        state.bookmarks.perform(action, bookmark: item)
+      } else {
+        state.bookmarks.open(item, inChrome: action == .open)
       }
     } else if let app = application(target) {
       let action = results.actionMode ? Int(row.id).flatMap(AppAction.init(rawValue:)) : .open
@@ -1487,5 +1555,23 @@ extension Launcher {
       sendTestKey(kVK_Return), !visible
     else { throw LinkError.invalid }
     print("PASS: submitted browser quicklink")
+  }
+}
+
+extension Launcher {
+  /// Writes the panel on a solid background. Documentation previews only.
+  func writePreview(to url: URL, dark: Bool) async throws {
+    let appearance = panel.appearance
+    panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    applyDisplayOptions(reduceMotion: true, reduceTransparency: true, opening: false)
+    backdrop.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(200))
+    guard let rep = backdrop.bitmapImageRepForCachingDisplay(in: backdrop.bounds) else {
+      throw HistoryError.removed
+    }
+    backdrop.cacheDisplay(in: backdrop.bounds, to: rep)
+    panel.appearance = appearance
+    displayOptionsChanged()
+    try rep.representation(using: .png, properties: [:])?.write(to: url)
   }
 }

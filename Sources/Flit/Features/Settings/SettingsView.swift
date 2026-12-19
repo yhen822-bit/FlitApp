@@ -16,6 +16,8 @@ final class AppState {
   let writes = PendingWrites()
   let catalog: AppCatalog
   let links: Links
+  // A test or preview supplies an index over a synthetic Chrome directory.
+  var bookmarks = Bookmarks()
   init() {
     catalog = AppCatalog(writes: writes)
     links = Links(writes: writes)
@@ -243,6 +245,7 @@ struct SettingsView: View {
         SectionTitle(text: Strings.launcherSection, symbol: "magnifyingglass")
       }
       LauncherLayoutSection()
+      LauncherBookmarkSection(bookmarks: state.bookmarks)
       LauncherVisibilitySection(commands: state.commands)
     }.formStyle(.grouped)
   }
@@ -354,6 +357,25 @@ private struct WidthEditor: View {
         }.disabled(stored == fallback.stored && draft == nil)
       }.controlSize(.small)
       if parsed == nil { Text(Strings.widthError).font(.caption).foregroundStyle(.red) }
+    }
+  }
+}
+
+struct LauncherBookmarkSection: View {
+  let bookmarks: Bookmarks
+
+  var body: some View {
+    Section {
+      Toggle(
+        Strings.searchBookmarks,
+        isOn: Binding(get: { bookmarks.enabled }, set: { bookmarks.setEnabled($0) }))
+      LabeledContent(Strings.bookmarkIndex) {
+        Text(bookmarks.statusText).foregroundStyle(.secondary).lineLimit(2)
+      }
+    } header: {
+      SectionTitle(text: Strings.chromeBookmarks, symbol: "bookmark")
+    } footer: {
+      Text(Strings.bookmarksHint)
     }
   }
 }

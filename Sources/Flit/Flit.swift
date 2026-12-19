@@ -119,6 +119,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         state.storage = store
         try await state.catalog.attach(store)
         try await state.links.attach(store)
+        // Only the user's own session may read the Chrome profile on disk.
+        if Preferences.testSuite == nil { state.bookmarks.start() }
         if inspectUI {
           if Preferences.inspectionID == nil { inspectionFolder = root }
           try await state.clipboard.start(store, front: launcher.front, board: Board.current)
@@ -138,6 +140,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "Displays: \(NSScreen.screens.count), Accessibility: \(AXIsProcessTrusted()), Post events: \(CGPreflightPostEventAccess())"
           )
           await launcher.checkInput()
+          if CommandLine.arguments.contains("--check-bookmarks") {
+            try await Launcher.checkBookmarks()
+          }
           try await launcher.checkCaptureFocus()
           _ = launcher.windowActions.validateScreens()
           if let i = CommandLine.arguments.firstIndex(of: "--check-windows"),

@@ -304,7 +304,8 @@ struct ResultsView: View {
       SymbolTile(
         symbol: item.symbol,
         color: item.id == "settings"
-          ? .gray : item.id == "history" || model.history ? .teal : .indigo)
+          ? .gray : item.id == "history" || model.history ? .teal
+          : item.id.hasPrefix(BookmarkIndex.prefix) ? .blue : .indigo)
     }
   }
 
