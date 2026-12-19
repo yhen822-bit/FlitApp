@@ -141,6 +141,17 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     state.commands.changed = { [weak self] in self?.commandsChanged() }
     state.catalog.changed = { [weak self] in self?.catalogChanged() }
     state.links.changed = { [weak self] in self?.catalogChanged() }
+    state.bookmarks.invalidated = { [weak self] in
+      guard let self, !results.history else { return }
+      if results.actionMode, actionTarget?.id.hasPrefix(BookmarkIndex.prefix) == true {
+        leaveActions()
+        results.rows = []
+      }
+      if results.mainSearch {
+        cancelSearch()
+        results.rows.removeAll { $0.id.hasPrefix(BookmarkIndex.prefix) }
+      }
+    }
     state.bookmarks.changed = { [weak self] in self?.catalogChanged(bookmarksOnly: true) }
     state.clipboard.changed = { [weak self] in
       guard let self, self.visible, self.results.history, !self.results.actionMode,

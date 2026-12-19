@@ -809,3 +809,9 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 统一 audit.py 排除空行、注释、探针，生产 10,611→10,612（Launcher +1）。Sources 物理行 +68/-65。swift build -j 4、FLIT_TEST_TRASH=1 swift test -j 4 --no-parallel 及 -c release 均退出 0，Debug、Release 各 220/220（94.155、73.840 秒）。
 - scripts/build-app.sh 和 scripts/build-dmg.sh 退出 0，项目固定证书签名、未公证、arm64、最低 macOS 14、org.yhen.flit、LSUIElement 真。DMG 2,733,575 字节，SHA-256 为 94a1a976878634c8fc1bc8bd10a5a45c47df62a3702104382a41928b1f384558。额外校验脚本初次因步骤变量覆盖镜像名而读错路径，退出 1，修正局部变量后同一镜像 hdiutil verify、shasum -a 256 -c 均退出 0。构建及只读挂载应用严格验签通过，证书与项目配置一致，diff -qr 退出 0，两包 --smoke-test --system-only --check-bookmarks --check-history 各 15 条 PASS，退出 0，镜像已推出。
 - bash scripts/check-update.sh 退出 0，16 条 PASS。独立应用标识和回环服务覆盖限流、取消、签名、校验、重启恢复、坏包与观察期失败回滚、手动和自动升级及偏好保留。未验真实跨版本用户资料、物理键盘、真实输入法、跨机器、系统回焦及 macOS 14。未安装、合入主线、推送或发布。日志、差异和复测脚本见本地 build/verify23/REPORT.md 与 build/Flit-0.2.23-evidence.zip。
+
+## Chrome 书签自动发现与诊断（2026-12-19，独立开发）
+
+- 基线 ef68ca9，保持 0.2.23（30）。默认检查稳定版标准配置及 Local State 登记的安全直接子目录，支持强制 UserDataDir 的绝对路径。使用描述符校验和本地卷限制。加密文件只查名称和类型。访问拒绝、非普通文件、软链、无配置、缺明文、仅加密、解析失败、可读空库、部分成功分别提示。支持强制重扫、失败时选择单个配置及恢复自动，切换隔离动作、索引、图标和监视。
+- swift build -j 4、swift test -j 4 --no-parallel 退出 0，全量 226 项 98.114 秒。追加排队动作和异常元数据后，FLIT_PROFILE_PREVIEW 指向临时目录的 swift test -j 4 --no-parallel --filter bookmarkDiscovery 退出 0，8 项 2.355 秒，检查自动、仅加密和单配置明暗预览。首次 fstatat 类型推断及编译中途输入变化退出 1，明确参数类型后重编通过。首次切换夹具数量误算退出 1，改为账号文件与明确重复项的 4 条后通过。隔离子进程最初拒绝策略使用系统别名未命中，改用临时根实际路径后验证 EPERM，根、配置目录和单文件各提示访问被拒，双来源保留可读的 1 条，正常进程重读均恢复。
+- FLIT_SIGN_IDENTITY=- scripts/build-app.sh、严格验签、arm64 检查、构建应用 --smoke-test --system-only --check-bookmarks --check-history 退出 0，15 条 PASS。临时签名，仅合成书签、偏好和图标。未验真实 TCC、真实 Chrome 及 MDM、手点文件选择器、macOS 14 或反馈机。不采集进程参数，独立启动根与策略变量未自动识别。可按 README 复测。未改主线、安装、推送或发布。

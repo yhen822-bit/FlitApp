@@ -22,11 +22,17 @@ struct FileStamp: Equatable, Sendable {
 
   /// `nil` while the file is missing or is not a regular file.
   init?(_ url: URL) {
+    guard let stamp = try? FileStamp(checking: url) else { return nil }
+    self = stamp
+  }
+
+  init(checking url: URL) throws {
     let fd = open(url.chromePath, O_EVTONLY | O_NOFOLLOW_ANY | O_CLOEXEC)
-    guard fd >= 0 else { return nil }
+    guard fd >= 0 else { throw BookmarkIssue(errno) }
     defer { close(fd) }
     var info = stat()
-    guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+    guard fstat(fd, &info) == 0 else { throw BookmarkIssue(errno) }
+    guard (info.st_mode & S_IFMT) == S_IFREG else { throw BookmarkIssue.invalidPath }
     device = info.st_dev
     inode = info.st_ino
     size = Int(info.st_size)
@@ -341,7 +347,8 @@ final class BookmarkIcons {
   private(set) var pending = 0
   private var generation = 0
   private var store: FaviconStore
-  private let makeStore: () -> FaviconStore
+  private let makeStore: (URL) -> FaviconStore
+  private var root: URL
   weak var bookmarks: Bookmarks?
 
   /// Icons kept decoded, each no larger than 64 × 64 pixels.
@@ -351,8 +358,9 @@ final class BookmarkIcons {
     root: URL,
     connect: @escaping @Sendable (URL) throws -> Connection = Connection.forReading
   ) {
-    makeStore = { FaviconStore(root: root, connect: connect) }
-    store = makeStore()
+    self.root = root
+    makeStore = { FaviconStore(root: $0, connect: connect) }
+    store = makeStore(root)
   }
 
   /// What the row may show: nothing unless the search is on, the row is a bookmark and a
@@ -395,12 +403,14 @@ final class BookmarkIcons {
   /// SwiftUI cancels this task when the row leaves the screen. Only a changed file
   /// resets the retry budget. Unchanged failures do not keep opening SQLite.
   func watch(_ request: Request) async {
+    guard !Task.isCancelled, self.request(for: request.key) == request else { return }
     let store = store
     var seen = await store.stamps(request.profiles)
     var retries = 0
     await load(request)
     while !Task.isCancelled, self.request(for: request.key) == request {
       do { try await Task.sleep(for: .seconds(3)) } catch { return }
+      guard !Task.isCancelled, self.request(for: request.key) == request else { return }
       let current = await store.stamps(request.profiles)
       if current != seen {
         seen = current
@@ -417,12 +427,13 @@ final class BookmarkIcons {
   }
 
   /// Forgets every icon and abandons the loads in flight.
-  func clear() {
+  func clear(root: URL? = nil) {
+    if let root { self.root = root }
     generation += 1
     images = [:]
     stamps = [:]
     order = []
-    store = makeStore()
+    store = makeStore(root ?? self.root)
   }
 
   private func keep(_ image: CGImage, for key: String) {

@@ -365,12 +365,47 @@ struct LauncherBookmarkSection: View {
         Strings.searchBookmarks,
         isOn: Binding(get: { bookmarks.enabled }, set: { bookmarks.setEnabled($0) }))
       LabeledContent(Strings.bookmarkIndex) {
-        Text(bookmarks.statusText).foregroundStyle(.secondary).lineLimit(2)
+        Text(bookmarks.statusText).foregroundStyle(.secondary)
+          .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+      }
+      if bookmarks.enabled || bookmarks.manual {
+        HStack {
+          Text(bookmarks.manual ? Strings.bookmarkManual : Strings.bookmarkAutomatic)
+          Spacer()
+          if bookmarks.manual {
+            Button(Strings.bookmarkReset) { Task { await bookmarks.selectFolder(nil) } }
+          }
+          if bookmarks.enabled && bookmarks.offersFallback {
+            Button(Strings.bookmarkSelect) { chooseFolder() }
+          }
+          Button(bookmarks.running ? Strings.bookmarkScanning : Strings.bookmarkRescan) {
+            Task { await bookmarks.refresh(force: true) }
+          }.disabled(!bookmarks.enabled || bookmarks.running)
+        }.controlSize(.small)
+      }
+      if let error = bookmarks.selectionError {
+        Text(error.message).foregroundStyle(.red)
       }
     } header: {
       SectionTitle(text: Strings.chromeBookmarks, symbol: "bookmark")
     } footer: {
-      Text(Strings.bookmarksHint)
+      VStack(alignment: .leading, spacing: 4) {
+        if bookmarks.enabled && bookmarks.offersFallback { Text(Strings.bookmarkFallback) }
+        Text(Strings.bookmarksHint)
+      }
+    }
+  }
+
+  private func chooseFolder() {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.allowsMultipleSelection = false
+    panel.resolvesAliases = false
+    panel.message = Strings.bookmarkFallback
+    panel.begin { response in
+      guard response == .OK, let folder = panel.url else { return }
+      Task { await bookmarks.selectFolder(folder) }
     }
   }
 }

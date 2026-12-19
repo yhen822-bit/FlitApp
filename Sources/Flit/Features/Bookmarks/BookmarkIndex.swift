@@ -336,25 +336,8 @@ enum ChromeBookmarks {
   static let maximumDepth = 200
   static let maximumNodes = 60_000
 
-  /// `Default` and numbered `Profile N` directories, in Chrome's own order.
   static func profiles(in root: URL) -> [URL] {
-    func directory(_ url: URL) -> Bool {
-      let fd = open(url.chromePath, O_DIRECTORY | O_EVTONLY | O_NOFOLLOW_ANY | O_CLOEXEC)
-      guard fd >= 0 else { return false }
-      close(fd)
-      return true
-    }
-    guard directory(root) else { return [] }
-    let names = (try? FileManager.default.contentsOfDirectory(
-      at: root, includingPropertiesForKeys: [], options: [.skipsHiddenFiles])) ?? []
-    return names.filter { url in
-      guard directory(url) else {
-        return false
-      }
-      let name = url.lastPathComponent
-      if name == "Default" { return true }
-      return name.hasPrefix("Profile ") && name.dropFirst(8).utf8.allSatisfy { (48...57).contains($0) }
-    }.sorted { precedes($0.lastPathComponent, $1.lastPathComponent) }
+    ChromeProfiles.discover(root, single: false) { _ in }
   }
 
   /// `Default` first, then the numbered profiles in numeric order.
@@ -407,7 +390,7 @@ enum ChromeBookmarks {
     -> (entries: [BookmarkIndex.Entry], truncated: Bool)
   {
     let fd = open(file.chromePath, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK | O_CLOEXEC)
-    guard fd >= 0 else { throw Failure.invalid }
+    guard fd >= 0 else { throw BookmarkIssue(errno) }
     let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     defer { try? handle.close() }
     var info = stat()
@@ -453,6 +436,10 @@ enum ChromeBookmarks {
 /// Reads every profile and remembers what each unchanged file produced.
 actor BookmarkSource {
   struct Snapshot: Sendable {
+    var issue: BookmarkIssue?
+    var encrypted = false
+    var root: URL
+    var single: Bool
     var entries: [BookmarkIndex.Entry] = []
     var profiles: [URL] = []
     var files: [URL] = []
@@ -474,36 +461,48 @@ actor BookmarkSource {
   private var cache: [String: Kept] = [:]
   private struct FailureStamp {
     let stamp: FileStamp
+    let issue: BookmarkIssue
     let excessive: Bool
     let retry: ContinuousClock.Instant
   }
   private var failures: [String: FailureStamp] = [:]
   private var loaded = false
 
-  func read(root: URL) -> Snapshot {
-    var snapshot = Snapshot()
+  func read(root: URL, single: Bool = false, force: Bool = false) -> Snapshot {
+    var snapshot = Snapshot(root: root, single: single)
+    func report(_ issue: BookmarkIssue) {
+      if issue.rawValue < (snapshot.issue?.rawValue ?? Int.max) { snapshot.issue = issue }
+    }
     var keep = Set<String>()
     var fresh = false
-    for directory in ChromeBookmarks.profiles(in: root) {
+    for directory in ChromeProfiles.discover(root, single: single, report: report) {
       guard !Task.isCancelled else { return snapshot }
       snapshot.profiles.append(directory)
       var held = false
       // Each file stands on its own: a damaged one never takes the other down with it.
       for name in ChromeBookmarks.files {
-        let file = directory.appending(path: name)
-        guard let stamp = FileStamp(file) else { continue }
+        guard !Task.isCancelled else { return snapshot }
+        let file = directory.appending(component: name, directoryHint: .notDirectory)
+        let stamp: FileStamp
+        do { stamp = try FileStamp(checking: file) }
+        catch BookmarkIssue.missing { continue }
+        catch {
+          report(error as? BookmarkIssue ?? .unreadable)
+          continue
+        }
         held = true
         keep.insert(file.path)
         snapshot.files.append(file)
         snapshot.found += 1
-        if let failure = failures[file.path], failure.stamp == stamp, failure.retry > .now {
+        if !force, let failure = failures[file.path], failure.stamp == stamp, failure.retry > .now {
+          report(failure.issue)
           snapshot.failed += 1
           snapshot.truncated = snapshot.truncated || failure.excessive
           if let kept = cache[file.path] { snapshot.entries += kept.entries }
           continue
         }
         if failures.removeValue(forKey: file.path) != nil { fresh = true }
-        if let kept = cache[file.path], kept.stamp == stamp {
+        if !force, let kept = cache[file.path], kept.stamp == stamp {
           snapshot.entries += kept.entries
           continue
         }
@@ -511,14 +510,17 @@ actor BookmarkSource {
         do {
           // Release file buffers and parser temporaries before reading the next source.
           let (entries, truncated) = try autoreleasepool { try ChromeBookmarks.load(file) }
-          guard !Task.isCancelled else { return Snapshot() }
+          guard !Task.isCancelled else { return snapshot }
           guard !truncated else { throw ChromeBookmarks.Failure.oversized }
           guard FileStamp(file) == stamp else { throw ChromeBookmarks.Failure.invalid }
           cache[file.path] = Kept(stamp: stamp, entries: entries)
           snapshot.entries += entries
         } catch {
           let excessive = (error as? ChromeBookmarks.Failure).map { $0 != .invalid } ?? false
-          failures[file.path] = FailureStamp(stamp: stamp, excessive: excessive, retry: .now + .seconds(30))
+          let issue = error as? BookmarkIssue ?? .unreadable
+          report(issue)
+          failures[file.path] = FailureStamp(
+            stamp: stamp, issue: issue, excessive: excessive, retry: .now + .seconds(30))
           snapshot.truncated = snapshot.truncated || excessive
           // A half-written or damaged file keeps the last complete reading.
           snapshot.failed += 1
@@ -526,6 +528,7 @@ actor BookmarkSource {
         }
       }
       if held { snapshot.covered += 1 }
+      else if ChromeProfiles.encrypted(in: directory) { snapshot.encrypted = true }
     }
     // Chrome writes its profile constantly. A reading that saw no change must cost
     // no more than the listing and the stamps, never a rebuilt index.
