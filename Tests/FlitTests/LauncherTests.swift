@@ -200,7 +200,7 @@ import Testing
   defer { defaults.removePersistentDomain(forName: suite) }
   defaults.set(true, forKey: "compact")
   let commands = LauncherCommands(defaults: defaults)
-  let ids = ["settings", "create", "history", "capture"] + WindowCommand.allCases.map(\.id)
+  let ids = ["settings", "create", "history", "capture"] + WindowCommand.allCases.map(\.id) + ["awake.start", "awake.stop"]
   #expect(commands.visible.map(\.id) == ids)
   #expect(Set(ids).count == ids.count)
   var changes = 0
@@ -299,7 +299,7 @@ import Testing
   defaults.removeObject(forKey: "hiddenLauncherCommands")
   let restored = LauncherCommands(defaults: defaults)
   #expect(restored.visibility(.windows) == .hidden)
-  #expect(restored.visible.map(\.id) == ["settings", "create", "history", "capture"])
+  #expect(restored.visible.map(\.id) == ["settings", "create", "history", "capture", "awake.start", "awake.stop"])
   restored.setVisible(true, for: .windows)
   #expect(LauncherCommands(defaults: defaults).visibility(.windows) == .shown)
 }

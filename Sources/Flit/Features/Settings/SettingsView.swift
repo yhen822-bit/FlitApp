@@ -3,6 +3,7 @@ import SwiftUI
 
 @MainActor @Observable
 final class AppState {
+  let awake = AwakeSession()
   let commands = LauncherCommands()
   // A test or preview supplies an updater on private preferences.
   var updates = Updates()

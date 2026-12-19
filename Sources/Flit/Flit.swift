@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   let state = AppState()
   private lazy var launcher = Launcher(state: state)
   private var item: NSStatusItem!
+  private var awakeMenu: AwakeMenu?
   private var settingsWindow: NSWindow?
   private let logger = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "Flit", category: "Application")
@@ -100,6 +101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     where !icon.isEmpty {
       entry.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
     }
+    let awakeMenu = AwakeMenu(state.awake, button: item.button)
+    self.awakeMenu = awakeMenu
+    menu.insertItem(awakeMenu.root, at: 3)
     item.menu = menu
     installMainMenu()
     Task {
@@ -236,6 +240,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    state.awake.run(.stop)
     if CommandLine.arguments.contains("--smoke-test") { print("PASS: menu quit") }
     if let suite = Preferences.testSuite {
       if Preferences.inspectionID == nil {
