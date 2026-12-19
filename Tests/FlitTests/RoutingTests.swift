@@ -61,3 +61,27 @@ import Testing
     }
   }
 }
+
+@Test func routingMatrixNavigation() {
+  for count in 0...8 {
+    for bits in 0..<(1 << count) {
+      let groups = (0..<count).map { bits & (1 << $0) == 0 ? "A" : "B" }
+      let starts = groups.indices.filter { $0 == 0 || groups[$0] != groups[$0 - 1] }
+      let slice = (["prefix"] + groups).dropFirst()
+      for initial in -1...count {
+        let index = max(0, min(initial, count - 1))
+        for step in [-1, 1] {
+          var selection = Selection(index: initial)
+          selection.move(step, groups: slice.lazy.map { $0 }, jump: true)
+          let expected = step > 0
+            ? starts.first { $0 > index } ?? index
+            : starts.filter { $0 <= index }.dropLast().last ?? 0
+          #expect(selection.index == expected)
+          selection.index = initial
+          selection.move(step, groups: slice, jump: false)
+          #expect(selection.index == max(0, min(index + step, count - 1)))
+        }
+      }
+    }
+  }
+}
