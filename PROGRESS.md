@@ -824,3 +824,10 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - swift build -j 4 退出 0。swift test -j 4 --no-parallel 退出 0，报告 224 项、94.878 秒，其中默认跳过的临时废纸篓夹具用 FLIT_TEST_TRASH=1 swift test --skip-build --no-parallel --filter disposableTrashRoundTrip 单独补跑退出 0。FLIT_TEST_TRASH=1 swift test -c release -j 3 --no-parallel 退出 0，224 项、73.943 秒。
 - FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict --all-architectures、plutil 和 lipo 均退出 0。org.yhen.flit 0.2.23（30）未改版本，arm64、最低 14.0、LSUIElement 为真。build/Flit.app/Contents/MacOS/Flit --smoke-test --system-only --check-bookmarks --check-history 退出 0，15 条 PASS，含组字、书签、焦点恢复、剪贴板选择与预览、设置和退出。
 - 仅本地开发测试，未推送、合入、发布、安装。尚需独立验收物理键盘与真实输入法、跨屏焦点恢复、浏览器真实外部投递、系统读屏、更新跨版本集成和 macOS 14。复测时切换命令可见性、检查失焦期间待执行回车失效及历史预览恢复，再按原步骤复测升级回滚。
+
+## 0.2.24（31）书签和精简联合本地候选（2026-12-19）
+
+- ef68ca9 上的独立书签 7235fd5 与精简 68a3e31 在 local/volute-024-joint 联合为 7fabad6，仅进度文档冲突，保留双方。f373b85 避免退出菜单时重复搜索，切换来源立即安排关闭旧图标库并拦截过期检查。默认按稳定版根或强制 UserDataDir 明确绝对路径自动发现，未采集进程参数，不展开策略变量，无全盘扫描。受管根通过合成注入验证。未动主线、推送、安装或发布。
+- swift build -j 4、FLIT_TEST_TRASH=1 swift test -j 4 --no-parallel 及对应 -c release 均退出 0。初次 Debug 232 项 95.533 秒，最终 Debug 232 项 97.226 秒、Release 232 项 75.284 秒。含临时废纸篓、异常元数据及路径、切换和图标、排队动作、快捷键及设置路由。最终隔离进程拒绝与恢复和独立版结果一致。构建包普通高度预览底部需滚动，另用独立测试入口生成加高明暗图。真实 Chrome、真实受管策略与 TCC、异机、物理键盘、真实输入法和 macOS 14 待验。
+- 同 audit.py 生产行数 10,612 → 10,865（+253），精简独立 10,553、书签独立 10,921，随包探针均 1,986 行。性能首次预跑停在计时外的合成应用显示名查询，主动终止退出 143。两版统一直接构造 500 条对应应用记录，Swift 6 arm64 -O，1 万条合成书签，ABBAAB 六次通过。P50/P95 毫秒，广匹配合并 4.170/4.245 → 4.148/4.171、连续七键 29.148/29.209 → 29.158/29.313。无 Local State 暖读 0.253/0.264 → 0.238/0.244，带 128 KiB 无关元数据暖读 0.255/0.263 → 0.345/0.356，自动发现增加约 0.090 ms 中位耗时。未测实际 Chrome 文件分布或按键到绘制延迟。
+- FLIT_UNIVERSAL=0 scripts/build-app.sh、scripts/build-dmg.sh、严格验签及固定证书比对、hdiutil verify、shasum -a 256 -c、diff -qr 均退出 0。arm64，最低 macOS 14，org.yhen.flit，LSUIElement 真，固定自签名未公证。DMG 2,977,256 字节，SHA-256 为 669db19d72a5085d3dd57db480ff9144f284bd4b488a3fcb651972bf750e0ef5。构建及只读挂载包 --smoke-test --system-only --check-bookmarks --check-history 均退出 0，各 15 条 PASS，已推出。bash scripts/check-update.sh 退出 0，回环服务和独立应用标识 16 条 PASS，含暂存恢复、坏包与观察期回滚、手动自动重启及偏好保留。本地证据见 build/verify24/REPORT.md、build/Flit-0.2.24-evidence.zip。
