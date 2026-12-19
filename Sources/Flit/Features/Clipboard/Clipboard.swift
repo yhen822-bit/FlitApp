@@ -238,6 +238,19 @@ final class Clipboard {
     } catch { message = Strings.clipError }
   }
 
+  @ObservationIgnored private var terminating = false
+  @ObservationIgnored private var captureEpoch = 0
+
+  func beginTermination() {
+    terminating = true
+    captureEpoch &+= 1
+  }
+
+  func cancelTermination() {
+    lastCount = monitored.changeCount
+    terminating = false
+  }
+
   private var selectionPaused = false
   func pauseForSelection(_ paused: Bool) {
     guard selectionPaused != paused else { return }
@@ -251,6 +264,8 @@ final class Clipboard {
       nextCleanup = Date().addingTimeInterval(86400)
       await cleanup()
     }
+    guard !terminating else { return }
+    let epoch = captureEpoch
     let board = monitored
     let count = board.changeCount
     let excluded = config.excludes(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
@@ -259,7 +274,9 @@ final class Clipboard {
     guard lastCount != count else { return }
     lastCount = count
     guard !ignore, !config.paused, board !== Board.current || count != Board.ownCount,
-      let payload = Board.snapshot(board), count == board.changeCount
+      !terminating, epoch == captureEpoch,
+      let payload = Board.snapshot(board), count == board.changeCount,
+      !terminating, epoch == captureEpoch
     else { return }
     pendingOperations += 1
     defer { pendingOperations -= 1 }
@@ -270,7 +287,7 @@ final class Clipboard {
     _ data: Data, source: String? = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
     secure: Bool = IsSecureEventInputEnabled()
   ) {
-    guard let store, !skip, !config.paused, !secure, !config.excludes(source),
+    guard !terminating, let store, !skip, !config.paused, !secure, !config.excludes(source),
       !config.excludes(Bundle.main.bundleIdentifier ?? "org.yhen.flit"),
       data.count <= Board.limit else { return }
     let payload = ClipPayload(items: [["public.png": data]], text: "")

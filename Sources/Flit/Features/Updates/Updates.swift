@@ -216,6 +216,7 @@ final class Updates {
   private var schedule: UpdateSchedule { UpdateSchedule(defaults: defaults) }
   private var started = false
   private var quitting = false
+  private var resumeWhenIdle = false
   private var timer: Task<Void, Never>?
 
   init(defaults: UserDefaults = Preferences.current) {
@@ -348,6 +349,10 @@ final class Updates {
   }
 
   private func finishTask() {
+    if resumeWhenIdle {
+      quitting = false
+      resumeWhenIdle = false
+    }
     task = nil
     background = false
     rearm()
@@ -356,7 +361,7 @@ final class Updates {
   func check(silent: Bool = false) {
     let liveProbe = CommandLine.arguments.contains("--smoke-test")
       && CommandLine.arguments.contains("--check-public-update")
-    guard !busy, !observing, allowsRequests || liveProbe, mayRequest(.latest) else { return }
+    guard !quitting, !busy, !observing, allowsRequests || liveProbe, mayRequest(.latest) else { return }
     // A manual check replaces an automatic one only when that was already due.
     // Otherwise the automatic schedule keeps its own time.
     let start = now()
@@ -381,9 +386,20 @@ final class Updates {
 
   // Quitting keeps a verified copy and its request for the next launch.
   func suspend() {
+    resumeWhenIdle = false
     quitting = true
     timer?.cancel()
     timer = nil
+  }
+
+  func resumeAfterCancelledQuit() {
+    // Keep the verified package while a cancelled update is still settling.
+    if busy {
+      resumeWhenIdle = true
+    } else {
+      quitting = false
+      rearm()
+    }
   }
 
   // The finishing process restored this version: never repeat that package automatically.
@@ -405,7 +421,7 @@ final class Updates {
   }
 
   func download(silent: Bool = false) {
-    guard !busy, !observing, let release, allowsRequests, mayRequest(.downloads) else { return }
+    guard !quitting, !busy, !observing, let release, allowsRequests, mayRequest(.downloads) else { return }
     // Only a deliberate retry repeats a package that failed verification.
     if silent, blocked == release.tag_name { return }
     if !silent {

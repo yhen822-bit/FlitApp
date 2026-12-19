@@ -6,8 +6,10 @@ import os
 enum Flit {
   static func main() {
     Installer.finishIfNeeded()
-    let application = NSApplication.shared
+    let application = FlitApplication.shared
     let delegate = AppDelegate()
+    (application as? FlitApplication)?.coordinateQuit(
+      delegate.termination, clipboard: delegate.state.clipboard, updates: delegate.state.updates)
     application.delegate = delegate
     application.setActivationPolicy(.accessory)
     withExtendedLifetime(delegate) { application.run() }
@@ -17,6 +19,7 @@ enum Flit {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
   let state = AppState()
+  let termination = Termination()
   private lazy var launcher = Launcher(state: state)
   private var item: NSStatusItem!
   private var awakeMenu: AwakeMenu?
@@ -195,7 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     state.updates.canRestart = { [weak self] background in
       guard let self else { return false }
-      guard self.state.writes.isEmpty && !self.state.links.editing && !self.state.links.busy
+      guard !self.termination.requested && self.state.writes.isEmpty && !self.state.links.editing && !self.state.links.busy
         && !self.state.shots.blocksRestart && !self.state.selection.visible && !self.launcher.visible && NSApp.modalWindow == nil
         && self.settingsWindow?.attachedSheet == nil && self.state.keys.recording == nil
         && self.launcher.windowActions.outstanding == 0
@@ -233,23 +236,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    if let update = state.updates.task {
-      // Quitting keeps a verified, waiting copy for the next launch.
-      state.updates.suspend()
-      update.cancel()
-      Task {
-        await update.value
-        await state.writes.finish()
-        sender.reply(toApplicationShouldTerminate: true)
-      }
-      return .terminateLater
+    termination.request(clipboard: state.clipboard, writes: state.writes, updates: state.updates) {
+      sender.reply(toApplicationShouldTerminate: $0)
     }
-    guard !state.writes.isEmpty else { return .terminateNow }
-    Task {
-      await state.writes.finish()
-      sender.reply(toApplicationShouldTerminate: true)
-    }
-    return .terminateLater
   }
 
   func applicationWillTerminate(_ notification: Notification) {
