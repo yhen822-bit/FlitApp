@@ -82,7 +82,7 @@ import Testing
   let inside = try #require(pixels.colorAt(x: 220, y: 140)?.usingColorSpace(.deviceRGB))
   #expect(edge.redComponent > 0.7 && edge.greenComponent < 0.5)
   #expect(inside.greenComponent > 0.95)
-  let names = Strings.tools + [Strings.ink, Strings.stroke, Strings.undoMark, Strings.redoMark,
+  let names = Strings.tools + [Strings.sampleColor, Strings.ink, Strings.stroke, Strings.undoMark, Strings.redoMark,
     Strings.selectAgain, Strings.pinShot, Strings.save, Strings.cancel, Strings.copy]
   try await verifyHints(names)
   func click(_ label: String) async throws {

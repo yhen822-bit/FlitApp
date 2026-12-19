@@ -352,3 +352,72 @@ extension ScreenshotBoardTests {
     }
   }
 }
+
+extension ScreenshotBoardTests {
+  @Test @MainActor func shotPixelEditor() async throws {
+    try #require(Preferences.testSuite != nil)
+    for editing in [false, true] {
+      let scene = try ResizeFixture(dark: editing, editing: editing)
+      defer { scene.close() }
+      let view = scene.view
+      view.review = editing
+      if !editing { try scene.drag(86, 134, 788, 480) }
+      func preview(_ name: String) async throws {
+        guard let path = ProcessInfo.processInfo.environment["FLIT_COLOR_PREVIEW"] else { return }
+        try await Task.sleep(for: .milliseconds(100))
+        view.layoutSubtreeIfNeeded()
+        let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: path).appendingPathComponent(name + (editing ? "-dark" : "-light") + ".png"))
+      }
+      let state = view.state
+      state.tool = .number
+      for i in 1...3 {
+        state.width = CGFloat(2 + i)
+        let x = CGFloat(editing ? 294 : 140), y = CGFloat(112 + i * 74)
+        try scene.mouse(.leftMouseDown, x, y, clicks: i)
+        try scene.mouse(.leftMouseUp, x, y, clicks: i)
+        #expect(state.history.marks.last?.number == i)
+      }
+      state.undo()
+      #expect(state.history.marks.count == 2)
+      state.redo()
+      #expect(state.history.marks.last?.number == 3)
+      try await preview("steps")
+      let before = Board.current.changeCount
+      let boxes = [CGRect(x: 600, y: 500, width: 100, height: 40)]
+      view.applyRedactions(boxes, for: .zero)
+      #expect(state.history.marks.count == 3)
+      view.applyRedactions(boxes, for: view.crop)
+      #expect(state.history.marks.last?.tool == .cover)
+      state.undo()
+      view.pick(true)
+      let p = CGPoint(x: view.imageFrame.minX + view.imageFrame.width * 213 / 880,
+        y: view.imageFrame.minY + view.imageFrame.height * 231 / 560)
+      try scene.mouse(.leftMouseDown, p.x, p.y, clicks: 2)
+      try scene.mouse(.leftMouseUp, p.x, p.y, clicks: 2)
+      try scene.key(36, "\r")
+      for _ in 0..<100 where state.sample == nil { try await Task.sleep(for: .milliseconds(5)) }
+      let picked = try #require(state.sample)
+      #expect(picked.hex == ShotColor.sample(view.image.original, at: CGPoint(x: 426, y: 462))?.hex)
+      #expect(state.locked && scene.controller.exports == 0 && before == Board.current.changeCount)
+      try await preview("picker")
+      view.copyColor()
+      #expect(Board.current.string(forType: .string) == picked.hex)
+      try scene.key(124, "")
+      for _ in 0..<100 where state.sample == nil { try await Task.sleep(for: .milliseconds(5)) }
+      let next = try #require(state.sample)
+      #expect(next.hex == ShotColor.sample(view.image.original, at: CGPoint(x: 427, y: 462))?.hex)
+      state.rgb = true
+      view.copyColor()
+      #expect(Board.current.string(forType: .string) == next.rgb)
+      try scene.key(53, "")
+      #expect(!state.picking && view.controller != nil)
+      view.reset()
+      #expect(state.history.marks.isEmpty)
+      state.history.add(Mark(tool: .number, points: [.zero], ink: .black, width: 2))
+      #expect(state.history.marks.first?.number == 1)
+    }
+  }
+}

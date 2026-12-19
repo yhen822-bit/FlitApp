@@ -54,6 +54,15 @@ final class DrawingState {
   var tool = MarkTool.rectangle
   var ink = Color.red
   var width: CGFloat = 4
+  var picking = false
+  var locked = false
+  var sample: ShotColor?
+  var rgb = false { didSet { copied = false } }
+  var value: String? { rgb ? sample?.rgb : sample?.hex }
+  var copied = false
+  var failure: String?
+  var flipped = false
+  var redact: (@MainActor (SelectionView) -> Void)?
   var palette = false
   var scrollSizeValid = false
   var text = ""
@@ -80,6 +89,8 @@ final class SelectionView: NSView {
   private var start: CGPoint?
   private var resize: SelectionResize?
   private var draft: Mark?
+  private var sampleTask: Task<Void, Never>?
+  private var target: CGPoint?
   private var windowMode = false
   private var exportID: UUID?
   private var toolbar: NSView?
@@ -140,7 +151,7 @@ final class SelectionView: NSView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
   private func handle(at point: CGPoint) -> SelectionHandle? {
-    guard !editing, toolbar != nil, controller != nil, exportID == nil else { return nil }
+    guard !state.picking, !editing, toolbar != nil, controller != nil, exportID == nil else { return nil }
     return SelectionHandle.hit(point, in: selection)
   }
 
@@ -155,6 +166,7 @@ final class SelectionView: NSView {
       let hit = toolbar.hitTest(point)
       return hit is NSTextView || hit is NSTextField ? .iBeam : .arrow
     }
+    if state.picking { return selection.contains(point) ? .crosshair : .arrow }
     if let handle = handle(at: point) { return ShotCursor.resize(handle) }
     if scrolling || !selection.contains(point) { return .arrow }
     return state.tool == .text ? .iBeam : .crosshair
@@ -184,6 +196,66 @@ final class SelectionView: NSView {
     return CGRect(
       x: low.x.rounded(), y: low.y.rounded(), width: high.x.rounded() - low.x.rounded(),
       height: high.y.rounded() - low.y.rounded())
+  }
+
+  func pick(_ enabled: Bool) {
+    guard exportID == nil, !scrolling else { return }
+    state.palette = false
+    state.picking = enabled
+    state.flipped = false
+    sample(nil)
+    window?.makeFirstResponder(self)
+    positionTools()
+  }
+
+  private func sample(_ point: CGPoint?, lock: Bool = false) {
+    if state.picking, let point, selection.contains(point), toolbar?.frame.contains(point) != true,
+      !crop.isEmpty {
+      let p = pixels(point)
+      let pixel = CGPoint(x: min(crop.maxX - 1, max(crop.minX, floor(p.x))),
+        y: min(crop.maxY - 1, max(crop.minY, floor(p.y))))
+      if target != pixel || state.locked != lock { readPixel(pixel, lock: lock) }
+      return
+    }
+    sampleTask?.cancel()
+    state.locked = false
+    state.sample = nil
+    state.copied = false
+    state.failure = nil
+    target = nil
+    needsDisplay = true
+  }
+
+  private func readPixel(_ pixel: CGPoint, lock: Bool) {
+    guard crop.contains(pixel) else { return }
+    sampleTask?.cancel()
+    target = pixel
+    state.locked = lock
+    if lock { state.sample = nil }
+    state.copied = false
+    state.failure = nil
+    sampleTask = Task { [weak self, image] in
+      guard !Task.isCancelled else { return }
+      let result = await Task.detached(priority: .userInitiated) {
+        ShotColor.sample(image.original, at: pixel)
+      }.value
+      guard !Task.isCancelled, let self else { return }
+      state.sample = result
+      state.failure = result == nil ? Strings.colorFailure : nil
+      needsDisplay = true
+    }
+  }
+
+  func copyColor() {
+    guard state.picking, state.locked, let value = state.value else { return }
+    state.copied = Board.write(ClipPayload(items: [], text: value), plain: true) != nil
+    state.failure = state.copied ? nil : Strings.copyColorFailure
+  }
+
+  func applyRedactions(_ regions: [CGRect], for expectedCrop: CGRect) {
+    guard controller != nil, exportID == nil, crop == expectedCrop, !scrolling else { return }
+    state.history.redact(regions, within: crop)
+    needsDisplay = true
   }
 
   override func draw(_ dirtyRect: NSRect) {
@@ -228,12 +300,31 @@ final class SelectionView: NSView {
     ctx.setStrokeColor(NSColor.systemBlue.cgColor)
     ctx.stroke(selection.insetBy(dx: -0.75, dy: -0.75)
       .intersection(bounds.insetBy(dx: 0.75, dy: 0.75)), width: 1.5)
+    if state.picking {
+      if let target, let sample = state.sample, let toolbar {
+        let p = CGPoint(x: imageFrame.minX + (target.x + 0.5) / scale,
+          y: imageFrame.minY + (target.y + 0.5) * imageFrame.height / image.bounds.height)
+        if let frame = ShotColor.placement(at: p, bounds: bounds, bar: toolbar.frame) {
+          sample.draw(in: ctx, frame: frame)
+        }
+        let ring = CGRect(x: p.x - 6, y: p.y - 6, width: 12, height: 12)
+        ctx.setStrokeColor(gray: 0, alpha: 1)
+        ctx.setLineWidth(3)
+        ctx.strokeEllipse(in: ring)
+        ctx.setStrokeColor(gray: 1, alpha: 1)
+        ctx.setLineWidth(1)
+        ctx.strokeEllipse(in: ring)
+      }
+      hint?.draw()
+      return
+    }
     if !editing, toolbar != nil {
       SelectionHandle.draw(in: ctx, selection: selection, bounds: bounds, active: resize?.handle)
     }
     var label = "\(Int(crop.width)) × \(Int(crop.height))"
     if toolbar != nil {
-      if !scrolling { label += "  ·  " + (review ? Strings.scrollReview : Strings.doubleCopy) }
+      if !scrolling && state.tool == .number { label += "  ·  " + Strings.placeNumber }
+      else if !scrolling { label += "  ·  " + (review ? Strings.scrollReview : Strings.doubleCopy) }
       else if !state.scrollSizeValid { label += "  ·  " + Strings.scrollMinimum }
     }
     let badge = NSAttributedString(
@@ -252,6 +343,9 @@ final class SelectionView: NSView {
   }
 
   func updateHint(at location: CGPoint?) {
+    if state.picking, !state.locked, let location {
+      sample(convert(location, from: nil))
+    }
     var next: ShotHint?
     if let location, let toolbar, toolbar.frame.contains(convert(location, from: nil)) {
       func anchor(in view: NSView) -> ShotHintAnchor? {
@@ -273,11 +367,16 @@ final class SelectionView: NSView {
     if hint != next { hint = next }
   }
 
-  override func mouseExited(with event: NSEvent) { updateHint(at: nil) }
+  override func mouseExited(with event: NSEvent) {
+    updateHint(at: nil)
+    if state.picking && !state.locked { sample(nil) }
+  }
 
   func reset() {
     hint = nil
     exportID = nil
+    state.picking = false
+    sample(nil)
     state.palette = false
     toolbar?.removeFromSuperview()
     toolbar = nil
@@ -305,9 +404,14 @@ final class SelectionView: NSView {
     if scrolling {
       state.scrollSizeValid = (try? ScrollTarget.local(selection, size: bounds.size)) != nil
     }
-    let size = CGSize(
-      width: min(scrolling ? 288 : 588, bounds.width - 16), height: state.tool == .text || state.palette ? 84 : 48)
-    toolbar?.frame = ShotLayout.toolbar(size, selection: selection, bounds: bounds)
+    let width: CGFloat = scrolling ? 288 : state.picking ? 510 : 684
+    let expanded = state.picking ? bounds.width < 526 : state.tool == .text || state.palette
+    let size = CGSize(width: min(width, bounds.width - 16), height: expanded ? 84 : 48)
+    var frame = ShotLayout.toolbar(size, selection: selection, bounds: bounds)
+    if state.picking && state.flipped {
+      frame.origin.y = frame.midY < bounds.midY ? bounds.maxY - size.height - 8 : 8
+    }
+    toolbar?.frame = frame
     needsDisplay = true
   }
 
@@ -341,11 +445,19 @@ final class SelectionView: NSView {
         modes?.isHidden = true
         start = p
       }
+    } else if state.picking {
+      sample(p, lock: true)
     } else if let handle = handle(at: p) {
       resize = SelectionResize(handle: handle, original: selection, press: p)
       refreshPointer(at: event.locationInWindow)
       needsDisplay = true
     } else if !scrolling && selection.contains(p) {
+      if state.tool == .number {
+        state.history.add(Mark(tool: .number, points: [pixels(p)], ink: NSColor(state.ink).cgColor,
+          width: (2 + state.width / 2) * scale))
+        needsDisplay = true
+        return
+      }
       if event.clickCount == 2 {
         export()
         return
@@ -401,6 +513,22 @@ final class SelectionView: NSView {
     }
   }
   func handle(_ event: NSEvent) -> Bool {
+    if state.picking {
+      switch Int(event.keyCode) {
+      case kVK_Escape: pick(false)
+      case kVK_ANSI_C where event.modifierFlags.contains(.command): copyColor()
+      case kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow:
+        if var p = target {
+          if event.keyCode == kVK_LeftArrow { p.x -= 1 }
+          if event.keyCode == kVK_RightArrow { p.x += 1 }
+          if event.keyCode == kVK_UpArrow { p.y += 1 }
+          if event.keyCode == kVK_DownArrow { p.y -= 1 }
+          readPixel(p, lock: true)
+        }
+      default: break
+      }
+      return true
+    }
     if event.keyCode == kVK_Escape {
       controller?.finish()
       return true
@@ -434,7 +562,7 @@ final class SelectionView: NSView {
   }
 
   func save() {
-    guard !scrolling, exportID == nil, resize == nil, controller != nil else { return }
+    guard !state.picking, !scrolling, exportID == nil, resize == nil, controller != nil else { return }
     controller?.setHidden(true)
     let panel = NSSavePanel()
     panel.allowedContentTypes = [.png]
@@ -450,7 +578,7 @@ final class SelectionView: NSView {
   enum Destination: Sendable { case copy, save(URL), pin }
 
   func export(_ destination: Destination = .copy) {
-    guard !scrolling, exportID == nil, resize == nil, controller != nil, !selection.isEmpty else { return }
+    guard !state.picking, !scrolling, exportID == nil, resize == nil, controller != nil, !selection.isEmpty else { return }
     let id = UUID()
     exportID = id
     let marks = state.history.marks
@@ -503,14 +631,43 @@ private struct ShotToolbar: View {
         Button(Strings.cancel) { state.view?.controller?.finish() }.shotHint(Strings.cancel)
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
         .flitGlass(radius: 19)
+    } else if state.picking {
+      ViewThatFits(in: .horizontal) {
+        HStack { formats; reading; colorActions }.fixedSize()
+        VStack { reading; HStack { formats; colorActions } }
+      }.frame(maxWidth: .infinity, maxHeight: .infinity).flitGlass(radius: 19)
     } else {
       markup
     }
   }
 
+  private var formats: some View {
+    Picker("sRGB", selection: $state.rgb) {
+      Text("HEX").tag(false)
+      Text("RGB").tag(true)
+    }.labelsHidden().pickerStyle(.segmented).frame(width: 108)
+  }
+
+  private var reading: some View {
+    Text(state.failure ?? state.value ?? Strings.lockColor)
+      .font(.system(size: 12, design: .monospaced)).frame(width: 152)
+  }
+
+  private var colorActions: some View {
+    HStack(spacing: 4) {
+      Button(state.copied ? Strings.copiedColor : Strings.copyColor) { state.view?.copyColor() }
+        .buttonStyle(.borderedProminent).disabled(!state.locked || state.value == nil)
+      icon("arrow.up.arrow.down", Strings.moveColorBar) {
+        state.flipped.toggle()
+        state.view?.positionTools()
+      }
+      icon("xmark", Strings.exitColor) { state.view?.pick(false) }
+    }
+  }
+
   private var markup: some View {
     VStack(spacing: 5) {
-      if let view = state.view, view.bounds.width < 604 {
+      if let view = state.view, view.bounds.width < 700 {
         ScrollView(.horizontal) { tools }.frame(height: 36)
       } else {
         tools
@@ -546,6 +703,10 @@ private struct ShotToolbar: View {
           state.view?.positionTools()
         }
       }
+      icon("eyedropper", Strings.sampleColor) { state.view?.pick(true) }
+      if let redact = state.redact, let view = state.view {
+        icon("shield.lefthalf.filled", Strings.redactShot) { redact(view) }
+      }
       Divider().frame(height: 18)
       Button {
         state.palette.toggle()
@@ -555,7 +716,7 @@ private struct ShotToolbar: View {
           .overlay(Circle().stroke(.secondary)).frame(width: 26, height: 30).contentShape(
             Rectangle())
       }.buttonStyle(.plain).shotHint(Strings.ink)
-      Slider(value: $state.width, in: 1...12, step: 1).frame(width: 58).shotHint(Strings.stroke)
+      Slider(value: $state.width, in: 1...12, step: 1).frame(width: 58).shotHint(state.tool == .number ? Strings.numberSize : Strings.stroke)
       Divider().frame(height: 18)
       icon("arrow.uturn.backward", Strings.undoMark) { state.undo() }.disabled(
         state.history.marks.isEmpty)

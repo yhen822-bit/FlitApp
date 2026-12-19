@@ -5,10 +5,10 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum MarkTool: Int, CaseIterable, Sendable {
-  case pen, arrow, rectangle, ellipse, text, mosaic, cover
+  case pen, arrow, rectangle, ellipse, text, number, mosaic, cover
   var symbol: String {
     [
-      "pencil.tip", "arrow.up.right", "rectangle", "circle", "textformat", "square.grid.3x3.fill",
+      "pencil.tip", "arrow.up.right", "rectangle", "circle", "textformat", "1.circle", "square.grid.3x3.fill",
       "rectangle.fill",
     ][rawValue]
   }
@@ -20,6 +20,11 @@ struct Mark: Sendable {
   var ink: CGColor
   var width: CGFloat
   var text = ""
+
+  var number = 1
+
+  // Bottom-left image pixels, matching SelectionView.crop. One operation per batch.
+  var masks: [CGRect] = []
 
   func draw(in ctx: CGContext, image: ShotImage) {
     guard let first = points.first, let last = points.last else { return }
@@ -55,6 +60,28 @@ struct Mark: Sendable {
     case .cover:
       ctx.setFillColor(CGColor(gray: 0, alpha: 1))
       ctx.fill(rect.integral)
+      for mask in masks { ctx.fill(mask.integral) }
+    case .number:
+      let radius = width * 3
+      let rgb = ink.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent,
+        options: nil)?.components ?? [0, 0, 0]
+      let light = 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2] > 0.55
+      let contrast = CGColor(gray: light ? 0 : 1, alpha: 1)
+      let disk = CGRect(x: first.x - radius, y: first.y - radius, width: 2 * radius, height: 2 * radius)
+      ctx.fillEllipse(in: disk)
+      ctx.setStrokeColor(contrast)
+      ctx.setLineWidth(radius / 12)
+      ctx.strokeEllipse(in: disk)
+      let label = String(number)
+      let size = radius * min(1.28, 2.55 / CGFloat(label.count))
+      let line = CTLineCreateWithAttributedString(NSAttributedString(string: label, attributes: [
+        NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil),
+        NSAttributedString.Key(kCTForegroundColorAttributeName as String): contrast,
+      ]))
+      let box = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+      ctx.textMatrix = .identity
+      ctx.textPosition = CGPoint(x: first.x - box.midX, y: first.y - box.midY)
+      CTLineDraw(line, ctx)
     case .mosaic:
       ctx.clip(to: rect.integral)
       ctx.interpolationQuality = .none
@@ -79,8 +106,18 @@ struct MarkHistory {
   private(set) var marks: [Mark] = []
   private(set) var undone: [Mark] = []
   mutating func add(_ mark: Mark) {
+    var mark = mark
+    if mark.tool == .number {
+      mark.number = (marks.last { $0.tool == .number }?.number ?? 0) + 1
+    }
     marks.append(mark)
     undone.removeAll()
+  }
+  mutating func redact(_ regions: [CGRect], within crop: CGRect) {
+    let boxes = regions.map { $0.intersection(crop) }.filter { !$0.isEmpty }
+    guard let first = boxes.first else { return }
+    add(Mark(tool: .cover, points: [first.origin, CGPoint(x: first.maxX, y: first.maxY)],
+      ink: CGColor(gray: 0, alpha: 1), width: 1, masks: Array(boxes.dropFirst())))
   }
   mutating func undo() { if let mark = marks.popLast() { undone.append(mark) } }
   mutating func redo() { if let mark = undone.popLast() { marks.append(mark) } }
