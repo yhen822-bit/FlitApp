@@ -95,6 +95,15 @@ struct SectionTitle: View {
   }
 }
 
+extension Section where Parent == SectionTitle, Content: View, Footer: View {
+  init(
+    _ title: String, symbol: String, @ViewBuilder content: () -> Content,
+    @ViewBuilder footer: () -> Footer = { EmptyView() }
+  ) {
+    self.init(content: content, header: { SectionTitle(text: title, symbol: symbol) }, footer: footer)
+  }
+}
+
 struct EmptyResults: View {
   let symbol: String
   let title: String

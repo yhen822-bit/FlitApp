@@ -376,7 +376,7 @@ struct ClipboardSettings: View {
       Section {
         ShortcutRow(keys: keys, name: "history", title: Strings.clipboard, initial: .history)
       }
-      Section {
+      Section(Strings.historyStorage, symbol: "clock.arrow.circlepath") {
         Toggle(Strings.pause, isOn: $model.config.paused)
         if let message = model.message { Text(message).foregroundStyle(.orange) }
         Picker(Strings.retention, selection: $model.config.days) {
@@ -387,20 +387,16 @@ struct ClipboardSettings: View {
         Picker(Strings.capacity, selection: $model.config.capacityMB) {
           ForEach([128, 256, 512, 1024, 2048, 4096], id: \.self) { Text("\($0) MB").tag($0) }
         }
-      } header: {
-        SectionTitle(text: Strings.historyStorage, symbol: "clock.arrow.circlepath")
       }
-      Section {
+      Section(Strings.textRecognition, symbol: "text.viewfinder") {
         Toggle(Strings.recognize, isOn: $model.config.recognize)
         Picker(Strings.recognition, selection: $model.config.accurate) {
           Text(Strings.fast).tag(false)
           Text(Strings.accurate).tag(true)
         }
         .disabled(!model.config.recognize)
-      } header: {
-        SectionTitle(text: Strings.textRecognition, symbol: "text.viewfinder")
       }
-      Section {
+      Section(Strings.excluded, symbol: "eye.slash") {
         ForEach(model.config.excluded, id: \.self) { id in
           LabeledContent(id) {
             Button(Strings.remove) { model.config.excluded.removeAll { $0 == id } }
@@ -417,8 +413,6 @@ struct ClipboardSettings: View {
             model.config.excluded.append(id)
           }
         }
-      } header: {
-        SectionTitle(text: Strings.excluded, symbol: "eye.slash")
       }
     }.formStyle(.grouped)
   }

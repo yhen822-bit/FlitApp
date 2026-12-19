@@ -162,12 +162,10 @@ struct SettingsView: View {
 
   private func generalForm(height: CGFloat, notesResized: @escaping () -> Void) -> some View {
     Form {
-      Section {
+      Section(Strings.startup, symbol: "power") {
         LoginItemControl()
-      } header: {
-        SectionTitle(text: Strings.startup, symbol: "power")
       }.id(SettingsPage.general)
-      Section {
+      Section(Strings.permissions, symbol: "hand.raised") {
         let access = state.clipboard.permissions
         VStack(spacing: 12) {
           permission(Strings.accessibility, access.accessibility)
@@ -192,8 +190,6 @@ struct SettingsView: View {
             Button(Strings.systemSettings) { ControlSettings.open() }
           }
         }
-      } header: {
-        SectionTitle(text: Strings.permissions, symbol: "hand.raised")
       }
       if state.storageFailed {
         Label(Strings.failed, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
@@ -239,13 +235,11 @@ struct SettingsView: View {
       } footer: {
         Text(Strings.keyboardHint)
       }
-      Section {
+      Section(Strings.launcherSection, symbol: "magnifyingglass") {
         Toggle(Strings.compact, isOn: $compact)
         Picker(Strings.screen, selection: $screen) {
           ForEach(Strings.screens.indices, id: \.self) { Text(Strings.screens[$0]).tag($0) }
         }
-      } header: {
-        SectionTitle(text: Strings.launcherSection, symbol: "magnifyingglass")
       }
       LauncherLayoutSection()
       LauncherBookmarkSection(bookmarks: state.bookmarks)
@@ -264,13 +258,11 @@ struct SettingsView: View {
       } footer: {
         Text(Strings.captureHint)
       }
-      Section {
+      Section(Strings.permissions, symbol: "hand.raised") {
         TimelineView(.periodic(from: .now, by: 2)) { _ in
           permission(Strings.screenAccess, CGPreflightScreenCaptureAccess())
         }
         Button(Strings.systemSettings) { state.shots.openPrivacy() }
-      } header: {
-        SectionTitle(text: Strings.permissions, symbol: "hand.raised")
       }
     }.formStyle(.grouped)
   }
@@ -288,25 +280,19 @@ struct SettingsView: View {
 
   private var windows: some View {
     Form {
-      Section {
+      Section(Strings.window, symbol: "macwindow") {
         spacing(Strings.edge, value: $edge)
         spacing(Strings.gap, value: $gap)
         Toggle(Strings.animate, isOn: $animate)
-      } header: {
-        SectionTitle(text: Strings.window, symbol: "macwindow")
       }
-      Section {
+      Section(Strings.widthCycle, symbol: "arrow.left.and.right") {
         WidthEditor(title: Strings.sideWidths, stored: $side, fallback: .side)
         WidthEditor(title: Strings.centerWidths, stored: $center, fallback: .center)
-      } header: {
-        SectionTitle(text: Strings.widthCycle, symbol: "arrow.left.and.right")
       } footer: {
         Text(Strings.widthHint)
       }
-      Section {
+      Section(Strings.shortcuts, symbol: "keyboard") {
         ForEach(WindowCommand.allCases, id: \.id, content: shortcut)
-      } header: {
-        SectionTitle(text: Strings.shortcuts, symbol: "keyboard")
       }
       let bound = WindowCommand.legacy.filter { state.keys.values[$0.id] != nil }
       if !bound.isEmpty {
@@ -360,15 +346,13 @@ struct LauncherBookmarkSection: View {
   let bookmarks: Bookmarks
 
   var body: some View {
-    Section {
+    Section(Strings.chromeBookmarks, symbol: "bookmark") {
       Toggle(
         Strings.searchBookmarks,
         isOn: Binding(get: { bookmarks.enabled }, set: { bookmarks.setEnabled($0) }))
       LabeledContent(Strings.bookmarkIndex) {
         Text(bookmarks.statusText).foregroundStyle(.secondary).lineLimit(2)
       }
-    } header: {
-      SectionTitle(text: Strings.chromeBookmarks, symbol: "bookmark")
     } footer: {
       Text(Strings.bookmarksHint)
     }
@@ -379,7 +363,7 @@ struct LauncherVisibilitySection: View {
   let commands: LauncherCommands
 
   var body: some View {
-    Section {
+    Section(Strings.showInLauncher, symbol: "command") {
       ForEach(LauncherFeature.allCases, id: \.self) { feature in
         Toggle(isOn: Binding(
           get: { commands.visibility(feature) != .hidden },
@@ -393,8 +377,6 @@ struct LauncherVisibilitySection: View {
         }
         .toggleStyle(.switch)
       }
-    } header: {
-      SectionTitle(text: Strings.showInLauncher, symbol: "command")
     } footer: {
       Text(Strings.commandVisibilityHint)
     }
