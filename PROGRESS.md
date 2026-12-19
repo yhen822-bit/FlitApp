@@ -913,3 +913,11 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - FLIT_UNIVERSAL=0 scripts/build-app.sh、scripts/build-dmg.sh、严格验签、hdiutil verify、SHA-256 校验、只读挂载 diff -qr 退出 0。叶证书与校验过发布哈希的 0.4.0（35）镜像逐字节相同。自签未公证。DMG 3,170,258 字节，SHA-256 8b637a6d5ea15272a5c9f577f77abf8be66255569f0fe03ba221e66de72b7cb3。
 - 隔离的 check-update.sh 副本使用真实更新流程、随机应用标识、本机回环和合成偏好，版本替换为 0.4.0 → 0.5.0，退出 0，16 项通过。重启与两种故障回滚均保留划词、剪贴板、快捷键偏好字节。构建与只读挂载应用依次执行 --smoke-test --system-only --check-bookmarks --check-history，均未锁屏，原断言各 16 项通过，退出 0，已推出。
 - 限本地开发测试。未安装、合主线、推送或发布。未改权限和电源。未验实际电源、物理键鼠与多屏、真实跨应用划词、其他机器、macOS 14、外网更新与正式包原位升级。下一步可在授权测试机按 README 复核。
+
+## 2026-12-20 · 0.5.1 (37) 退出候选本地验收
+
+- 自 74154d1 仅移植 9ff5701 为 5d7c66c，补中文说明、版本、正式入口断言和超时重试回归至 10131f4。未引入 704e4d3，保留性能材料。
+- 串行 FLIT_TEST_TRASH=1，Debug、Release 分别 swift build 与 swift test（--disable-automatic-resolution -j 2，测试加 --no-parallel）均退出 0。各 11 套 333 项零跳过，含临时废纸篓往返。FLIT_UNIVERSAL=0 scripts/build-app.sh 与 scripts/build-dmg.sh 均退出 0。arm64 DMG 为 3172247 字节，SHA-256 为 6ba9e20edefb50951384ba31a96561b345bf86e7c0b45b5201ab5f7f495506c7。
+- 严格签名、旧版叶证书比对、只读挂载内容比对通过。构建与镜像分别运行 --smoke-test --system-only --check-bookmarks --check-history，均退出 0，各 17 PASS，正式入口为 FlitApplication，菜单退出成功。
+- 禁止激活的隔离 AppKit 进程矩阵 17/17。5 秒超时取消后只记录恢复后的复制，再次退出成功。重复请求仅一次回复。慢写、失败、暂停、更新交接和已接纳截图通过，重开临时库核对附件、原始 PNG 和缩略图文件头。
+- 临时随机标识的签名夹具使用候选更新代码及回环服务，16 PASS，9 次重新启动保留三组合成偏好，含启动失败及观察期失败回滚，无虚假成功提示。手动、自动和两次回滚均验证父进程正常退出。未用正式包覆盖用户应用。证据、命令及复测脚本见本地 build/verify051/REPORT.md。未测公网、跨机、macOS 14、强杀及掉电。未安装或发布，后续由协调者决定。
