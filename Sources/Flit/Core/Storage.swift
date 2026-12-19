@@ -88,6 +88,8 @@ actor Storage {
   private init(root: URL) throws {
     self.root = root
     db = try Connection(root.appending(path: "Flit.sqlite").path)
+    // FAST can leave deleted text on overflow pages. Only change our own database.
+    try db.execute("PRAGMA secure_delete=ON")
   }
 
   private func transaction(_ body: () throws -> Void) throws {
