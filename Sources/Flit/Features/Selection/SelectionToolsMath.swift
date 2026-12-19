@@ -4,14 +4,29 @@ import Foundation
 struct SelectionToolsMath {
   private typealias Failure = SelectionTools.Failure
   private let bytes: [UInt8]
-  private let percentages: Bool
   private var index = 0
   private var operations = 0
   private var byte: UInt8 { index < bytes.count ? bytes[index] : 0 }
 
-  static func evaluate(_ input: String, percentages: Bool = false) throws -> String {
-    guard input.utf8.count <= 4096 else { throw Failure.tooLong }
-    var parser = Self(bytes: Array(input.utf8), percentages: percentages)
+  static func normalize(_ input: String) -> String {
+    guard !input.utf8.allSatisfy({ $0 < 128 }) else { return input }
+    return input.replacingOccurrences(of: "×", with: "*")
+      .replacingOccurrences(of: "÷", with: "/")
+      .replacingOccurrences(of: "−", with: "-")
+      .replacingOccurrences(of: "％", with: "%")
+  }
+
+  static func evaluate(_ input: String, forced: Bool = false) throws -> String {
+    guard input.utf8.prefix(4097).count <= 4096 else { throw Failure.tooLong }
+    try Task.checkCancellation()
+    let text = normalize(input)
+    // A failed date conversion must not turn a date or phone number into arithmetic.
+    if !forced, text.wholeMatch(of: /[0-9]{4}[-\/]+[0-9]+(?:[-\/]+[0-9]+)+/) != nil
+      || text.wholeMatch(of: /[0-9]{3,4}-[0-9]{3,4}-[0-9]{4}/) != nil
+    {
+      throw Failure.invalid
+    }
+    var parser = Self(bytes: Array(text.utf8))
     let result = try parser.expression(0, 0)
     guard parser.index == parser.bytes.count, parser.operations > 0 else { throw Failure.invalid }
     return NSDecimalNumber(decimal: result).stringValue
@@ -48,7 +63,7 @@ struct SelectionToolsMath {
     }
     if negative { lhs = -lhs }
     skip()
-    if percentages && byte == 37 {
+    if byte == 37 {
       var scaled = Decimal()
       guard NSDecimalMultiplyByPowerOf10(&scaled, &lhs, -2, .plain) == .noError,
         !scaled.isNaN else { throw Failure.arithmetic }

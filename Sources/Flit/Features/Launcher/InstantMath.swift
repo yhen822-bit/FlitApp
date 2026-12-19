@@ -20,10 +20,7 @@ enum InstantMath {
       text = text.trimmingCharacters(in: .whitespaces)
     }
     guard let first = text.first, first.isNumber || "+-−(.本".contains(first) else { return [] }
-    text = text.replacingOccurrences(of: "×", with: "*")
-      .replacingOccurrences(of: "÷", with: "/")
-      .replacingOccurrences(of: "−", with: "-")
-      .replacingOccurrences(of: "％", with: "%")
+    text = SelectionToolsMath.normalize(text)
 
     let expression: String
     let label: String
@@ -34,16 +31,10 @@ enum InstantMath {
       expression = "\(match.1)*\(match.2)%"
       label = Strings.annualInterest
     } else {
-      // Leave dates and phone numbers to other providers.
-      if !forced, text.wholeMatch(of: /[0-9]{4}[-\/]+[0-9]+(?:[-\/]+[0-9]+)+/) != nil
-        || text.wholeMatch(of: /[0-9]{3,4}-[0-9]{3,4}-[0-9]{4}/) != nil
-      {
-        return []
-      }
       expression = text
       label = Strings.calculation
     }
-    guard let value = try? SelectionToolsMath.evaluate(expression, percentages: true) else { return [] }
+    guard let value = try? SelectionToolsMath.evaluate(expression, forced: forced) else { return [] }
     return [(label, value)]
   }
 }

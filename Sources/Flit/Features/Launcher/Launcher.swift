@@ -272,6 +272,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   func hide() {
     side.clear()
     awakeQuery = nil
+    if results.rows.contains(where: { $0.instantInput != nil }) { results.rows = [] }
     parameters = nil
     results.parameterShortcut = nil
     results.history = false
