@@ -279,34 +279,19 @@ final class WindowActions {
   func notify(_ message: String, access: Bool = false, shortcut: Bool = false) {
     dismiss?.cancel()
     hud?.orderOut(nil)
-    let panel = NSPanel(
-      contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered,
-      defer: false)
-    panel.isOpaque = false
-    panel.backgroundColor = .clear
-    panel.level = .floating
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-    panel.hidesOnDeactivate = false
-    let view = NSHostingView(
-      rootView:
-        HStack(spacing: 12) {
-          SymbolTile(
-            symbol: shortcut ? "keyboard" : access ? "lock.fill" : "exclamationmark",
-            color: shortcut ? .blue : .orange, size: 28)
-          Text(message).font(.system(size: 14, weight: .medium))
-          if access {
-            Button(Strings.systemSettings) { ControlSettings.open() }
-          }
-        }.padding(.horizontal, 17).padding(.vertical, 13).flitGlass(radius: 23)
-    )
-    panel.contentView = view
-    panel.setContentSize(view.fittingSize)
-    panel.center()
-    panel.orderFrontRegardless()
-    hud = panel
-    dismiss = Task {
-      try? await Task.sleep(for: .seconds(shortcut ? 15 : (access ? 6 : 3)))
-      if !Task.isCancelled { panel.orderOut(nil) }
+    let panel = NSPanel.notice { _ in
+      HStack(spacing: 12) {
+        SymbolTile(
+          symbol: shortcut ? "keyboard" : access ? "lock.fill" : "exclamationmark",
+          color: shortcut ? .blue : .orange, size: 28)
+        Text(message).font(.system(size: 14, weight: .medium))
+        if access {
+          Button(Strings.systemSettings) { ControlSettings.open() }
+        }
+      }.padding(.horizontal, 17).padding(.vertical, 13).flitGlass(radius: 23)
     }
+    panel.center()
+    hud = panel
+    dismiss = panel.showNotice(for: shortcut ? 15 : (access ? 6 : 3))
   }
 }

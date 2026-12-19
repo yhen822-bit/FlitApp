@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 import Testing
 
 @testable import Flit
@@ -83,5 +83,19 @@ import Testing
         }
       }
     }
+  }
+}
+
+@Test @MainActor func noticePanelsStayIndependentAndDoNotActivate() {
+  _ = NSApplication.shared
+  let first = NSPanel.notice { _ in Text("First") }
+  let second = NSPanel.notice { _ in Text("Second") }
+  #expect(first !== second)
+  for panel in [first, second] {
+    #expect(!panel.isVisible && !panel.isKeyWindow)
+    #expect(panel.styleMask.contains(.nonactivatingPanel))
+    #expect(panel.level == .floating && !panel.hidesOnDeactivate && !panel.isOpaque)
+    #expect(panel.collectionBehavior == [.canJoinAllSpaces, .fullScreenAuxiliary])
+    #expect(panel.contentView?.fittingSize == panel.frame.size)
   }
 }

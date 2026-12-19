@@ -321,3 +321,29 @@ struct HoverButton: ButtonStyle {
       .onHover { hovered = $0 }
   }
 }
+
+extension NSPanel {
+  static func notice<Content: View>(@ViewBuilder content: (NSPanel) -> Content) -> NSPanel {
+    let panel = NSPanel(
+      contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered,
+      defer: false)
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.level = .floating
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    panel.hidesOnDeactivate = false
+    let view = NSHostingView(rootView: content(panel))
+    panel.contentView = view
+    panel.setContentSize(view.fittingSize)
+    return panel
+  }
+
+  @discardableResult
+  func showNotice(for seconds: Int) -> Task<Void, Never> {
+    orderFrontRegardless()
+    return Task {
+      try? await Task.sleep(for: .seconds(seconds))
+      if !Task.isCancelled { self.orderOut(nil) }
+    }
+  }
+}
