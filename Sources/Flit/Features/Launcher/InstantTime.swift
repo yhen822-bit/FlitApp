@@ -229,31 +229,9 @@ struct InstantTime {
 
   private func fromDate(_ text: String, millisecondsFirst: Bool = false) -> Rows {
     guard let year = Int(text.prefix(4)), year >= 1600,
-      let stamp = SelectionTools.timestamp(text)
+      let stamp = SelectionTools.timestamp(text, timeZone: zone)
     else { return [] }
-    let suffix = text.dropFirst(19)
-    if suffix.contains("Z") || suffix.contains("+") || suffix.contains("-") {
-      return timestamps(stamp.ms, millisecondsFirst: millisecondsFirst)
-    }
-    // Selection parses unzoned input as UTC. Resolve its wall clock in the supplied zone.
-    let wall = Date(timeIntervalSince1970: Double(stamp.ms) / 1000)
-    var utc = Calendar(identifier: .iso8601)
-    utc.timeZone = .gmt
-    let parts = utc.dateComponents([.hour, .minute, .second], from: wall)
-    guard let date = day(String(text.prefix(10))), let h = parts.hour, let m = parts.minute,
-      let s = parts.second
-    else { return [] }
-    func resolve(_ policy: Calendar.RepeatedTimePolicy) -> Date? {
-      calendar.date(
-        bySettingHour: h, minute: m, second: s, of: date, matchingPolicy: .strict,
-        repeatedTimePolicy: policy)
-    }
-    guard let instant = resolve(.first), calendar.isDate(instant, inSameDayAs: date),
-      instant == resolve(.last)
-    else { return [] }
-    return timestamps(
-      stamp.ms - Int64(zone.secondsFromGMT(for: instant)) * 1000,
-      millisecondsFirst: millisecondsFirst)
+    return timestamps(stamp.ms, millisecondsFirst: millisecondsFirst)
   }
 
   private func timestamps(_ ms: Int64, millisecondsFirst: Bool = false) -> Rows {

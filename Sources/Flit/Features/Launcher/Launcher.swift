@@ -186,12 +186,20 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
   private var renaming: Clip? { didSet { results.renaming = renaming != nil } }
   private var confirming = false
+  // Menu and Carbon entry points share this handoff, including history.
+  private(set) var ownsInput = false
+  func beginInputSession() {
+    ownsInput = true
+    state.selection.cancel()
+  }
+
   func toggle() {
     guard !state.shots.capturing else { return }
     if visible {
       hide()
       return
     }
+    beginInputSession()
     generation += 1
     let token = generation
     front.capture()
@@ -286,6 +294,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     backdrop.layer?.removeAnimation(forKey: "show")
     backdrop.layer?.removeAnimation(forKey: "scale")
     panel.orderOut(nil)
+    ownsInput = false
   }
 
   private var restoreKey = false
