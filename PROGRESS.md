@@ -694,3 +694,30 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 预览用最终代码复跑（19c2a37）退出 0：`launcher-favicons.png` 与 `-dark` 为 1360 × 816 像素，设置页两张为 1624 × 1272。离屏控件为未激活样式，设置页的隐私说明位于 812 × 636 窗口的可见区域之下，未出现在图中。
 - 清理：镜像已推出，临时挂载目录已删除，LaunchServices 中 build/Flit.app 与挂载路径的应用记录已注销。启动服务数据库里仍留有一条指向已推出卷 `/private/tmp/flit-candidate-mount.oJTENp` 的容器记录（`lsregister -u` 对已不存在的路径返回 -10814），由系统在下次扫描时清除。本机 `/Applications` 中的 Flit 未被触碰。
 - 供验收的材料均在未入库的 `build/` 下：`build/Flit.app`、`build/Flit-0.2.20-arm64.dmg` 与 `.sha256`、`build/verify/`（各命令的完整日志和 `candidate.diff`，即 `git diff 0a996bf..HEAD`）、`build/preview/`（七张预览图）。未推送、未合并、未打标签、未发布、未安装，未改动用户授权。
+
+## 2026-12-19 · 0.2.20（27）审查修复候选
+
+从 9e5d621 单独建分支。核对 origin/main 与远端 HEAD 同为 0a996bf，merge-base 也是 0a996bf。沿用网站图标功能和版号。只在新工作区、随机偏好域、合成目录和回环 HTTP 服务上验证，不触碰用户安装或真实 Chrome 数据。
+
+### 逐项修复与回归入口
+
+- 更新恢复在启动时记录来源与 ID，恢复、重验、暂存、交接各阶段复核取消状态和归属。清除等待项先同步摘除记录，异步只清对应 ID 的目录。直接 await 异步 prepare，保留 URLSession 取消链。见 reviewOffDuringRestore、cancelAndLaterClearTheRequest 和 check-update.sh 的 stall。
+- 待安装时以 latest、downloads、待装退避三者中最晚者为准，启动与唤醒不冲掉待装退避。无工作时不设定时器。见 reviewUpdate、原有限流与退避组。观察期以每秒一次确认辅助进程退出，辅助进程携版本回传失败，保留 pending 直到确认，见 verifyLateRollback 和即时、延迟两种退出夹具。
+- 图标按索引代次、行 ID、完整地址及有序配置验证请求。索引实变或关闭后替换整个 store，旧任务不能写回。正缓存复查各来源文件戳，SwiftUI 行任务每 3 秒查变化，同一代失败按退避最多重试两次。见 reviewProfiles 的双向切换、换库、在途和旧请求断言，以及 visibleBookmarkRetriesLockedDatabase 的真实 SQLite 锁。
+- 关闭后更换读取源和监听器，取消在途读取、构建并拒绝旧代发布。把合并别名写入 Entry，后台深比较，避开 Observation 自动比较。见 reviewProfiles、aliasOnlyChangeRefreshesVisibleQuery。
+- 文件与目录打开拒绝路径中符号链接，SQLite 启用 NOFOLLOW，仅读取 macOS 系统别名展开后的路径。书签从已打开描述符先检查文件类型和大小，最多读已知长度加一。节点超限停止遍历，过量、过深、损坏都保留上次完整结果和独立提示。失败戳 30 秒内跳过相同文件，变化立即重读。连续事件从首个事件起合并 400 ms，后续写不延后。见 reviewFiles、bookmarkSourceKeepsLastGoodReading、bookmarkAccountSourceLifecycle。
+- 性能夹具原先在构建索引前停止冷读计时，本次将索引构建纳入冷读时间，原阈值保留。此前标作 read+index 的冷读值不可直接对比。
+
+### 复测记录
+
+- 首次定向构建因继续修改输入文件退出 1。重跑中 O_NOFOLLOW_ANY 拒绝 Foundation 保留的 /var 临时路径，图标和书签夹具失败。仅展开 macOS 的 /var 和 /tmp 别名后，6 项定向通过。首轮 swift build 和 swift test 退出 0，202 项通过。补充可见行和别名用例后，204 项中 reviewUpdate 因另一测试发送系统唤醒通知多读时钟 4 次，退出 1。已在禁用且无任务时直接忽略唤醒，保留原断言。
+- 最终源码 f48a961，Swift 6.3.3 arm64。串行执行 swift build、swift test、swift test -c release 均退出 0，Debug 和 Release 各 204 项。单独启用 FLIT_TEST_BOOKMARK_PREVIEW=1 并指定 FLIT_BOOKMARK_PREVIEW 后运行 swift test -c release --skip-build --filter bookmarkPreviews 退出 0，像素断言通过，build/preview 下 7 张图。
+- 全套中 2 万条冷读加索引、热读、搜索 P95 分别为 Debug 1752 / 1 / 265.9 ms，Release 996 / 1 / 19.0 ms。图标冷读解码 P95 分别为 27 / 14 ms。单独串行重跑 Release bookmarkLargeFileStaysResponsive 和 bookmarkIconsAreBoundedAndAbandoned 均退出 0，书签 888 / 1 / 16.2 ms，图标 P95 小于 1 ms（整数毫秒截断），128 张缓存共 1024 次查询 38 ms，无新增 SQL。
+- FLIT_UNIVERSAL=0 scripts/build-app.sh、scripts/build-dmg.sh、hdiutil verify、shasum -a 256 -c、只读挂载后 diff -r 和两份 codesign --verify --strict --all-architectures 均退出 0。org.yhen.flit 0.2.20（27），arm64，最低 14.0，LSUIElement true，二进制未检出当前主目录路径。自签名未公证，叶证书 SHA-256 f54c2da1a632412f892d69dd53a40b6a7c7cf293d321293ab546f59fb7ef0164，与上一候选一致。build/Flit-0.2.20-arm64.dmg 共 2,734,392 字节，SHA-256 0ec8a1408112ac993d37f948d451bb6124f93e77399d306dc73a5d38de4bec06。构建及挂载应用分别执行 --smoke-test --system-only --check-bookmarks --check-history 均退出 0，各 15 条 PASS，含图标像素和关闭再开，已推出。
+- scripts/check-update.sh 无执行位，直接调用退出 126。改用 bash scripts/check-update.sh 退出 0，16 条 PASS。回环服务阻塞下载 8 秒，取消在 2 秒内完成。签名临时应用即时退出、启动 2 秒后退出均在 4 秒观察期触发回换，旧版禁用自动安装、封禁 v2.0.0，仅一次下载。晚退出前检查 pending 仍在且没有成功记录，回换后无成功通知。正常手动、自动、复用及重验、改包重下、替换新版本路径通过。
+- 原始输出位于 build/verify 下的 build-final、debug-final、release、perf-bookmark、perf-icons、preview、smoke、package、dmg、mounted、update 等 .log。保留首轮失败日志和 exits，候选差异见 candidate.diff。
+
+### 残余风险和下一步
+
+- 仅验证合成库和模拟负载。未测真实 Chrome 表结构、持续写入下的峰值内存和长期描述符、多显示器、锁屏或 macOS 14。WAL 仍只读已检查点内容。可见行定时检查会产生少量文件戳读取，重试耗尽后等文件变化或重新显示。400 ms 限制事件合并时间，不保证系统调度和索引完成时延。失败戳过期后在下次读取重试。关闭使旧任务失效，已进入的系统调用、JSON 解析等仍需返回后才能完全释放。
+- 辅助进程以 PID 存活判断观察期，未测 PID 被复用、辅助进程意外被杀或系统断电。未运行真实用户升级、跨机签名与权限验证。后续可在独立测试机重复上述检查。未安装、未改授权、未推送、合并、打标签或发布。
