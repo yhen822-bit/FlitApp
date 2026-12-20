@@ -116,6 +116,14 @@ actor Storage {
     }
   }
 
+  // Callers that only consume values need neither the record keys nor an intermediate dictionary.
+  func loadValues<T: Decodable & Sendable>(_ type: T.Type, scope: String) throws -> [T] {
+    let decoder = JSONDecoder()
+    return try db.execute("SELECT json FROM records WHERE scope=?", [scope]).map {
+      try decoder.decode(type, from: Data($0[0].utf8))
+    }
+  }
+
   func load<T: Decodable & Sendable>(_ type: T.Type, scope: String) throws -> [String: T] {
     let rows = try db.execute("SELECT id,json FROM records WHERE scope=?", [scope])
     return try Dictionary(

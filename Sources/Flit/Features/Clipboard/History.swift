@@ -148,7 +148,7 @@ extension Storage {
   }
 
   private func storedClips() throws -> [Clip] {
-    Array(try load(Clip.self, scope: "clips").values)
+    try loadValues(Clip.self, scope: "clips")
   }
 
   func history() throws -> [Clip] {
