@@ -200,3 +200,19 @@ import Testing
   Board.copy("resumed")
   #expect(poll())
 }
+
+@Test(.privateBoard) @MainActor func overlappingPromptRejectsLateCopy() async throws {
+  let model = Clipboard()
+  let board = Board.current
+  model.pauseForSelection(true)
+  let pending = try #require(model.pauseForSelection(false, pendingCopy: true))
+  model.pauseForSelection(true)
+  Board.copy("late previous value")
+  #expect(!model.canReadSelection(changeCount: board.changeCount))
+  await pending.value
+  #expect(!model.canReadSelection(changeCount: board.changeCount))
+  Board.copy("fresh second value")
+  #expect(model.canReadSelection(changeCount: board.changeCount))
+  model.pauseForSelection(false, pendingCopy: false)
+  #expect(!model.canReadSelection(changeCount: board.changeCount))
+}

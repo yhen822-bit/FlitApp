@@ -273,12 +273,23 @@ final class Clipboard {
   private var selectionPaused = false
   @ObservationIgnored private var selectionResume: Task<Void, Never>?
 
+  @ObservationIgnored private var selectionFloor = 0
+
+  // A prompt opened during an earlier guard may only read a new write
+  // after that guard ends. Never inspect the items to decide eligibility.
+  func canReadSelection(changeCount: Int) -> Bool {
+    selectionPaused && selectionResume == nil && changeCount > selectionFloor
+  }
+
   @discardableResult
   func pauseForSelection(_ paused: Bool, pendingCopy: Bool = true) -> Task<Void, Never>? {
     guard selectionPaused != paused else { return selectionResume }
     selectionPaused = paused
     // A new prompt must not shorten a previous unresolved copy's guard.
-    guard !paused else { return nil }
+    if paused {
+      selectionFloor = monitored.changeCount
+      return nil
+    }
     lastCount = monitored.changeCount
     guard pendingCopy else { return selectionResume }
     selectionResume?.cancel()
@@ -289,6 +300,7 @@ final class Clipboard {
       do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
       guard let self, !Task.isCancelled else { return }
       lastCount = monitored.changeCount
+      selectionFloor = lastCount
       selectionResume = nil
     }
     return selectionResume

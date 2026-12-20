@@ -371,6 +371,7 @@ struct ManualCopySession {
       let board = Board.current
       let count = board.changeCount
       guard let start = manualCopy?.start, count > start, original?.needsManualCopy == true,
+        app?.clipboard.canReadSelection(changeCount: count) == true,
         preferences.compatibilityMode, let anchor = original?.anchor,
         let items = board.pasteboardItems, !items.isEmpty, board.changeCount == count
       else { throw SelectionServicesError.empty }
