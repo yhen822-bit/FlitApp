@@ -970,3 +970,11 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - FLIT_UNIVERSAL=0 scripts/build-app.sh、scripts/build-dmg.sh 退出 0。arm64 镜像 3195884 字节，SHA-256 693d02cefe54924ff68292e1492322df00cfd3d008a34cba807629252ebbf449。验收脚本首次提取证书参数错误，修正为等号后重跑退出 0。只读挂载内容一致，双方严格验签，叶证书与已装 0.5.2 和项目固定身份一致，版本 0.5.3（39），LSUIElement 为 true。两包分别 --smoke-test --system-only --check-bookmarks --check-history 各 17 PASS，均正常菜单退出。bash scripts/check-update.sh 退出 0，回环独立签名夹具 16 PASS，含启动失败和观察期退出回滚，手动及自动重启保留偏好。
 - 使用新的隔离会话和 --inspect-ui --inspect-bookmarks --inspect-selection --system-only 启动完整签名应用。设置页确认合成目录拒绝后，NSOpenPanel 三次直接定位 Chrome，取消不改变来源，直接确认后索引两配置。撤销一个配置权限后保留另一个，终止指定测试 PID 并确认退出，恢复 POSIX 权限重启后仍跳过被拒来源。再次确认和下一次重启均 2 条 2 配置。普通 Chrome 独立临时配置实际添加回环网页书签，设置索引 1 条。键盘投递未命中非激活搜索框，改用 AX 设置实际搜索框后显示 1 条匹配，独立调试探针确认生产模型搜索及本地图标均为 1。
 - 在设置开启鼠标触发，普通 Chrome（无强制辅助参数）正文、文本框及 TextEdit 文稿，各常拖、无等待快拖和双击 3/3，27 次均由独立进程观察到选中 9 个字符、匹配合成原文、源保持前台、面板显示、Esc 关闭且保留选区。Chrome 首次约 2.70 秒观察到面板。关闭后 9 次均选中且面板不弹，单击及空选均未误触发。使用 CGEvent HID 事件，非物理鼠标。已关闭临时文稿、浏览器和应用，清理三组测试目录及偏好，停止回环服务，确认原前台恢复。未测试实际公司策略、TCC 隐私授权、个人配置、跨机或公网更新、macOS 14 及多屏。
+
+## 2026-12-20 · 0.5.3 精确窗口输入焦点本地回归
+
+- 基于 9adef58。正式包从 TextEdit 按 ⌥Space 搜 Resize Window 并回车，等待 600 ms 后键入 xyz，警告框仍为 656、422，原测试文稿长度 20→23。Move Window 亦未取得焦点。点击数字框后可以正常提交。原警告框在系统未切换前台应用时仍会显示。
+- 改为可成为键盘窗口的非激活 NSPanel，确认首字段有编辑器后再进入模态循环。新增两种命令的面板样式、首响应者、Tab 顺序和初始几何测试。调试与签名 Release 包按原路径复测，xyz 进入宽度框，文稿长度保持 23。非法回车保留面板、Esc 取消。纯键盘移动至 (400,380)、调整到 400×380 均成功，分别恢复到 (242,106,656,422)。
+- 本地证据在 build/qa052/hist53/REPORT.md。正式包采用临时 HOME、独立历史库和暂存恢复的偏好域，系统通用板实测 TextEdit、Preview、Chrome 本地页、Finder，原安装版测试期间退出，结束恢复。单屏覆盖默认启动器及历史热键、13 个旧布局、双窗口恢复及各常规几何命令。首次脚本把连续旧布局的还原误判为应回到第一次操作前，按规格改为逐项还原后通过。跨屏、系统权限、新旧系统差异、所有窗口最小化和慢写故障未验。
+- 首次 swift build 与修改源文件重叠，退出 1，重跑 swift build --disable-automatic-resolution -j 4、FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict build/Flit.app、git diff --check 均退出 0。首次 swift test 并行跑 350 项出现 19 个问题，涉及多项共享剪贴板和会话用例，新增面板测试通过。
+- swift test --no-parallel --disable-automatic-resolution -j 4 串行重跑退出 0，350 项全部通过。并行失败原因未逐项隔离。

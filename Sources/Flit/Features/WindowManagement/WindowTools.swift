@@ -17,39 +17,77 @@ extension WindowCommand {
   }
 }
 
-extension WindowActions {
-  func prompt(_ command: WindowCommand, before: CGRect) -> CGRect? {
+// Like the launcher, the dialog must take keyboard focus even when macOS
+// keeps the target application active. An ordinary NSAlert can leave typing
+// in the target document when a cooperative activation request is declined.
+@MainActor
+final class FramePanel: NSPanel {
+  let fields: [NSTextField]
+  override var canBecomeKey: Bool { true }
+  override var canBecomeMain: Bool { false }
+
+  init(_ command: WindowCommand, before: CGRect) {
     let move = command == .moveExact
-    let alert = NSAlert()
-    alert.messageText = command.title
-    alert.informativeText = move ? Strings.positionHint : Strings.sizeHint
     let labels = move ? ["X", "Y"] : Strings.dimensions
     let values = move ? [before.minX, before.minY] : [before.width, before.height]
-    let fields = values.map { NSTextField(string: String(Int($0.rounded()))) }
-    let stack = NSStackView()
-    stack.orientation = .horizontal
-    stack.spacing = 10
-    for index in fields.indices {
-      stack.addArrangedSubview(NSTextField(labelWithString: labels[index]))
-      fields[index].controlSize = .large
-      fields[index].bezelStyle = .roundedBezel
-      fields[index].setAccessibilityLabel(labels[index])
-      fields[index].widthAnchor.constraint(equalToConstant: 90).isActive = true
-      stack.addArrangedSubview(fields[index])
+    fields = values.map { NSTextField(string: String(Int($0.rounded()))) }
+    super.init(contentRect: .zero, styleMask: [.titled, .nonactivatingPanel],
+      backing: .buffered, defer: false)
+    title = command.title
+    level = .floating
+    collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+    let inputs = NSStackView()
+    inputs.orientation = .horizontal
+    inputs.spacing = 10
+    for (field, label) in zip(fields, labels) {
+      inputs.addArrangedSubview(NSTextField(labelWithString: label))
+      field.controlSize = .large
+      field.bezelStyle = .roundedBezel
+      field.setAccessibilityLabel(label)
+      field.widthAnchor.constraint(equalToConstant: 96).isActive = true
+      inputs.addArrangedSubview(field)
     }
-    stack.setFrameSize(stack.fittingSize)
-    alert.accessoryView = stack
-    alert.addButton(withTitle: Strings.applyFrame)
-    alert.addButton(withTitle: Strings.cancel)
-    alert.window.initialFirstResponder = fields[0]
+    let cancel = NSButton(title: Strings.cancel, target: self, action: #selector(cancelOperation(_:)))
+    cancel.keyEquivalent = "\u{1b}"
+    let apply = NSButton(title: Strings.applyFrame, target: self, action: #selector(submit))
+    apply.keyEquivalent = "\r"
+    let buttons = NSStackView(views: [cancel, apply])
+    buttons.orientation = .horizontal
+    let hint = NSTextField(labelWithString: move ? Strings.positionHint : Strings.sizeHint)
+    let stack = NSStackView(views: [hint, inputs, buttons])
+    stack.orientation = .vertical
+    stack.alignment = .trailing
+    stack.spacing = 16
+    stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 16, right: 20)
+    contentView = stack
+    setContentSize(stack.fittingSize)
+    initialFirstResponder = fields[0]
     fields[0].nextKeyView = fields[1]
-    NSApp.activate()
-    while alert.runModal() == .alertFirstButtonReturn {
-      if let frame = command.exactFrame(fields.map(\.stringValue), original: before) {
+    fields[1].nextKeyView = fields[0]
+    center()
+  }
+
+  @objc private func submit() { NSApp.stopModal(withCode: .OK) }
+
+  override func cancelOperation(_ sender: Any?) { NSApp.stopModal(withCode: .cancel) }
+}
+
+extension WindowActions {
+  func prompt(_ command: WindowCommand, before: CGRect) -> CGRect? {
+    let panel = FramePanel(command, before: before)
+    defer { panel.orderOut(nil) }
+    panel.makeKeyAndOrderFront(nil)
+    panel.fields[0].selectText(nil)
+    guard panel.isKeyWindow, panel.fields[0].currentEditor() != nil else {
+      NSSound.beep()
+      return nil
+    }
+    while NSApp.runModal(for: panel) == .OK {
+      if let frame = command.exactFrame(panel.fields.map(\.stringValue), original: before) {
         return frame
       }
       NSSound.beep()
-      fields[0].selectText(nil)
+      panel.fields[0].selectText(nil)
     }
     return nil
   }
