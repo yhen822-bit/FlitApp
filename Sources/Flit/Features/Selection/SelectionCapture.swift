@@ -77,6 +77,10 @@ extension SelectionSource {
   }
 }
 
+enum SelectionAttempt: Sendable {
+  case empty, unavailable, selection(SelectionReading)
+}
+
 @MainActor final class SelectionCaptureService {
   var onInvalidated: (() -> Void)?
   var excludedBundleIDs: Set<String> = [] { didSet { invalidate() } }
@@ -89,7 +93,8 @@ extension SelectionSource {
   private var focus: Task<Void, Never>?
   private var expiration: Task<Void, Never>?
   private var writing: Task<Bool, Never>?
-  private var reading: Task<SelectionReading?, Never>?
+  private var reading: Task<SelectionAttempt, Never>?
+  private(set) var unavailableAnchor: CGRect?
 
   convenience init() {
     self.init(source: SelectionAXSource()) {
@@ -118,6 +123,7 @@ extension SelectionSource {
   }
 
   func invalidate() {
+    unavailableAnchor = nil
     if let focus {
       focus.cancel()
       self.focus = nil
@@ -161,9 +167,14 @@ extension SelectionSource {
     guard let app = allowed(), maximumLength > 0 else { return nil }
     let id = generation
     let limit = maximumLength
-    let task = Task { @AXWorker [source] in
-      guard !Task.isCancelled else { return nil as SelectionReading? }
-      return source.read(pid: app.pid, limit: limit, geometry: true)
+    let chrome = app.bundleID == "com.google.Chrome"
+    let task = Task { @AXWorker [source] () -> SelectionAttempt in
+      guard !Task.isCancelled else { return .empty }
+      if let ax = source as? SelectionAXSource, chrome || app.bundleID == "com.apple.Safari" {
+        return await ax.browserSelection(pid: app.pid, chrome: chrome, limit: limit)
+      }
+      guard let value = source.read(pid: app.pid, limit: limit, geometry: true) else { return .empty }
+      return .selection(value)
     }
     reading = task
     let result = await withTaskCancellationHandler {
@@ -173,8 +184,10 @@ extension SelectionSource {
     }
     guard generation == id else { return nil }
     reading = nil
-    guard !Task.isCancelled, let value = result, value.pid == app.pid,
-      let now = allowed(), now.pid == app.pid, now.bundleID == app.bundleID,
+    guard !Task.isCancelled, let now = allowed(), now.pid == app.pid, now.bundleID == app.bundleID
+    else { return nil }
+    if case .unavailable = result { unavailableAnchor = now.anchor(nil) }
+    guard case .selection(let value) = result, value.pid == app.pid,
       value.unsupported ? allowManualCopy : value.range.length > 0, value.range.length <= limit,
       value.text.utf16.count <= limit,
       value.unsupported || !value.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -195,7 +208,8 @@ extension SelectionSource {
     }
     return SelectionSnapshot(
       text: value.text, anchor: app.anchor(value.bounds),
-      isEditable: value.editable && !value.unsupported, needsManualCopy: value.unsupported, id: id)
+      // Chrome advertises AXSelectedText as settable but can acknowledge a no-op.
+      isEditable: !chrome && value.editable && !value.unsupported, needsManualCopy: value.unsupported, id: id)
   }
 
   func replace(_ snapshot: SelectionSnapshot, with text: String) async -> Bool {

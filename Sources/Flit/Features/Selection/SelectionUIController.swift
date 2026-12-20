@@ -60,7 +60,7 @@ final class SelectionToolbarController {
       swatch: swatch, actions: actions, result: result, available: visibleFrame.size)
     expandLongResult()
     render()
-    if Preferences.testSuite == nil {
+    if SelectionHost.liveSelection {
       panel.orderFrontRegardless()
       monitorClicks()
     }

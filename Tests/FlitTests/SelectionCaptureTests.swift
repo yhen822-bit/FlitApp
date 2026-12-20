@@ -64,6 +64,23 @@ import Testing
     #expect(await source.writes == 0)
   }
 
+  @Test func chromeNeverWritesEvenWhenAXClaimsEditable() async throws {
+    let source = SelectionFixture()
+    await source.set()
+    let service = SelectionCaptureService(source: source) {
+      SelectionContext(pid: 10, bundleID: "com.google.Chrome", primaryHeight: 900, pointer: .zero)
+    }
+    service.excludedBundleIDs = ["com.google.Chrome"]
+    #expect(await service.capture() == nil)
+    #expect(await source.reads == 0)
+    service.excludedBundleIDs = []
+    let selection = try #require(await service.capture())
+    #expect(selection.text == "abc")
+    #expect(!selection.isEditable)
+    #expect(await service.replace(selection, with: "ABC") == false)
+    #expect(await source.writes == 0)
+  }
+
   @Test func singleUse() async throws {
     let source = SelectionFixture()
     await source.set()

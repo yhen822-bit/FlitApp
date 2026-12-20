@@ -3,6 +3,8 @@ import Carbon.HIToolbox
 import NaturalLanguage
 
 @MainActor @Observable final class SelectionHost: NSObject {
+  static let liveSelection = Preferences.testSuite == nil ||
+    (Preferences.inspectionID != nil && CommandLine.arguments.contains("--inspect-selection"))
   typealias Action = SelectionTools.Action
   typealias Grant = SelectionServicesWeb.Grant
   private let storage: Preferences
@@ -27,9 +29,13 @@ import NaturalLanguage
   }
 
   @ObservationIgnored private lazy var triggers = SelectionTriggers(service: capture) {
-    [weak self] snapshot, _ in
-    guard let snapshot else { return }
-    self?.present(snapshot)
+    [weak self] snapshot, trigger in
+    guard let self else { return }
+    if let snapshot {
+      self.present(snapshot)
+    } else if trigger != .mouse, let anchor = self.capture.unavailableAnchor {
+      self.show(anchor, [], .error("浏览器未提供可读取的选区。请重新选词后再试，或用截图识别文字。"))
+    }
   }
 
   init(
@@ -65,7 +71,7 @@ import NaturalLanguage
     self.launcher = launcher
     app.shots.selectionHost = self
     app.links.selectionChanged = { [weak self] in self?.reconcile() }
-    if Preferences.testSuite != nil { return }
+    if !Self.liveSelection { return }
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(cancel),
       name: NSWorkspace.didDeactivateApplicationNotification, object: nil)
@@ -84,7 +90,7 @@ import NaturalLanguage
     triggers.delayMilliseconds = preferences.delayMilliseconds
     triggers.compatibility = preferences.compatibilityMode
     web.networkEnabled = preferences.networkEnabled
-    if app != nil && Preferences.testSuite == nil {
+    if app != nil && Self.liveSelection {
       app?.keys.setSelectionEnabled(preferences.enabled)
       triggers.configure(
         mouse: preferences.enabled && preferences.mouseSelection,
@@ -157,7 +163,7 @@ import NaturalLanguage
   ]
   private static let prefix = "selection.key."
   private func navigation(_ active: Bool) {
-    guard Preferences.testSuite == nil else { return }
+    guard Self.liveSelection else { return }
     for code in Self.navigation {
       let key = Shortcut(code: UInt32(code), modifiers: 0, label: "")
       if !CarbonRegistry.shared.replace(Self.prefix + String(code), active ? key : nil),

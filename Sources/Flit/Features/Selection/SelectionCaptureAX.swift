@@ -24,6 +24,64 @@ struct SelectionAXSource: SelectionSource {
     return result
   }
 
+  // Chrome advertises this optional attribute on its application element. A cold
+  // renderer may publish focus about two seconds after the request, even when
+  // the setter reports notImplemented. Only the subsequent AX reads count.
+  private func requestAccessibility(_ app: AXUIElement) {
+    let key = "AXEnhancedUserInterface"
+    var names: CFArray?
+    var writable = DarwinBoolean(false)
+    guard AXUIElementCopyAttributeNames(app, &names) == .success,
+      (names as? [String])?.contains(key) == true,
+      AXUIElementIsAttributeSettable(app, key as CFString, &writable) == .success,
+      writable.boolValue, attribute(app, key) as? Bool == false,
+      !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
+      attribute(app, kAXFrontmostAttribute) as? Bool == true
+    else { return }
+    _ = AXUIElementSetAttributeValue(app, key as CFString, kCFBooleanTrue)
+  }
+
+  func browserSelection(pid: pid_t, chrome: Bool, limit: Int) async -> SelectionAttempt {
+    let app = AXUIElementCreateApplication(pid)
+    guard AXUIElementSetMessagingTimeout(app, 0.15) == .success,
+      !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
+      attribute(app, kAXFrontmostAttribute) as? Bool == true,
+      let window = element(app, kAXFocusedWindowAttribute, pid: pid)
+    else { return .empty }
+
+    let waits = chrome ? [0, 150, 650, 1400, 600] : [0, 150]
+    for delay in waits {
+      if delay > 0 {
+        do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .empty }
+      }
+      guard !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
+        attribute(app, kAXFrontmostAttribute) as? Bool == true,
+        let current = element(app, kAXFocusedWindowAttribute, pid: pid),
+        CFEqual(window, current)
+      else { return .empty }
+      var raw: CFTypeRef?
+      let status = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &raw)
+      if status == .noValue {
+        if chrome && delay == 0 { requestAccessibility(app) }
+        continue
+      }
+      guard status == .success, let raw, CFGetTypeID(raw) == AXUIElementGetTypeID(),
+        let (owner, control) = focused(pid), CFEqual(owner, window), CFEqual(control, raw)
+      else { return .empty }
+      if let value = read(pid: pid, limit: limit, geometry: true) {
+        guard CFEqual(value.window, window), CFEqual(value.control, control) else { return .empty }
+        return .selection(value)
+      }
+      // Never infer a text selection from the page contents or a different element.
+      guard attribute(control, kAXRoleAttribute) as? String == "AXWebArea",
+        attribute(control, kAXSelectedTextRangeAttribute) == nil,
+        let (last, target) = focused(pid), CFEqual(last, window), CFEqual(control, target)
+      else { return .empty }
+      return .unavailable
+    }
+    return .unavailable
+  }
+
   private func focused(_ pid: pid_t) -> (AXUIElement, AXUIElement)? {
     guard !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return nil }
     let app = AXUIElementCreateApplication(pid)
