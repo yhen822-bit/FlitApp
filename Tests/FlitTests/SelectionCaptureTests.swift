@@ -189,21 +189,29 @@ import Testing
     triggers.stop()
   }
 
-  @Test(arguments: [2, 3])
+  @Test(.timeLimit(.minutes(1)), arguments: [2, 3])
   func keyboardActivityCancelsMouseCapture(at observation: Int) async throws {
     let source = SelectionFixture()
     await source.set()
     let service = SelectionCaptureService(source: source) { app }
     var events: [SelectionTriggers.Trigger] = []
-    let triggers = SelectionTriggers(service: service) { _, reason in events.append(reason) }
+    // Await the injected interruption, not a timer competing for MainActor.
+    // An unexpected delivery also releases the waiter so the assertions fail.
+    let (signal, completion) = AsyncStream<Void>.makeStream()
+    let triggers = SelectionTriggers(service: service) { _, reason in
+      events.append(reason)
+      completion.finish()
+    }
     triggers.delayMilliseconds = 0
     var checks = 0
     triggers.keyDownCount = {
       checks += 1
+      if checks == observation { completion.finish() }
       return checks < observation ? 7 : 8
     }
     triggers.wake(.mouse)
-    try await Task.sleep(for: .milliseconds(250))
+    var waiter = signal.makeAsyncIterator()
+    _ = await waiter.next()
     #expect(checks == observation)
     #expect(events.isEmpty)
     #expect(await source.reads == (observation == 2 ? 0 : 1))
