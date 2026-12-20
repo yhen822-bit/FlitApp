@@ -131,6 +131,22 @@ struct SelectionIntegrationTests {
     #expect(app.clipboard.entries.isEmpty)
   }
 
+  @Test func mousePreferenceRoundTrip() throws {
+    let suite = "Flit.Test." + UUID().uuidString
+    let storage = Preferences(try #require(UserDefaults(suiteName: suite)))
+    defer { storage.defaults.removePersistentDomain(forName: suite) }
+    _ = NSApplication.shared
+    let host = SelectionHost(storage: storage)
+    #expect(host.preferences.enabled && !host.preferences.mouseSelection)
+    #expect(!host.preferences.doubleOption && host.preferences.delayMilliseconds == 300)
+    for enabled in [true, false] {
+      host.preferences.mouseSelection = enabled
+      let restored = SelectionHost(storage: storage)
+      #expect(restored.preferences.mouseSelection == enabled)
+      #expect(!restored.preferences.doubleOption)
+    }
+  }
+
   @Test func hotkeyMigration() throws {
     let suite = "Flit.Test." + UUID().uuidString
     let storage = Preferences(try #require(UserDefaults(suiteName: suite)))

@@ -123,6 +123,27 @@ import Testing
     triggers.stop()
   }
 
+  @Test func mouseGestures() {
+    var mouse = SelectionMouseGesture()
+    func release() -> Bool { mouse.up() }
+    #expect(!release())
+    mouse.down(at: .zero, clickCount: 1)
+    mouse.drag(to: CGPoint(x: 2, y: 2))
+    #expect(!release())
+    mouse.down(at: .zero, clickCount: 1)
+    mouse.drag(to: CGPoint(x: 0, y: -3))
+    mouse.drag(to: .zero)
+    #expect(release())
+    mouse.down(at: .zero, clickCount: 2)
+    #expect(release())
+    #expect(!release())
+    mouse.down(at: .zero, clickCount: 3)
+    #expect(!release())
+    mouse.down(at: .zero, clickCount: 2)
+    mouse.down(at: .zero, clickCount: 1)
+    #expect(!release())
+  }
+
   @Test func taps() {
     for count: UInt32 in [0, 1] {
       var taps = SelectionOptionTaps()

@@ -28,6 +28,28 @@ struct SelectionOptionTaps {
   }
 }
 
+struct SelectionMouseGesture {
+  private var start: CGPoint?
+  private var dragged = false
+  private var doubleClick = false
+
+  mutating func down(at point: CGPoint, clickCount: Int) {
+    start = point
+    dragged = false
+    doubleClick = clickCount == 2
+  }
+
+  mutating func drag(to point: CGPoint) {
+    guard let start, !dragged else { return }
+    dragged = hypot(point.x - start.x, point.y - start.y) >= 3
+  }
+
+  mutating func up() -> Bool {
+    defer { self = Self() }
+    return start != nil && (dragged || doubleClick)
+  }
+}
+
 @MainActor final class SelectionTriggers {
   var compatibility = false
   var delayMilliseconds = 300
@@ -40,8 +62,7 @@ struct SelectionOptionTaps {
   private var monitor: Any?
   private var pending: Task<Void, Never>?
   private var taps = SelectionOptionTaps()
-  private var start: CGPoint?
-  private var dragged = false
+  private var mouse = SelectionMouseGesture()
   private var gestureGeneration: UUID?
 
   init(
@@ -72,9 +93,8 @@ struct SelectionOptionTaps {
   func cancel() {
     pending?.cancel()
     pending = nil
-    start = nil
+    mouse = SelectionMouseGesture()
     gestureGeneration = nil
-    dragged = false
     taps = SelectionOptionTaps()
     service.invalidate()
   }
@@ -88,22 +108,19 @@ struct SelectionOptionTaps {
     }
     if gestureGeneration != service.generation {
       taps = SelectionOptionTaps()
-      start = nil
-      dragged = false
+      mouse = SelectionMouseGesture()
       gestureGeneration = service.generation
     }
     switch event.type {
     case .leftMouseDown:
       cancel()
       gestureGeneration = service.generation
-      start = NSEvent.mouseLocation
+      // Use the position recorded at event time even if the main queue was busy.
+      mouse.down(at: event.locationInWindow, clickCount: event.clickCount)
     case .leftMouseDragged:
-      guard let start, !dragged else { return }
-      let point = NSEvent.mouseLocation
-      dragged = hypot(point.x - start.x, point.y - start.y) >= 3
+      mouse.drag(to: event.locationInWindow)
     case .leftMouseUp:
-      start = nil
-      if dragged { wake(.mouse) }
+      if mouse.up() { wake(.mouse) }
     case .flagsChanged:
       guard event.keyCode == kVK_Option || event.keyCode == kVK_RightOption else {
         taps = SelectionOptionTaps()

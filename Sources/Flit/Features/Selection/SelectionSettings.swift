@@ -51,9 +51,10 @@ struct SelectionSettingsView: View {
     Form {
       Section("划词工具栏", symbol: "text.cursor") {
         Toggle("启用划词工具栏", isOn: $preferences.enabled)
-        Text("需要辅助功能权限。面板打开时用方向键选择、回车执行、Esc 关闭。").font(.caption).foregroundStyle(.secondary)
+        Text("请在「系统设置 → 隐私与安全性 → 辅助功能」中允许 Flit。面板打开时用方向键选择、回车执行、Esc 关闭。").font(.caption).foregroundStyle(.secondary)
         ShortcutRow(keys: keys, name: SelectionPreferences.shortcutName, title: "显示工具栏", initial: .selection)
         Toggle("鼠标划选后显示", isOn: $preferences.mouseSelection)
+        Text("拖选文字或双击鼠标选词后显示。单击不会触发。").font(.caption).foregroundStyle(.secondary)
         Stepper("显示延迟  \(preferences.delayMilliseconds) 毫秒",
                 value: $preferences.delayMilliseconds, in: 0...1500, step: 50)
           .disabled(!preferences.mouseSelection)
