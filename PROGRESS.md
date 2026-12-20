@@ -978,3 +978,11 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 本地证据在 build/qa052/hist53/REPORT.md。正式包采用临时 HOME、独立历史库和暂存恢复的偏好域，系统通用板实测 TextEdit、Preview、Chrome 本地页、Finder，原安装版测试期间退出，结束恢复。单屏覆盖默认启动器及历史热键、13 个旧布局、双窗口恢复及各常规几何命令。首次脚本把连续旧布局的还原误判为应回到第一次操作前，按规格改为逐项还原后通过。跨屏、系统权限、新旧系统差异、所有窗口最小化和慢写故障未验。
 - 首次 swift build 与修改源文件重叠，退出 1，重跑 swift build --disable-automatic-resolution -j 4、FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict build/Flit.app、git diff --check 均退出 0。首次 swift test 并行跑 350 项出现 19 个问题，涉及多项共享剪贴板和会话用例，新增面板测试通过。
 - swift test --no-parallel --disable-automatic-resolution -j 4 串行重跑退出 0，350 项全部通过。并行失败原因未逐项隔离。
+
+## 2026-12-20 · 0.5.4（40）窗口输入连续键入复验
+
+- 9adef58 基线，43b2fdb 原修复的常速输入通过，但 TextEdit 中 Move Window 回车后立即以约 8 ms 间隔敲 123，X 只得到 12，原文出现变化。仅把第二面板提前显示也在 25 ms 档出现 X 为 23。现复用启动器的键盘窗口，AX 异步返回时不覆盖已编辑字段，失焦取消，结束后恢复原视图及响应者。直接命令热键保留独立非激活面板。变更限该路径及必要测试、版本与说明。
+- 本地证据在 build/verify054/REPORT.md、matrix.log 及 parallel-summary.log。签名应用 --inspect-ui，普通 Chrome 临时配置本地编辑页和 TextEdit 合成文稿，⌥Space 搜索 Move Window、Resize Window 后回车，0/5/12/25/50/100 ms 起输入。两应用共 24/24 次得到 123，Esc、无效值、修正、Tab、确认、四次切焦及两窗各自恢复通过。真实 HID 合成事件，外部核对原文、焦点及坐标尺寸。物理键盘、其他系统及双屏未测。已恢复原安装版和前台。
+- 默认并行 Debug 9adef58 两次分别 26、20 个问题，43b2fdb 上轮 19 个，本轮 27 个。24 个在基线相同行出现，另 1 个媒体粘贴板断言上轮已失败，更新通知 2 个断言本轮并行独有。多用例跨异步操作共享测试粘贴板，亦有时间阈值失败，未逐项确认根因。三项面板用例并行通过。基线相关筛选串行 17 项及补测 2 项均通过。
+- FLIT_UNIVERSAL=0 scripts/build-app.sh、scripts/build-dmg.sh、bash scripts/check-update.sh 均退出 0。arm64 DMG 3200275 字节，SHA-256 b53b378bf46548b5a27cb3cda8ed00081aa56047460a1b5d9e71592b88cc2921。只读挂载与构建包一致，严格验签和叶证书核对通过。与其他测试重叠的两轮冒烟分别在挂载包、构建包历史检查中途退出 1，具体原因未确认。停止其他桌面测试后重跑，两个包各 17 PASS 正常菜单退出，回环更新与回滚 16 PASS。未发布、推送或安装候选。
+- 3f6d6ae，FLIT_TEST_TRASH=1，Debug 及 Release 各执行 swift build 和 swift test（--disable-automatic-resolution -j 4，测试加 --no-parallel）均退出 0，各 11 套 352 项通过，含实际临时废纸篓往返。git diff --check、镜像与签名主程序摘要复核通过。并行运行局限仍保留。
