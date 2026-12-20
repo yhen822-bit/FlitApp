@@ -70,3 +70,21 @@ import Testing
   catalog.apps = []
   #expect(catalog.favorites.isEmpty && catalog.candidates.isEmpty)
 }
+
+@Test @MainActor func sameNameAppsKeepTheirIdentities() throws {
+  let catalog = AppCatalog()
+  let twins = ["org.example.one", "org.example.two"].map {
+    IndexedApp(id: $0, name: "Twin", version: "1",
+      url: URL(fileURLWithPath: "/test/" + $0 + "/Twin.app"), terms: ["twin"])
+  }
+  catalog.apps = twins
+  #expect(catalog.settingsName(twins[0]) == "Twin · org.example.one")
+  #expect(catalog.settingsName(twins[1]) == "Twin · org.example.two")
+  var rank = Ranking()
+  let assigned = rank.alias("short", for: twins[0].id)
+  try #require(assigned)
+  let match = try #require(Fuzzy.search(rank.rows(twins), query: "short", ranking: rank).first)
+  #expect(match.alias == "short" && match.subtitle == twins[0].id)
+  catalog.apps = [twins[0]]
+  #expect(catalog.settingsName(twins[0]) == "Twin")
+}

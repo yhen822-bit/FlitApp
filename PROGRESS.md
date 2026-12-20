@@ -1050,3 +1050,9 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 从 e867bb6 独立推进，未带入 3872719 台账。核对唤醒测试方法体与其父版相同，7 处断言均保留。Safari 原生地址栏替换后 AX 值准确，未提交。改选、同窗换控件后旧面板关闭。Safari 和普通 Chrome 两类网页编辑区转换复制准确、原文保持，TextEdit 替换并落盘。兼容 4096 单元正常，4097 拒绝，三类多项目均拒绝，提示期未入库。基线实际设置授权、撤销、模板变更及取消路径只产生一次预期的本机回环请求。
 - build/v57/REPORT.md、times、results。swift build、scripts/build-app.sh、scripts/build-dmg.sh 均退出 0。FLIT_TEST_TRASH=1，Debug 和 Release 串行、默认并行两轮，四轮各 360 项通过。相同证书 arm64 构建包与只读挂载包逐文件相同，独立冒烟各 17 PASS。scripts/check-update.sh 隔离回环 16 PASS，含两类回滚。验证分时运行，所有退出码均为 0。
 - 镜像位于 build/v57/dev/build/Flit-0.5.7-arm64.dmg，SHA-256 为 debc8dfbaa7e73a6a7cdaa044ba97149336c6ea7fad619c8d17ee0cd34fe823f。仍需跨机、多屏、其他浏览器版本和公网发布后验证。已恢复现场，未安装、合并、推送或发布。
+
+### #81 同名应用识别（2026-12-20，本地开发）
+
+- 7bbf652 的两个同名同图标临时包在「添加应用」中无法区分。给第一项设置别名后，启动器所选行重复别名，丢失 Bundle ID。目录变化时缓存同名集合，仅为重名的设置项补标识。启动器继续用原副标题，别名单独检索与显示。
+- 新增回归测试覆盖两个标识、别名命中、移除重名后恢复短名称。首次可变调用放在断言宏内编译失败，拆分后针对性 3 项通过。swift build、FLIT_TEST_TRASH=1 swift test 默认并行 361 项均退出 0。
+- 同源隔离目录仅含可执行目标，scripts/build-app.sh 成功，签名严格校验及原证书比对通过。完整应用实测添加、快捷键行、管理、别名选中、下键切换及复制第二项标识正确。签名应用 --smoke-test --system-only --check-bookmarks --check-history 退出 0。证据见 build/a57/REPORT.md。超长同名截断与受限目录未验，未安装或发布。

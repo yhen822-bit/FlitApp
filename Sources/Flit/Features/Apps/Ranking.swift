@@ -66,7 +66,6 @@ struct Ranking: Sendable, Codable {
       if let alias = aliases[app.id] {
         row.alias = alias
         row.terms.append(alias)
-        row.subtitle = alias
       }
       return row
     }

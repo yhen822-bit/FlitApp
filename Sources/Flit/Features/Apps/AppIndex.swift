@@ -158,7 +158,19 @@ final class AppCatalog {
   private let index = AppIndex()
   private(set) var candidates: [ResultRow] = []
   private(set) var favorites: [ResultRow] = []
-  var apps: [IndexedApp] = [] { didSet { rebuild() } }
+  private var duplicateNames: Set<String> = []
+  var apps: [IndexedApp] = [] {
+    didSet {
+      var seen = Set<String>()
+      duplicateNames = Set(apps.compactMap { seen.insert($0.name).inserted ? nil : $0.name })
+      rebuild()
+    }
+  }
+
+  func settingsName(_ app: IndexedApp) -> String {
+    duplicateNames.contains(app.name) ? app.name + " · " + app.id : app.name
+  }
+
   private func rebuild() {
     candidates = ranking.rows(apps)
     favorites = Array(Fuzzy.search(candidates, query: "", ranking: ranking).prefix(8))

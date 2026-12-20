@@ -167,7 +167,8 @@ struct AppSettings: View {
                   HStack {
                     Image(nsImage: AppIcons.icon(app.url.path)).resizable().frame(
                       width: 24, height: 24)
-                    Text(app.name)
+                    Text(catalog.settingsName(app)).lineLimit(1).truncationMode(.middle)
+                      .help(app.url.path)
                     Spacer()
                     Image(systemName: "plus.circle").foregroundStyle(.secondary)
                   }.contentShape(Rectangle())
@@ -187,7 +188,8 @@ struct AppSettings: View {
           if let app {
             Image(nsImage: AppIcons.icon(app.url.path)).resizable().frame(width: 30, height: 30)
           }
-          Text(app?.name ?? (Strings.missingApp + " · " + name.dropFirst(4))).lineLimit(1)
+          Text(app.map { catalog.settingsName($0) } ?? (Strings.missingApp + " · " + name.dropFirst(4)))
+            .lineLimit(1).truncationMode(.middle)
           Spacer()
           ShortcutRow(keys: keys, name: name, title: "", initial: nil).fixedSize()
           Button {
@@ -256,7 +258,7 @@ private struct SearchManagement: View {
       List(filtered, selection: $selection) { app in
         HStack {
           Toggle(
-            app.name,
+            catalog.settingsName(app),
             isOn: Binding(
               get: { !catalog.ranking.disabled.contains(app.id) },
               set: { active in
@@ -264,7 +266,8 @@ private struct SearchManagement: View {
               })
           ).toggleStyle(.checkbox).labelsHidden()
           Image(nsImage: AppIcons.icon(app.url.path)).resizable().frame(width: 30, height: 30)
-          Text(app.name).fontWeight(.medium).lineLimit(1).help(app.url.path)
+          Text(catalog.settingsName(app)).fontWeight(.medium).lineLimit(1)
+            .truncationMode(.middle).help(app.url.path)
           Spacer()
           Button {
             catalog.editAlias(app)
