@@ -271,15 +271,30 @@ final class Clipboard {
   }
 
   private var selectionPaused = false
-  func pauseForSelection(_ paused: Bool) {
-    guard selectionPaused != paused else { return }
+  @ObservationIgnored private var selectionResume: Task<Void, Never>?
+
+  @discardableResult
+  func pauseForSelection(_ paused: Bool) -> Task<Void, Never>? {
+    guard selectionPaused != paused else { return selectionResume }
     selectionPaused = paused
-    if !paused { lastCount = monitored.changeCount }
+    selectionResume?.cancel()
+    selectionResume = nil
+    guard !paused else { return nil }
+
+    // A focus change may reach us before the previous app handles Copy.
+    // Rebaseline once without reading the contents, even between poll ticks.
+    selectionResume = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+      guard let self, !Task.isCancelled else { return }
+      lastCount = monitored.changeCount
+      selectionResume = nil
+    }
+    return selectionResume
   }
 
   // Always advance the source exclusion window, even on unchanged ticks.
   func consumeChange(_ count: Int, excluded: Bool, secure: @autoclosure () -> Bool) -> Bool {
-    let ignore = selectionPaused || skip || excluded
+    let ignore = selectionPaused || selectionResume != nil || skip || excluded
     skip = excluded
     guard lastCount != count else { return false }
     lastCount = count

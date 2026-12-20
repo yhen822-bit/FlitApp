@@ -143,3 +143,25 @@ import Testing
   try await store.erase([original[2].id])
   #expect(try await store.promote(original[2]).map(\.text) == ["three", "two"])
 }
+
+@Test(.privateBoard) @MainActor func compatibilityCopyFinishesAfterFocusChange() async throws {
+  let model = Clipboard()
+  let board = Board.current
+  func poll() -> Bool {
+    model.consumeChange(board.changeCount, excluded: false, secure: false)
+  }
+  model.pauseForSelection(true)
+  let first = try #require(model.pauseForSelection(false))
+  Board.copy("pending")
+  #expect(!poll())
+  model.pauseForSelection(true)
+  await first.value
+  Board.copy("second session")
+  #expect(!poll())
+  let second = try #require(model.pauseForSelection(false))
+  Board.copy("late write between polls")
+  await second.value
+  #expect(!poll())
+  Board.copy("ordinary copy")
+  #expect(poll())
+}
