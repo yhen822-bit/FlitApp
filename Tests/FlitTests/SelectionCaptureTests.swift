@@ -8,7 +8,10 @@ import Testing
   private(set) var writes = 0
   private(set) var reads = 0
   private(set) var requests: [pid_t] = []
-  func prepare(_ pid: pid_t) { requests.append(pid) }
+  func prepare(_ pid: pid_t) -> Bool {
+    requests.append(pid)
+    return true
+  }
 
   func set(
     pid: pid_t = 10, window: String = "w", control: String = "c", start: Int = 2,
@@ -171,6 +174,55 @@ import Testing
     await queued.value
     #expect(service.generation != generation)
     #expect(await source.requests == (expected ? [41] : []))
+    #expect(await source.reads == 0)
+  }
+
+  @Test(arguments: ["caughtUp", "timeout", "switch", "disable", "exclude", "exit", "lost"])
+  func delayedForeground(reason: String) async throws {
+    let source = SelectionFixture()
+    var current: SelectionContext? = app
+    let service = SelectionCaptureService(source: source, prepare: { source.prepare($0) }) {
+      current
+    }
+    service.setMouseEnabled(true)
+    service.activatedChrome(41)
+    service.focusLost(previous: app.pid)
+    let task = try #require(service.preparation?.task)
+    try await Task.sleep(for: .milliseconds(5))
+    #expect(await source.requests.isEmpty)
+    switch reason {
+    case "switch": service.activatedChrome(nil)
+    case "disable": service.setMouseEnabled(false)
+    case "exclude": service.excludedBundleIDs = ["com.google.Chrome"]
+    case "exit": service.forgetChrome(41)
+    case "lost": service.focusLost(previous: 41)
+    default: break
+    }
+    if reason != "timeout" {
+      current = SelectionContext(pid: 41, bundleID: "com.google.Chrome",
+        primaryHeight: 900, pointer: .zero)
+    }
+    await task.value
+    #expect(service.preparation == nil)
+    #expect(await source.requests == (reason == "caughtUp" ? [41] : []))
+    #expect(await source.reads == 0)
+  }
+
+  @Test func readinessTimeoutAllowsLaterActivation() async {
+    let source = SelectionFixture()
+    let service = SelectionCaptureService(source: source, prepare: { pid in
+      _ = source.prepare(pid)
+      return source.requests.count > 1
+    }) {
+      SelectionContext(pid: 41, bundleID: "com.google.Chrome", primaryHeight: 900, pointer: .zero)
+    }
+    service.setMouseEnabled(true)
+    await service.preparation?.task.value
+    service.activated()
+    await service.preparation?.task.value
+    service.activated()
+    #expect(service.preparation == nil)
+    #expect(await source.requests == [41, 41])
     #expect(await source.reads == 0)
   }
 
@@ -384,5 +436,63 @@ import Testing
       let fired = taps.change(optionOnly: false, released: true, time: 0.3, keyCount: count)
       #expect(fired == (count == 0))
     }
+  }
+}
+
+@AXWorker struct ChromeFocusWakeTests {
+  @Test func signalledBeforeWaiting() async throws {
+    let wake = ChromeFocusWake()
+    wake.signal()
+    #expect(try await wake.wait(until: .now + .seconds(1)))
+    wake.signal()
+    #expect(try await !wake.wait(until: .now))
+  }
+
+  @Test func timerThenEvent() async throws {
+    let wake = ChromeFocusWake()
+    #expect(try await !wake.wait(until: .now))
+    let wait = Task { @AXWorker in try await wake.wait(until: .now + .seconds(1)) }
+    try await Task.sleep(for: .milliseconds(10))
+    wake.signal()
+    #expect(try await wait.value)
+    #expect(try await !wake.wait(until: .now))
+  }
+
+  @Test(arguments: ["stop", "cancel", "afterEvent"])
+  func concurrentStopAndSignal(order: String) async throws {
+    let wake = ChromeFocusWake()
+    if order == "afterEvent" {
+      wake.signal()
+      #expect(try await wake.wait(until: .now))
+    }
+    let wait = Task { @AXWorker in try await wake.wait(until: .now + .seconds(1)) }
+    try await Task.sleep(for: .milliseconds(5))
+    if order == "cancel" {
+      wake.signal()
+      wait.cancel()
+    } else {
+      wake.stop()
+    }
+    wake.signal()
+    wake.signal()
+    do {
+      _ = try await wait.value
+      Issue.record("Stopped wake must never cause another probe")
+    } catch is CancellationError {}
+    wake.stop()
+    wake.stop()
+    wake.signal()
+    await #expect(throws: CancellationError.self) { try await wake.wait(until: .now) }
+  }
+
+  @Test func cancellationDoesNotProbe() async throws {
+    let wake = ChromeFocusWake()
+    let wait = Task { @AXWorker in try await wake.wait(until: .now + .seconds(1)) }
+    try await Task.sleep(for: .milliseconds(10))
+    wait.cancel()
+    do {
+      _ = try await wait.value
+      Issue.record("Expected cancellation")
+    } catch is CancellationError {}
   }
 }

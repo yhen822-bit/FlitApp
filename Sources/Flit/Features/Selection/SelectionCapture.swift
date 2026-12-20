@@ -94,8 +94,9 @@ enum SelectionAttempt: Sendable {
   private static let chromeID = "com.google.Chrome"
   private var mouseEnabled = false
   private var prepared = Set<pid_t>()
+  private var awaitingForeground = false
   private(set) var preparation: (pid: pid_t, task: Task<Void, Never>)?
-  private let prepare: (@AXWorker @Sendable (pid_t) async -> Void)?
+  private let prepare: (@AXWorker @Sendable (pid_t) async -> Bool)?
   var maximumLength = 4096 { didSet { invalidate() } }
   private let source: any SelectionSource
   private let context: () -> SelectionContext?
@@ -137,7 +138,7 @@ enum SelectionAttempt: Sendable {
     // AppKit may announce the new activation before the previous deactivation.
     // Only preserve preparation if its own process is still eligible and frontmost.
     if let pending = preparation,
-      previous == nil || previous == pending.pid || allowed()?.pid != pending.pid {
+      previous == nil || previous == pending.pid || (!awaitingForeground && allowed()?.pid != pending.pid) {
       cancelPreparation()
     }
     invalidate()
@@ -157,6 +158,7 @@ enum SelectionAttempt: Sendable {
   private func cancelPreparation() {
     preparation?.task.cancel()
     preparation = nil
+    awaitingForeground = false
   }
 
   func setMouseEnabled(_ enabled: Bool) {
@@ -165,31 +167,51 @@ enum SelectionAttempt: Sendable {
   }
 
   @objc private func didActivate(_ notification: Notification) {
-    guard mouseEnabled,
-      let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-      app.bundleIdentifier == Self.chromeID else { return }
-    activated()
+    let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+    activatedChrome(app?.bundleIdentifier == Self.chromeID ? app?.processIdentifier : nil)
   }
 
   func activated() {
-    guard mouseEnabled, let prepare, let app = allowed(), app.bundleID == Self.chromeID,
-      !prepared.contains(app.pid), preparation?.pid != app.pid else { return }
-    cancelPreparation()
+    guard mouseEnabled, let app = allowed(), app.bundleID == Self.chromeID else { return }
+    activatedChrome(app.pid)
+  }
+
+  func activatedChrome(_ pid: pid_t?) {
+    if preparation?.pid != pid { cancelPreparation() }
+    guard mouseEnabled, let prepare, let pid, !excludedBundleIDs.contains(Self.chromeID),
+      !prepared.contains(pid), preparation == nil else { return }
+    // Workspace notifications can lead frontmostApplication. Recheck only
+    // local eligibility until the announced PID matches, without any AX calls.
+    awaitingForeground = allowed()?.pid != pid
     let task = Task { [weak self, prepare] in
-      guard !Task.isCancelled else { return }
-      defer { if !Task.isCancelled { self?.preparation = nil } }
-      guard let current = self?.allowed(), current.pid == app.pid,
-        current.bundleID == app.bundleID else { return }
-      await prepare(app.pid)
-      guard !Task.isCancelled else { return }
-      self?.prepared.insert(app.pid)
+      defer {
+        if !Task.isCancelled {
+          self?.preparation = nil
+          self?.awaitingForeground = false
+        }
+      }
+      for delay in [0, 20, 60, 120] {
+        if delay > 0 {
+          do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+        }
+        guard !Task.isCancelled, self?.mouseEnabled == true else { return }
+        guard let current = self?.allowed(), current.pid == pid,
+          current.bundleID == Self.chromeID else {
+          if self?.awaitingForeground == true { continue }
+          return
+        }
+        self?.awaitingForeground = false
+        guard await prepare(pid), !Task.isCancelled else { return }
+        self?.prepared.insert(pid)
+        return
+      }
     }
-    preparation = (app.pid, task)
+    preparation = (pid, task)
   }
 
   init(
     source: any SelectionSource, lifetime: Duration = .seconds(30),
-    prepare: (@AXWorker @Sendable (pid_t) async -> Void)? = nil,
+    prepare: (@AXWorker @Sendable (pid_t) async -> Bool)? = nil,
     context: @escaping () -> SelectionContext?
   ) {
     self.prepare = prepare

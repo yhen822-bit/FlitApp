@@ -42,21 +42,22 @@ struct SelectionAXSource: SelectionSource {
   }
 
   // Application attributes only. Never ask for a window, control or text here.
-  func prepareChrome(pid: pid_t) async {
-    guard !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return }
+  func prepareChrome(pid: pid_t) async -> Bool {
+    guard !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return false }
     let app = AXUIElementCreateApplication(pid)
-    guard AXUIElementSetMessagingTimeout(app, 0.15) == .success else { return }
+    guard AXUIElementSetMessagingTimeout(app, 0.15) == .success else { return false }
     // Workspace activation can precede Chrome's application-level AX state.
     for delay in [0, 40, 80, 160, 240, 320] {
       if delay > 0 {
-        do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+        do { try await Task.sleep(for: .milliseconds(delay)) } catch { return false }
       }
-      guard !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return }
+      guard !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return false }
       if attribute(app, kAXFrontmostAttribute) as? Bool == true {
         requestAccessibility(app)
-        return
+        return true
       }
     }
+    return false
   }
 
   // Sample partial warm-up promptly, retaining the cold renderer fallback.
@@ -75,12 +76,24 @@ struct SelectionAXSource: SelectionSource {
 
     let start = ContinuousClock.now
     let offsets = chrome ? Self.chromeFocusOffsets : [0, 150]
-    for offset in offsets {
+    var wake: ChromeFocusWake?
+    defer { wake?.stop() }
+    var index = 0
+    while index < offsets.count {
+      let offset = offsets[index]
+      index += 1
       if offset > 0 {
         let target = start.advanced(by: .milliseconds(offset))
         // Skip missed slots instead of bursting after a slow AX response.
         if chrome && target < .now { continue }
-        do { try await Task.sleep(until: target, clock: .continuous) } catch { return .empty }
+        do {
+          if let wake {
+            // An early notification may be unrelated. Keep the scheduled probe.
+            if try await wake.wait(until: target) { index -= 1 }
+          } else {
+            try await Task.sleep(until: target, clock: .continuous)
+          }
+        } catch { return .empty }
       }
       guard !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
         attribute(app, kAXFrontmostAttribute) as? Bool == true,
@@ -90,7 +103,13 @@ struct SelectionAXSource: SelectionSource {
       var raw: CFTypeRef?
       let status = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &raw)
       if status == .noValue {
-        if chrome && offset == 0 { requestAccessibility(app) }
+        if chrome && offset == 0 {
+          requestAccessibility(app)
+          guard !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
+            attribute(app, kAXFrontmostAttribute) as? Bool == true else { return .empty }
+          let signal = ChromeFocusWake()
+          if signal.subscribe(pid, app: app) { wake = signal }
+        }
         continue
       }
       guard status == .success, let raw, CFGetTypeID(raw) == AXUIElementGetTypeID(),
@@ -292,4 +311,96 @@ private func selectionFocusChanged(
   _ notification: CFString, _ context: UnsafeMutableRawPointer?
 ) {
   SelectionFocus.notify(observer)
+}
+
+// Wake one bounded focus retry on Chrome's first focus change. The notification
+// carries no trusted selection. Every wake still goes through the regular checks.
+@AXWorker final class ChromeFocusWake {
+  // Never route a queued callback by an observer address that could be reused.
+  // AX treats the registration number as opaque context and never dereferences it.
+  private static var nextID: UInt = 0
+  private static var active: [UInt: ChromeFocusWake] = [:]
+  private let id: UInt
+  private var stopped = false
+
+  init() {
+    Self.nextID += 1
+    id = Self.nextID
+  }
+  private var observer: AXObserver?
+  private var waiting: Task<Void, Never>?
+  private var fired = false
+  private var consumed = false
+
+  func subscribe(_ pid: pid_t, app: AXUIElement) -> Bool {
+    guard !stopped, !fired, observer == nil, !Task.isCancelled,
+      let observer = Self.makeObserver(pid), !Task.isCancelled,
+      AXObserverAddNotification(observer, app, kAXFocusedUIElementChangedNotification as CFString,
+        UnsafeMutableRawPointer(bitPattern: id)) == .success, !Task.isCancelled
+    else { return false }
+    self.observer = observer
+    Self.active[id] = self
+    CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+    return true
+  }
+
+  private nonisolated static func makeObserver(_ pid: pid_t) -> AXObserver? {
+    var observer: AXObserver?
+    guard AXObserverCreate(pid, chromeFocusChanged, &observer) == .success else { return nil }
+    return observer
+  }
+
+  nonisolated static func notify(_ id: UInt) {
+    Task { @AXWorker in active[id]?.signal() }
+  }
+
+  func signal() {
+    guard !stopped, !fired else { return }
+    fired = true
+    detach()
+    waiting?.cancel()
+  }
+
+  func wait(until target: ContinuousClock.Instant) async throws -> Bool {
+    try Task.checkCancellation()
+    guard !stopped else { throw CancellationError() }
+    if !fired || consumed {
+      let timer = Task<Void, Never> {
+        try? await Task.sleep(until: target, clock: .continuous)
+      }
+      waiting = timer
+      await withTaskCancellationHandler {
+        await timer.value
+      } onCancel: {
+        timer.cancel()
+      }
+      waiting = nil
+    }
+    try Task.checkCancellation()
+    guard !stopped else { throw CancellationError() }
+    guard !consumed else { return false }
+    consumed = fired
+    return fired
+  }
+
+  func stop() {
+    stopped = true
+    waiting?.cancel()
+    detach()
+  }
+
+  private func detach() {
+    if let observer {
+      Self.active.removeValue(forKey: id)
+      CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+      self.observer = nil
+    }
+  }
+}
+
+private func chromeFocusChanged(
+  _ observer: AXObserver, _ element: AXUIElement,
+  _ notification: CFString, _ context: UnsafeMutableRawPointer?
+) {
+  if let context { ChromeFocusWake.notify(UInt(bitPattern: context)) }
 }
