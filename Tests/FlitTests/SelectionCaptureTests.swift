@@ -40,6 +40,16 @@ import Testing
     pid: 10, bundleID: "test.app", primaryHeight: 900,
     pointer: CGPoint(x: -40, y: 60))
 
+  @Test func chromeFocusProbeKeepsFallbackBudget() async {
+    let delays = await SelectionAXSource.chromeFocusDelays
+    var elapsed = 0
+    let offsets = delays.map { delay in
+      elapsed += delay
+      return elapsed
+    }
+    #expect(offsets == [0, 150, 800, 2000, 2200, 2800])
+  }
+
   @Test func geometry() {
     #expect(
       app.anchor(CGRect(x: -500, y: -200, width: 120, height: 30))

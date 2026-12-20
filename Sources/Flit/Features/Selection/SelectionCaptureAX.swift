@@ -41,6 +41,10 @@ struct SelectionAXSource: SelectionSource {
     _ = AXUIElementSetAttributeValue(app, key as CFString, kCFBooleanTrue)
   }
 
+  // Probe at two seconds as well as the existing 2.2 and 2.8 second
+  // fallback points. Only a missing focused element can reach another probe.
+  static let chromeFocusDelays = [0, 150, 650, 1200, 200, 600]
+
   func browserSelection(pid: pid_t, chrome: Bool, limit: Int) async -> SelectionAttempt {
     let app = AXUIElementCreateApplication(pid)
     guard AXUIElementSetMessagingTimeout(app, 0.15) == .success,
@@ -49,7 +53,7 @@ struct SelectionAXSource: SelectionSource {
       let window = element(app, kAXFocusedWindowAttribute, pid: pid)
     else { return .empty }
 
-    let waits = chrome ? [0, 150, 650, 1400, 600] : [0, 150]
+    let waits = chrome ? Self.chromeFocusDelays : [0, 150]
     for delay in waits {
       if delay > 0 {
         do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .empty }
