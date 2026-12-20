@@ -64,13 +64,14 @@ import Testing
     #expect(await source.writes == 0)
   }
 
-  @Test func chromeNeverWritesEvenWhenAXClaimsEditable() async throws {
+  @Test(arguments: ["com.google.Chrome", "com.apple.Safari"])
+  func browserNeverWritesEvenWhenAXClaimsEditable(_ bundle: String) async throws {
     let source = SelectionFixture()
     await source.set()
     let service = SelectionCaptureService(source: source) {
-      SelectionContext(pid: 10, bundleID: "com.google.Chrome", primaryHeight: 900, pointer: .zero)
+      SelectionContext(pid: 10, bundleID: bundle, primaryHeight: 900, pointer: .zero)
     }
-    service.excludedBundleIDs = ["com.google.Chrome"]
+    service.excludedBundleIDs = [bundle]
     #expect(await service.capture() == nil)
     #expect(await source.reads == 0)
     service.excludedBundleIDs = []

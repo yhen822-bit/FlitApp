@@ -168,9 +168,10 @@ enum SelectionAttempt: Sendable {
     let id = generation
     let limit = maximumLength
     let chrome = app.bundleID == "com.google.Chrome"
+    let browser = chrome || app.bundleID == "com.apple.Safari"
     let task = Task { @AXWorker [source] () -> SelectionAttempt in
       guard !Task.isCancelled else { return .empty }
-      if let ax = source as? SelectionAXSource, chrome || app.bundleID == "com.apple.Safari" {
+      if let ax = source as? SelectionAXSource, browser {
         return await ax.browserSelection(pid: app.pid, chrome: chrome, limit: limit)
       }
       guard let value = source.read(pid: app.pid, limit: limit, geometry: true) else { return .empty }
@@ -208,8 +209,8 @@ enum SelectionAttempt: Sendable {
     }
     return SelectionSnapshot(
       text: value.text, anchor: app.anchor(value.bounds),
-      // Chrome advertises AXSelectedText as settable but can acknowledge a no-op.
-      isEditable: !chrome && value.editable && !value.unsupported, needsManualCopy: value.unsupported, id: id)
+      // Both browsers can advertise writable AXSelectedText without changing the page.
+      isEditable: !browser && value.editable && !value.unsupported, needsManualCopy: value.unsupported, id: id)
   }
 
   func replace(_ snapshot: SelectionSnapshot, with text: String) async -> Bool {

@@ -1023,3 +1023,9 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 处理。按测试用例分配具名板和写入状态，验证嵌套及子任务继承。升级通知先订阅再触发并核对实际到达时间，唤醒等任务完成。四个有真实主线程时限的用例使用 Swift Testing 独立进程，负向探针确认内部失败会传回。未调整限时或禁用默认并行。本次基线未复现旧通知超时，先前诊断显示等待在 5.025 秒结束，实际回调为 5.054 秒，具体阻塞方未知。
 - swift build 和 FLIT_TEST_TRASH=1 swift test 最终退出 0。七项并行三轮，默认并行全量两轮及串行全量一轮各 359 项通过。原始输出、筛选表达式和失败对照在 build/isolate/{matrix,finalmatrix,results,REPORT.md}。脚本构建和打包退出 0，沿用 0.5.6（42），不安装或发布。
 - 构建包和只读挂载包同证书、内容一致。两份分别独立和与另一轮串行测试重叠运行，各 17 PASS，退出 0。旧版历史冒烟中断未复现，原日志无具体断言，保留未定位。
+
+## 2026-12-20 · Safari 划词只读保护
+
+- fd99323 签名包在 Safari 本地 textarea 两次显示替换并在点击后关闭面板，但网页和重新复制结果均为原文。Chrome 同路径仅可复制。无法据此断定系统写入返回码。Safari 沿用 Chrome 的应用级只读策略，原生控件也不再显示替换。测试覆盖两种标识符、排除、可读、不可替换和零写入。
+- build/sel56 中 red.log 修复前 Safari 三项断言失败。swift build、FLIT_TEST_TRASH=1 swift test --filter Selection（45 项）、scripts/build-app.sh 和签名副本独立冒烟（17 PASS）均退出 0。同证书副本重放 Safari 与 Chrome，转换复制逐字相同、原文不变且无替换按钮，TextEdit 小写替换落盘正确。已恢复原环境。未安装、发布或修改权限。
+- FLIT_TEST_TRASH=1 默认并行全量两次各 359 项，均退出 1，仅 wakingCatchesUpOnAnOverdueCheck 失败，分别 4 和 2 项断言。独立重放退出 0。见 all.log、retry.log、wake.log，单独跟进测试隔离。
