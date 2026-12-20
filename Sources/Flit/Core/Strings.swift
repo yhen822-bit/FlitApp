@@ -149,6 +149,12 @@ extension Strings {
   static let bookmarkIndex = "书签索引"
   static let bookmarksHint =
     "自动识别本机 Chrome 配置，只读书签和同配置的网站图标。索引仅存于内存，不联网、不读取历史，关闭即清空。"
+  static let bookmarkAuthorize = "授权访问…"
+  static let bookmarkConfirm = "允许访问"
+  static let bookmarkConfirmHint = "请直接确认当前文件夹，Flit 将重新扫描书签。不要选择子文件夹。"
+  static let bookmarkAccessHint = "开启时会尝试读取，macOS 可能询问是否允许。"
+  static let bookmarkDeniedHint = "已暂停自动扫描。点「授权访问…」确认当前文件夹，系统不一定另行弹窗。仍被拒绝时，请联系管理员确认限制。"
+  static let bookmarkPartialDeniedHint = "已跳过被拒绝的来源，其他配置仍会更新。点「授权访问…」确认当前文件夹，或在权限调整后立即重新扫描。"
   static let bookmarkFallback = "在 Chrome 打开 chrome://version，按「个人资料路径」选择最后一级文件夹。选择后只读取该配置，本机保留文件夹引用。"
   static let bookmarkManual = "仅所选配置"
   static let bookmarkAutomatic = "自动识别"
@@ -160,11 +166,11 @@ extension Strings {
   static let bookmarksLoading = "正在读取…"
   static let bookmarksMissing = "未找到 Chrome 配置文件夹"
   static let bookmarksNoFiles = "配置中未找到 Bookmarks 或 AccountBookmarks"
-  static let bookmarksDenied = "访问被拒绝，请确认当前账户可读取配置和书签文件"
+  static let bookmarksDenied = "访问被拒绝，无法确定具体限制"
   static let bookmarksLinked = "不支持符号链接，请使用实际文件夹和文件"
   static let bookmarksInvalid = "配置路径或书签文件类型无效"
   static let bookmarksEncrypted = "仅发现加密书签副本，无法索引"
-  static let bookmarksUnreadable = "书签文件读取或解析失败"
+  static let bookmarksUnreadable = "读取或解析失败，无法确定是否与权限有关"
   static func bookmarksReady(_ count: Int, _ profiles: Int) -> String {
     "已索引 \(count) 条书签 · \(profiles) 个配置文件"
   }

@@ -941,3 +941,24 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 复现时使用临时 UUID 作为 FLIT_INSPECTION_ID，以 --inspect-ui --inspect-selection --system-only 启动完整签名 build/Flit.app。专用参数仅在有效隔离检查会话中开启正常划词监听、面板与导航，沿用独立偏好、数据库和私有粘贴板。通过真实设置页 AXPress 开启「鼠标划选后显示」与「双击 Option 显示」，延迟 300 毫秒。用 TextEdit 临时文稿及两浏览器本地静态正文、textarea 输入 FlitProbe sample synthetic words，另设空文本框。网页仅向测试标题写入选区长度、输入次数等合成状态。TextEdit 读取 AX 范围。每轮先单击并核实空选区、无面板，再以 CGEvent HID 层注入左键拖动 8 步（步间 24 毫秒或无等待）或点击计数 1、2 的双击。由独立进程核对源焦点、选区长度、AX 原文匹配、候选 AX 窗口尺寸和非最小化状态。CSV 的 observed_ms 为松开到检查的时间，非渲染耗时。
 - Chrome 正文和文本框、Safari 文本框、TextEdit 三项手势分别各 3/3，源应用留在前台，Esc 关闭并保留选区。全新 Chrome 的额外首轮约 2576 毫秒观察到面板。Safari 正文各 0/3，网页独立确认选中 9 个字符。五个目标单击和空选均不弹。设置逐一加入三应用排除，五个目标共 15 次非空选择均不弹。移除后逐应用切换，均由 AXFrontmost 确认目标在前台及原面板消失。测试中有残余选区未清除，作废该轮，重新打开临时文稿后复测。Chrome 文本框默认及显式关闭时均 0/3，重启隔离候选仍为关闭。已退出候选与临时 Chrome、关闭测试文稿及网页、恢复原前台，已装版划词偏好仍未写入。
 - swift build、scripts/build-app.sh（签名验证）、build/Flit.app/Contents/MacOS/Flit --smoke-test --system-only 均退出 0，冒烟 12 PASS。swift test --no-parallel 退出 0，11 套 341 项通过。默认并行 swift test 退出 1，15 个用例共 25 个问题。独立导出 a865e1f 以缓存依赖执行 swift test --disable-automatic-resolution --skip-update 也退出 1，18 个用例共 31 个问题。候选失败用例名全部在基线失败集合内，包含共享测试粘贴板、面板状态与计时，不足以证明所有原因相同。前次另有图标计时超限，本轮未复现。未改测试阈值。未验证物理鼠标、公司机、其他浏览器版本、多屏或 macOS 14。未安装或发布。
+
+## 2026-12-20 · Chrome 书签主动授权（本地候选）
+
+- 基于 main a865e1f。开启沿用后台自动识别和只读访问，系统决定是否提示。原实现拒绝后仍每分钟重读，部分成功还受目录监视触发，Local State 拒绝被忽略。现将明确的 POSIX、Cocoa 读取拒绝与一般失败区分，含部分拒绝时暂停自动重读和监视，偏好保留暂停状态。已有可用行保留到关闭或退出，重开暂停期间无内存索引。立即重新扫描可主动重试。
+- 「授权访问…」通过 NSOpenPanel 指向稳定版根、当前可识别受管根或已有单配置，确认匹配后保存本机引用并复扫。自动模式保持多配置。重开只尝试恢复与当前来源匹配的引用，不弹选择器、不挂载。取消、路径不符、确认期间关闭或根目录仍受限不替换选择。目录确认无法保证系统放行。保留无明确拒绝时原有单配置恢复路径。
+- 初次 swift build 和定向 swift test 因编译期间修改源码分别退出 1，停止编辑后 swift build -j 3 退出 0。首轮定向测试退出 1，部分拒绝夹具误删后续要选的配置，改为删除 Default 后 swift test -j 3 --no-parallel 定向 8 项退出 0。
+- 按任务限制仅用临时合成配置、独立偏好、注入策略及确认回调。未启动应用、未跑含前台操作的全套测试、未接触真实配置，未安装、推送或发布。待协调者复测首次开启的系统提示、拒绝后静置与重开、目录确认窗口是否定位正确并可直接点允许、取消及多配置数量、实际受管策略和跨进程权限恢复。macOS 14 未测。
+- 扩大回归后 swift test -j 3 --no-parallel --filter 'bookmark(Authorization|Discovery(Diagnostics|ForcedRetry|Metadata|PolicySwitch|NoChromeLookup)|AddressSafety|TitlesAreSingleLine|ParsingMergesProfiles|SearchMatchesTitleDomainAndAddress|Damaged|SourceKeeps|AccountFiles|ModelLifecycle|MissingProfile|AccountSourceLifecycle|PreferenceRoundTrip|MissingUntil)' 退出 0，22 项通过，含 chmod 拒绝、策略变化、取消、选错、确认仍失败、重建模型和监视恢复。FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict、git diff --check 均退出 0，产物 arm64，LSUIElement 为 true。
+
+## 2026-12-20 · Chrome 书签部分拒绝隔离（基于 00c77fb）
+
+- 替代上一候选的全局暂停。先按当前模式确定根，按根摘要隔离拒绝路径摘要。根被拒不解析引用、不监视、不轮询此根。部分拒绝时，已拒目录、书签或 Local State 不再加入自动扫描与监视，正常来源保留刷新。自定义配置只按本轮成功读取的元数据发现。摘要不能用于拼出来源或授予权限。撤权后下次扫描检查目录可遍历性和文件可读性，不依赖 mtime，清退不可访问来源的缓存。显式确认或立即重新扫描可重试，仍被拒的来源再次隔离。关闭清索引，重建模型后仅扫描可用来源。根整体被拒后策略变化在下一次启动、刷新或主动操作时识别。
+- swift build -j 3 退出 0。swift test -j 3 --no-parallel --filter bookmarkAuthorization 首轮 5 项退出 0。新增元数据撤权回归，按上一候选的完整定向过滤表达式复测 24 项退出 0，详见本地 build/partial-tests2.log。测试用临时目录 chmod 和注入策略，探针计数覆盖候选扫描入口及监视注册尝试，不等同于系统调用或权限弹窗计数。验证拒绝目录和单文件隔离、可读文件和配置增删改、冷启动、根切换、部分恢复及主动重试。仅重建模型模拟重启，未验证跨进程授权、系统策略或 macOS 14。
+- 仅待桌面排期后手动执行 FLIT_BOOKMARK_PANEL_MANUAL=1 swift test -j 3 --no-parallel --filter bookmarkFolderConfirmationManual。该入口使用实际设置组件及系统选择器，临时 Chrome 根内有两套合成配置。先模拟拒绝，再恢复 POSIX 权限。120 秒内点击「授权访问…」，观察是否直接定位 Chrome，先取消核对状态，再打开并直接点「允许访问」，应自动复扫 2 个配置共 6 条，重建模型仍一致。不得改选真实目录。该夹具无法代替真实应用签名、系统提示及公司设备策略验证。按任务要求未启用此入口、未运行包含前台交互的全套测试、未启动应用，未读取公司数据、安装、推送或发布。
+- FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --strict、git diff --check 均退出 0，arm64，LSUIElement 为 true。加入手动入口后 env -u FLIT_BOOKMARK_PANEL_MANUAL swift test -j 3 --no-parallel --filter bookmarkAuthorization 退出 0，6 项通过，手动入口仅编译。
+
+## 2026-12-20 · 书签跨进程与完整应用目录确认
+
+- 9f8d814 初次 scripts/check-bookmark-restart.sh 退出 1。两个无窗口进程分别写入和恢复独立偏好，恢复进程能跳过根和配置拒绝，但手动回退误选根目录会替换已有引用。修复后保存前排除自动根及其父级，仅以目录描述符核对直接书签文件或已知加密副本，不跟随链接，不枚举。swift build --disable-automatic-resolution -j 3、两次脚本复测均退出 0。末轮进程 28662、28869，已在首进程退出前恢复 POSIX 权限，次进程 35 次扫描和监视入口探针均在可读范围内。正常来源修改、删除、重建、换根、撤权、关闭清退及显式恢复通过。
+- FLIT_UNIVERSAL=0 scripts/build-app.sh 退出 0。有效 FLIT_INSPECTION_ID 配合 --inspect-ui --inspect-bookmarks --system-only 使用临时会话内 Chrome，重开自动扫描，不读取个人配置。完整签名应用真实设置开启后显示合成 POSIX 拒绝。恢复临时目录权限后，通过 AXPress 打开 NSOpenPanel，位置直接为 Chrome，取消后仍显示拒绝与自动识别，再次打开直接点允许访问后 2 条 2 配置。最初 terminate 请求未实际结束旧进程，作废重开观察。后续以 SIGTERM 结束并确认 PID 消失，29676 部分拒绝为 1 条，29715 重开仍 1 条，直接确认恢复 2 条，29740 重开仍 2 条。
+- 使用普通 Chrome 独立临时配置和回环网页，实际添加书签。完整应用索引 1 条，独立调试测试加载同一临时来源，检索命中和本地图标均为 1。未记录个人内容。真实窗口测试只确认合成目录，未代点系统隐私授权。未验证 TCC、公司策略、个人配置、物理鼠标、macOS 14。未安装、推送或发布。

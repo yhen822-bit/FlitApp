@@ -28,7 +28,11 @@ final class Bookmarks {
 
   /// Tests and previews always start from an empty directory, never the user's profile.
   static var local: URL {
-    Preferences.testSuite == nil
+    if let session = Preferences.inspectionID, CommandLine.arguments.contains("--inspect-bookmarks") {
+      return FileManager.default.temporaryDirectory.appending(
+        path: "Flit.Test." + session + "/Chrome", directoryHint: .isDirectory)
+    }
+    return Preferences.testSuite == nil
       ? FileManager.default.homeDirectoryForCurrentUser.appending(
         path: "Library/Application Support/Google/Chrome", directoryHint: .isDirectory)
       : FileManager.default.temporaryDirectory.appending(
@@ -37,6 +41,10 @@ final class Bookmarks {
 
   private let defaults: UserDefaults
   private static let folderKey = "chromeBookmarkFolder"
+  private static let automaticKey = "chromeBookmarkAutomaticFolder"
+  private static let exclusionsKey = "chromeBookmarkDeniedSources"
+  private let probe: BookmarkAccess.Probe?
+  private(set) var rootDenied = false
   private let root: URL
   private let policy: @Sendable () -> URL?
   private var activeRoot: URL?
@@ -86,9 +94,11 @@ final class Bookmarks {
     defaults: UserDefaults = Preferences.current,
     root supplied: URL? = nil,
     policy: (@Sendable () -> URL?)? = nil,
+    probe: BookmarkAccess.Probe? = nil,
     connect: @escaping @Sendable (URL) throws -> Connection = Connection.forReading
   ) {
     self.defaults = defaults
+    self.probe = probe
     let root = supplied ?? Bookmarks.local
     self.root = root
     if let policy { self.policy = policy }
@@ -153,42 +163,72 @@ final class Bookmarks {
     }
   }
 
+  /// Confirm only the current source. A root grant must never narrow discovery to one profile.
+  func authorize(using choose: (URL) async -> URL?) async {
+    guard enabled else { return }
+    let token = selectionToken
+    let target = await Task.detached(priority: .utility) { [selection, policy, root] in
+      selection ?? policy() ?? root
+    }.value
+    guard token == selectionToken, let chosen = await choose(target), token == selectionToken else { return }
+    guard chosen.isFileURL, (chosen.host(percentEncoded: false) ?? "").isEmpty,
+      chosen.chromePath == target.chromePath
+    else { selectionError = .invalidPath; return }
+    await saveFolder(chosen, single: manual)
+  }
+
   func selectFolder(_ url: URL?) async {
+    await saveFolder(url, single: url != nil)
+  }
+
+  private func saveFolder(_ url: URL?, single: Bool) async {
     selectionToken += 1
     let token = selectionToken
     selectionError = nil
     if let url {
       guard enabled, url.isFileURL, (url.host(percentEncoded: false) ?? "").isEmpty,
         ChromeProfiles.localFolder(url.path) != nil,
-        ChromeProfiles.allowed(url.lastPathComponent)
+        !single || ChromeProfiles.allowed(url.lastPathComponent)
       else { selectionError = .invalidPath; return }
-      let result = await Task.detached(priority: .utility) { () -> Result<Data, BookmarkIssue> in
+      let result = await Task.detached(priority: .utility) { [policy, root] () -> Result<Data, BookmarkIssue> in
         do {
-          close(try ChromeProfiles.directory(url))
+          let automatic = (policy() ?? root).chromePath
+          if single {
+            guard automatic != url.chromePath, !automatic.hasPrefix(url.chromePath + "/")
+            else { return .failure(.invalidPath) }
+          } else if automatic != url.chromePath {
+            return .failure(.invalidPath)
+          }
+          let fd = try ChromeProfiles.directory(url, listing: !single)
+          defer { close(fd) }
+          if single { try ChromeProfiles.validateProfile(fd) }
           let data = try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: [.pathKey])
           guard URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: data)?.path == url.chromePath
           else { return .failure(.invalidPath) }
           return .success(data)
-        } catch { return .failure(error as? BookmarkIssue ?? .invalidPath) }
+        } catch { return .failure(BookmarkIssue.classify(error)) }
       }.value
       guard token == selectionToken, enabled else { return }
       switch result {
       case .failure(let issue): selectionError = issue; return
-      case .success(let data): defaults.set(data, forKey: Self.folderKey)
+      case .success(let data):
+        defaults.set(data, forKey: single ? Self.folderKey : Self.automaticKey)
+        defaults.removeObject(forKey: single ? Self.automaticKey : Self.folderKey)
       }
     } else {
       defaults.removeObject(forKey: Self.folderKey)
     }
-    selection = url
-    manual = url != nil
+    selection = single ? url : nil
+    manual = single
     clear()
-    await refresh()
+    await refresh(force: url != nil)
   }
 
   private func clear() {
     selectionToken += 1
     selectionError = nil
     issue = nil
+    rootDenied = false
     activeRoot = nil
     forceRequested = false
     revision += 1
@@ -212,6 +252,7 @@ final class Bookmarks {
   func refresh(force: Bool = false) async {
     guard enabled else { return }
     if manual && selection == nil { status = .unavailable(.invalidPath); return }
+    if force { selectionError = nil }
     forceRequested = forceRequested || force
     if running {
       requested = true
@@ -225,9 +266,28 @@ final class Bookmarks {
       requested = false
       let forceRead = forceRequested
       forceRequested = false
-      let read = Task.detached(priority: .utility) { [source, root, policy, selection] in
-        await source.read(
-          root: selection ?? policy() ?? root, single: selection != nil, force: forceRead)
+      let reference = activeRoot == nil || forceRead
+        ? defaults.data(forKey: manual ? Self.folderKey : Self.automaticKey) : nil
+      let exclusions = defaults.dictionary(forKey: Self.exclusionsKey) as? [String: [String]] ?? [:]
+      let read = Task.detached(priority: .utility) { [source, root, policy, selection, probe] in
+        let location = selection ?? policy() ?? root
+        // Restore implicit user-selected access without UI, mounts or switching to a moved folder.
+        let scope = BookmarkAccess.key(location)
+        var target = location
+        if let reference, forceRead || exclusions[scope]?.contains(scope) != true,
+          URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: reference)?.path == location.chromePath
+        {
+          var stale = false
+          if let restored = try? URL(
+            resolvingBookmarkData: reference, options: [.withoutUI, .withoutMounting],
+            relativeTo: nil, bookmarkDataIsStale: &stale),
+            restored.chromePath == location.chromePath
+          {
+            target = restored
+          }
+        }
+        return await source.read(
+          root: target, single: selection != nil, force: forceRead, exclusions: exclusions, probe: probe)
       }
       reading = read
       let snapshot = await read.value
@@ -249,11 +309,20 @@ final class Bookmarks {
       }
       let watcher = watcher
       var watched = snapshot.profiles + snapshot.files
-      if !snapshot.single && (!snapshot.profiles.isEmpty || snapshot.issue == nil) {
+      if snapshot.listedRoot {
         watched.append(location)
-        watched.append(location.appending(component: "Local State", directoryHint: .notDirectory))
+        if !snapshot.stateDenied {
+          watched.append(location.appending(component: "Local State", directoryHint: .notDirectory))
+        }
       }
-      await watcher.watch(watched) { [weak self] in
+      if snapshot.denied != Set(exclusions[snapshot.scope] ?? []) {
+        var updated = exclusions
+        updated[snapshot.scope] = snapshot.denied.isEmpty ? nil : snapshot.denied.sorted()
+        if updated.isEmpty { defaults.removeObject(forKey: Self.exclusionsKey) }
+        else { defaults.set(updated, forKey: Self.exclusionsKey) }
+      }
+      rootDenied = snapshot.rootDenied
+      await watcher.watch(watched, probe: probe) { [weak self] in
         Task { @MainActor in
           guard let self, self.revision == token else { return }
           await self.refresh()
@@ -331,10 +400,10 @@ final class Bookmarks {
     }
   }
 
-  /// A permission change may not generate events on a readable directory.
+  /// Partial scans still discover readable siblings. A blocked root has nothing to poll.
   private func scheduleRetry() {
     poll?.cancel()
-    guard enabled else { return }
+    guard enabled, !rootDenied else { return }
     switch status {
     case .missing, .unavailable, .indexed(_, _, true, _): break
     default: return

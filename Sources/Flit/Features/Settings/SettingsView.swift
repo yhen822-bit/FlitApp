@@ -379,8 +379,16 @@ struct LauncherBookmarkSection: View {
           if bookmarks.manual {
             Button(Strings.bookmarkReset) { Task { await bookmarks.selectFolder(nil) } }
           }
-          if bookmarks.enabled && bookmarks.offersFallback {
-            Button(Strings.bookmarkSelect) { chooseFolder() }
+          if bookmarks.enabled && bookmarks.issue == .denied {
+            Button(Strings.bookmarkAuthorize) {
+              Task { await bookmarks.authorize { await chooseFolder(at: $0) } }
+            }.disabled(bookmarks.running)
+          } else if bookmarks.enabled && bookmarks.offersFallback {
+            Button(Strings.bookmarkSelect) {
+              Task {
+                if let folder = await chooseFolder(at: nil) { await bookmarks.selectFolder(folder) }
+              }
+            }
           }
           Button(bookmarks.running ? Strings.bookmarkScanning : Strings.bookmarkRescan) {
             Task { await bookmarks.refresh(force: true) }
@@ -392,23 +400,30 @@ struct LauncherBookmarkSection: View {
       }
     } footer: {
       VStack(alignment: .leading, spacing: 4) {
-        if bookmarks.enabled && bookmarks.offersFallback { Text(Strings.bookmarkFallback) }
+        if bookmarks.issue == .denied {
+          Text(bookmarks.rootDenied ? Strings.bookmarkDeniedHint : Strings.bookmarkPartialDeniedHint)
+        } else if bookmarks.enabled && bookmarks.offersFallback { Text(Strings.bookmarkFallback) }
+        else if !bookmarks.enabled { Text(Strings.bookmarkAccessHint) }
         Text(Strings.bookmarksHint)
       }
     }
   }
 
-  private func chooseFolder() {
+  private func chooseFolder(at target: URL?) async -> URL? {
     let panel = NSOpenPanel()
     panel.canChooseFiles = false
     panel.canChooseDirectories = true
     panel.allowsMultipleSelection = false
     panel.resolvesAliases = false
-    panel.message = Strings.bookmarkFallback
-    panel.begin { response in
-      guard response == .OK, let folder = panel.url else { return }
-      Task { await bookmarks.selectFolder(folder) }
+    panel.canCreateDirectories = false
+    if let target {
+      panel.directoryURL = target
+      panel.prompt = Strings.bookmarkConfirm
+      panel.message = Strings.bookmarkConfirmHint
+    } else {
+      panel.message = Strings.bookmarkFallback
     }
+    return await panel.begin() == .OK ? panel.url : nil
   }
 }
 

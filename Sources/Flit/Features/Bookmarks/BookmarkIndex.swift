@@ -437,6 +437,11 @@ enum ChromeBookmarks {
 actor BookmarkSource {
   struct Snapshot: Sendable {
     var issue: BookmarkIssue?
+    var denied = Set<String>()
+    var scope = ""
+    var listedRoot = false
+    var rootDenied = false
+    var stateDenied = false
     var encrypted = false
     var root: URL
     var single: Bool
@@ -467,27 +472,46 @@ actor BookmarkSource {
   }
   private var failures: [String: FailureStamp] = [:]
   private var loaded = false
+  private var lastScope: String?
 
-  func read(root: URL, single: Bool = false, force: Bool = false) -> Snapshot {
+  func read(
+    root: URL, single: Bool = false, force: Bool = false,
+    exclusions: [String: [String]] = [:], probe: BookmarkAccess.Probe? = nil
+  ) -> Snapshot {
     var snapshot = Snapshot(root: root, single: single)
+    let scope = BookmarkAccess.key(root)
+    if lastScope != scope {
+      cache.removeAll()
+      failures.removeAll()
+      loaded = false
+      lastScope = scope
+    }
+    snapshot.scope = scope
+    let access = BookmarkAccess(denied: force ? [] : Set(exclusions[scope] ?? []), probe: probe)
     func report(_ issue: BookmarkIssue) {
       if issue.rawValue < (snapshot.issue?.rawValue ?? Int.max) { snapshot.issue = issue }
     }
     var keep = Set<String>()
     var fresh = false
-    for directory in ChromeProfiles.discover(root, single: single, report: report) {
+    for directory in ChromeProfiles.discover(root, single: single, access: access, report: report) {
       guard !Task.isCancelled else { return snapshot }
       snapshot.profiles.append(directory)
       var held = false
+      var deniedFile = false
       // Each file stands on its own: a damaged one never takes the other down with it.
       for name in ChromeBookmarks.files {
         guard !Task.isCancelled else { return snapshot }
         let file = directory.appending(component: name, directoryHint: .notDirectory)
         let stamp: FileStamp
-        do { stamp = try FileStamp(checking: file) }
-        catch BookmarkIssue.missing { continue }
+        do {
+          try access.begin(file)
+          // A metadata-only open could serve rows after read permission was revoked.
+          stamp = try FileStamp(checking: file, requireRead: true)
+        } catch BookmarkIssue.missing { continue }
         catch {
-          report(error as? BookmarkIssue ?? .unreadable)
+          let issue = access.failure(error, at: file)
+          if issue == .denied { deniedFile = true }
+          report(issue)
           continue
         }
         held = true
@@ -512,13 +536,19 @@ actor BookmarkSource {
           let (entries, truncated) = try autoreleasepool { try ChromeBookmarks.load(file) }
           guard !Task.isCancelled else { return snapshot }
           guard !truncated else { throw ChromeBookmarks.Failure.oversized }
-          guard FileStamp(file) == stamp else { throw ChromeBookmarks.Failure.invalid }
+          guard try FileStamp(checking: file) == stamp else { throw ChromeBookmarks.Failure.invalid }
           cache[file.path] = Kept(stamp: stamp, entries: entries)
           snapshot.entries += entries
         } catch {
           let excessive = (error as? ChromeBookmarks.Failure).map { $0 != .invalid } ?? false
-          let issue = error as? BookmarkIssue ?? .unreadable
+          let issue = access.failure(error, at: file)
           report(issue)
+          if issue == .denied {
+            keep.remove(file.path)
+            snapshot.files.removeLast()
+            snapshot.failed += 1
+            continue
+          }
           failures[file.path] = FailureStamp(
             stamp: stamp, issue: issue, excessive: excessive, retry: .now + .seconds(30))
           snapshot.truncated = snapshot.truncated || excessive
@@ -528,13 +558,18 @@ actor BookmarkSource {
         }
       }
       if held { snapshot.covered += 1 }
-      else if ChromeProfiles.encrypted(in: directory) { snapshot.encrypted = true }
+      else if !deniedFile && ChromeProfiles.encrypted(in: directory) { snapshot.encrypted = true }
     }
     // Chrome writes its profile constantly. A reading that saw no change must cost
     // no more than the listing and the stamps, never a rebuilt index.
     fresh = fresh || !Set(cache.keys).union(failures.keys).isSubset(of: keep)
     failures = failures.filter { keep.contains($0.key) }
     cache = cache.filter { keep.contains($0.key) }
+    snapshot.denied = access.denied
+    snapshot.rootDenied = access.blocked(root)
+    snapshot.listedRoot = access.listedRoot && !snapshot.rootDenied
+    snapshot.stateDenied = !single && access.blocked(
+      root.appending(component: "Local State", directoryHint: .notDirectory))
     snapshot.unchanged = loaded && !fresh
     loaded = true
     return snapshot
@@ -549,10 +584,11 @@ actor BookmarkWatcher {
 
   /// Chrome saves bookmarks by renaming a new file into place, so the watched
   /// descriptors are rebuilt after every reading.
-  func watch(_ urls: [URL], notify: @escaping @Sendable () async -> Void) {
+  func watch(_ urls: [URL], probe: BookmarkAccess.Probe? = nil, notify: @escaping @Sendable () async -> Void) {
     sources.forEach { $0.cancel() }
     sources.removeAll()
     for url in urls {
+      probe?(url)
       let descriptor = open(url.chromePath, O_EVTONLY | O_NOFOLLOW_ANY | O_CLOEXEC)
       guard descriptor >= 0 else { continue }
       let source = DispatchSource.makeFileSystemObjectSource(

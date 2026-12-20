@@ -26,8 +26,9 @@ struct FileStamp: Equatable, Sendable {
     self = stamp
   }
 
-  init(checking url: URL) throws {
-    let fd = open(url.chromePath, O_EVTONLY | O_NOFOLLOW_ANY | O_CLOEXEC)
+  init(checking url: URL, requireRead: Bool = false) throws {
+    let mode = requireRead ? O_RDONLY | O_NONBLOCK : O_EVTONLY
+    let fd = open(url.chromePath, mode | O_NOFOLLOW_ANY | O_CLOEXEC)
     guard fd >= 0 else { throw BookmarkIssue(errno) }
     defer { close(fd) }
     var info = stat()

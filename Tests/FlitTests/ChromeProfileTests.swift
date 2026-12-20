@@ -271,3 +271,229 @@ private func metadata(_ names: [String]) throws -> Data {
   try Data(repeating: 32, count: 8 * 1024 * 1024 + 1).write(to: state)
   #expect(ChromeProfiles.registered(in: h.root).isEmpty)
 }
+
+@Test func bookmarkAuthorizationErrors() {
+  #expect(BookmarkIssue.classify(CocoaError(.fileReadNoPermission)) == .denied)
+  #expect(BookmarkIssue.classify(CocoaError(.fileReadUnknown)) == .unreadable)
+  #expect(BookmarkIssue.classify(POSIXError(.EIO)) == .unreadable)
+  let wrapped = NSError(domain: NSCocoaErrorDomain, code: NSFileReadUnknownError,
+    userInfo: [NSUnderlyingErrorKey: POSIXError(.EPERM)])
+  #expect(BookmarkIssue.classify(wrapped) == .denied)
+  #expect(BookmarkIssue.classify(NSError(domain: "fixture", code: Int(EACCES))) == .unreadable)
+}
+
+@Test @MainActor func bookmarkAuthorizationManagedRoot() async throws {
+  let h = try BookmarkSearch()
+  defer { h.clean() }
+  let managed = h.root.appending(path: "Managed", directoryHint: .isDirectory)
+  try BookmarkFixture.write(to: managed)
+  let policy = OSAllocatedUnfairLock(initialState: managed)
+  let calls = OSAllocatedUnfairLock(initialState: 0)
+  let count: BookmarkAccess.Probe = { url in
+    if url.chromePath == managed.chromePath { calls.withLock { $0 += 1 } }
+  }
+  let m = Bookmarks(defaults: h.defaults, root: h.root, policy: {
+    policy.withLock { $0 }
+  }, probe: count)
+  defer { m.setEnabled(false) }
+  m.missingRetry = .milliseconds(10)
+  try #require(chmod(managed.path, 0) == 0)
+  defer { _ = chmod(managed.path, 0o700) }
+  m.setEnabled(true)
+  try await h.waitForIndex { m.status == .unavailable(.denied) }
+  try #require(chmod(managed.path, 0o700) == 0)
+  try await Task.sleep(for: .milliseconds(100))
+  await m.refresh()
+  #expect(calls.withLock { $0 } == 1)
+  let blocked = Bookmarks(defaults: h.defaults, root: h.root, policy: { managed }, probe: count)
+  await blocked.refresh()
+  #expect(blocked.status == .unavailable(.denied) && blocked.rootDenied)
+  #expect(calls.withLock { $0 } == 1)
+  policy.withLock { $0 = h.root }
+  await m.refresh()
+  #expect(m.index.entries.count == 6 && !m.rootDenied)
+  policy.withLock { $0 = managed }
+  await m.refresh()
+  #expect(m.index.isEmpty && m.rootDenied && calls.withLock { $0 } == 1)
+  await m.authorize { target in
+    #expect(target == managed)
+    return nil
+  }
+  #expect(m.status == .unavailable(.denied) && m.selectionError == nil)
+  await m.authorize { $0.appending(path: "Default") }
+  #expect(m.selectionError == .invalidPath && !m.manual && m.index.isEmpty)
+  await m.authorize { target in
+    policy.withLock { $0 = h.root }
+    return target
+  }
+  #expect(m.selectionError == .invalidPath && !m.manual && m.index.isEmpty)
+  policy.withLock { $0 = managed }
+  await m.authorize { $0 }
+  #expect(m.selectionError == nil && !m.manual)
+  #expect(m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false))
+  try FileManager.default.removeItem(at: h.root.appending(path: "Default"))
+  let cold = Bookmarks(defaults: h.defaults, root: h.root, policy: { managed })
+  await cold.refresh()
+  #expect(!cold.manual && cold.index.entries.count == 6)
+  cold.setEnabled(false)
+}
+
+@Test @MainActor func bookmarkAuthorizationPartialAndManual() async throws {
+  let h = try BookmarkSearch()
+  defer { h.clean() }
+  let state = h.root.appending(path: "Local State")
+  let calls = OSAllocatedUnfairLock(initialState: 0)
+  let m = Bookmarks(defaults: h.defaults, root: h.root, probe: { url in
+    if url.chromePath == state.chromePath { calls.withLock { $0 += 1 } }
+  })
+  defer { m.setEnabled(false) }
+  try metadata([]).write(to: state)
+  try #require(chmod(state.path, 0) == 0)
+  defer { _ = chmod(state.path, 0o600) }
+  m.missingRetry = .milliseconds(10)
+  m.setEnabled(true)
+  try await h.waitForIndex { m.issue == .denied && !m.running }
+  #expect(m.index.entries.count == 6)
+  try #require(chmod(state.path, 0o600) == 0)
+  try FileManager.default.removeItem(at: h.root.appending(path: "Default"))
+  try await h.waitForIndex { m.index.entries.count == 1 && !m.running }
+  #expect(m.issue == .denied && !m.rootDenied && calls.withLock { $0 } == 1)
+  await m.refresh(force: true)
+  #expect(m.issue == nil && m.index.entries.count == 1)
+  let folder = h.root.appending(path: "Profile 1", directoryHint: .isDirectory)
+  await m.selectFolder(folder)
+  let saved = h.defaults.data(forKey: "chromeBookmarkFolder")
+  await m.authorize { target in
+    #expect(target == folder)
+    return nil
+  }
+  #expect(m.manual && saved != nil && h.defaults.data(forKey: "chromeBookmarkFolder") == saved)
+  await m.authorize { $0 }
+  #expect(m.manual && m.index.entries.count == 1)
+  let cold = Bookmarks(defaults: h.defaults, root: h.root)
+  await cold.refresh()
+  #expect(cold.manual && cold.index.entries.count == 1)
+  cold.setEnabled(false)
+}
+
+@Test @MainActor func bookmarkAuthorizationStillDenied() async throws {
+  let h = try BookmarkSearch()
+  defer { h.clean() }
+  let m = h.bookmarks
+  try #require(chmod(h.root.path, 0) == 0)
+  defer { _ = chmod(h.root.path, 0o700) }
+  m.setEnabled(true)
+  try await h.waitForIndex { m.status == .unavailable(.denied) && !m.running }
+  await m.authorize { target in
+    #expect(target == h.root)
+    return target
+  }
+  #expect(m.selectionError == .denied && !m.manual && m.issue == .denied)
+  #expect(h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") == nil)
+  try #require(chmod(h.root.path, 0o700) == 0)
+  await m.authorize { target in
+    m.setEnabled(false)
+    return target
+  }
+  #expect(!m.enabled && m.status == .off && h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") == nil)
+  m.setEnabled(true)
+  try await h.waitForIndex { m.status == .unavailable(.denied) }
+  await m.authorize { $0 }
+  #expect(!m.manual && m.selectionError == nil && m.issue == nil)
+  #expect(m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false))
+  #expect(h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") != nil)
+}
+
+@Test @MainActor func bookmarkAuthorizationIsolatedDenials() async throws {
+  let h = try BookmarkSearch()
+  defer { h.clean() }
+  let manager = FileManager.default
+  let denied = h.root.appending(path: "Profile 1", directoryHint: .isDirectory)
+  let file = h.root.appending(path: "Default/Bookmarks")
+  let other = h.root.appending(path: "Default/AccountBookmarks")
+  let newProfile = h.root.appending(path: "Profile 2", directoryHint: .isDirectory)
+  func page(_ name: String) -> Data {
+    BookmarkFixture.bar([BookmarkFixture.page(name, "https://fixture.invalid/" + name)])
+  }
+  try page("visible").write(to: other)
+  let attempts = OSAllocatedUnfairLock(initialState: [String: Int]())
+  let probe: BookmarkAccess.Probe = { url in
+    attempts.withLock { $0[url.chromePath, default: 0] += 1 }
+  }
+  func count(_ url: URL) -> Int { attempts.withLock { $0[url.chromePath] ?? 0 } }
+  let m = Bookmarks(defaults: h.defaults, root: h.root, probe: probe)
+  defer { m.setEnabled(false) }
+  m.setEnabled(true)
+  try await h.waitForIndex { m.index.entries.count == 7 && !m.running }
+  // Revocation with unchanged size and mtime must invalidate the warm cache.
+  try #require(chmod(denied.path, 0) == 0)
+  defer { _ = chmod(denied.path, 0o700) }
+  try #require(chmod(file.path, 0) == 0)
+  defer { _ = chmod(file.path, 0o600) }
+  try await h.waitForIndex { m.issue == .denied && !m.running }
+  #expect(m.index.rows.map(\.title) == ["visible"])
+  let before = (count(denied), count(file), count(denied.appending(path: "Bookmarks")))
+  await m.authorize { _ in nil }
+  try BookmarkFixture.replace(page("edited"), at: other)
+  try await h.waitForIndex { m.index.rows.map(\.title) == ["edited"] }
+  try manager.createDirectory(at: newProfile, withIntermediateDirectories: true)
+  try page("added").write(to: newProfile.appending(path: "Bookmarks"))
+  try await h.waitForIndex { m.index.entries.count == 2 }
+  try manager.removeItem(at: other)
+  try await h.waitForIndex { m.index.rows.map(\.title) == ["added"] }
+  m.setEnabled(false)
+  #expect(m.index.isEmpty && m.status == .off)
+  let cold = Bookmarks(defaults: h.defaults, root: h.root, probe: probe)
+  defer { cold.setEnabled(false) }
+  cold.setEnabled(true)
+  try await h.waitForIndex { cold.index.rows.map(\.title) == ["added"] && !cold.running }
+  await cold.refresh()
+  #expect(cold.issue == .denied && !cold.rootDenied)
+  #expect(count(denied) == before.0 && count(file) == before.1)
+  #expect(count(denied.appending(path: "Bookmarks")) == before.2)
+  try #require(chmod(file.path, 0o600) == 0)
+  await cold.authorize { $0 }
+  #expect(cold.issue == .denied && cold.index.entries.count == 7 && !cold.manual)
+  #expect(count(denied) == before.0 + 1)
+  await cold.refresh()
+  #expect(count(denied) == before.0 + 1)
+  try #require(chmod(denied.path, 0o700) == 0)
+  await cold.refresh(force: true)
+  #expect(cold.status == .indexed(count: 7, profiles: 3, partial: false, truncated: false))
+}
+
+@Test @MainActor func bookmarkAuthorizationMetadataRevoked() async throws {
+  let h = try BookmarkSearch()
+  defer { h.clean() }
+  let manager = FileManager.default
+  let state = h.root.appending(path: "Local State")
+  let custom = h.root.appending(path: "Custom", directoryHint: .isDirectory)
+  try manager.createDirectory(at: custom, withIntermediateDirectories: true)
+  try metadata(["Custom"]).write(to: state)
+  try BookmarkFixture.account.write(to: custom.appending(path: "Bookmarks"))
+  let attempts = OSAllocatedUnfairLock(initialState: 0)
+  let count: BookmarkAccess.Probe = { url in
+    if url.chromePath == state.chromePath || url.chromePath.hasPrefix(custom.chromePath + "/")
+      || url.chromePath == custom.chromePath
+    { attempts.withLock { $0 += 1 } }
+  }
+  let m = Bookmarks(defaults: h.defaults, root: h.root, probe: count)
+  defer { m.setEnabled(false) }
+  m.setEnabled(true)
+  try await h.waitForIndex { m.index.entries.count == 9 && !m.running }
+  let before = attempts.withLock { $0 }
+  try #require(chmod(state.path, 0) == 0)
+  defer { _ = chmod(state.path, 0o600) }
+  await m.refresh()
+  try await h.waitForIndex { m.issue == .denied && !m.running }
+  #expect(!m.rootDenied && m.index.entries.count == 6)
+  let cold = Bookmarks(defaults: h.defaults, root: h.root, probe: count)
+  defer { cold.setEnabled(false) }
+  await cold.refresh()
+  #expect(cold.index.entries.count == 6 && cold.issue == .denied)
+  #expect(attempts.withLock { $0 } == before + 1)
+  m.setEnabled(false)
+  try #require(chmod(state.path, 0o600) == 0)
+  await cold.refresh(force: true)
+  #expect(cold.index.entries.count == 9 && cold.issue == nil)
+}

@@ -83,7 +83,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         try await state.catalog.attach(store)
         try await state.links.attach(store)
         // Only the user's own session may read the Chrome profile on disk.
-        if Preferences.testSuite == nil { state.bookmarks.start() }
+        if Preferences.testSuite == nil
+          || (Preferences.inspectionID != nil && CommandLine.arguments.contains("--inspect-bookmarks"))
+        {
+          state.bookmarks.start()
+        }
         if inspectUI {
           if Preferences.inspectionID == nil { inspectionFolder = root }
           try await state.clipboard.start(store, front: launcher.front, board: Board.current)
