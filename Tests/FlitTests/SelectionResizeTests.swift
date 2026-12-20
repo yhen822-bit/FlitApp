@@ -179,7 +179,7 @@ private struct ResizeFixture {
 }
 
 extension ScreenshotBoardTests {
-  @Test @MainActor func resizedCopySaveAndPinPixels() async throws {
+  @Test(.privateBoard) @MainActor func resizedCopySaveAndPinPixels() async throws {
     try #require(Preferences.testSuite != nil)
     let board = Board.current
     let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".png")
@@ -355,7 +355,7 @@ extension ScreenshotBoardTests {
 }
 
 extension ScreenshotBoardTests {
-  @Test @MainActor func shotPixelEditor() async throws {
+  @Test(.privateBoard) @MainActor func shotPixelEditor() async throws {
     try #require(Preferences.testSuite != nil)
     for editing in [false, true] {
       let scene = try ResizeFixture(dark: editing, editing: editing)

@@ -98,7 +98,7 @@ private func fixtureLink(_ template: String) -> Quicklink {
   #expect(shown?.path == root.path)
 }
 
-@MainActor @Test func selectionServicesOCR() async throws {
+@MainActor @Test(.privateBoard) func selectionServicesOCR() async throws {
   let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 800,
     pixelsHigh: 180, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
     colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))

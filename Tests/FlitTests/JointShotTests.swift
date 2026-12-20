@@ -3,7 +3,7 @@ import Testing
 @testable import Flit
 
 extension ScreenshotBoardTests {
-  @Test @MainActor func jointShotMasks() async throws {
+  @Test(.privateBoard) @MainActor func jointShotMasks() async throws {
     try #require(Preferences.testSuite != nil)
     _ = NSApplication.shared
     let frame = CGRect(x: -50000, y: 0, width: 880, height: 560)

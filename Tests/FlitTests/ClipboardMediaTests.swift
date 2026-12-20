@@ -231,7 +231,7 @@ private func fixture(_ format: NSBitmapImageRep.FileType = .png) throws -> Data 
   }
 }
 
-@Test @MainActor func mediaUseOrder() async throws {
+@Test(.privateBoard) @MainActor func mediaUseOrder() async throws {
   try #require(Preferences.testSuite != nil && Board.current !== NSPasteboard.general)
   let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: root) }

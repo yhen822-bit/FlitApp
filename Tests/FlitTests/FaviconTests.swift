@@ -465,7 +465,14 @@ private func contents(_ root: URL) throws -> [String: String] {
   #expect(search.results.rows.allSatisfy { icons.request(for: $0.id) == nil })
 }
 
-@Test @MainActor func bookmarkIconsAreBoundedAndAbandoned() async throws {
+// Measure cold loads on a dedicated main actor, outside other tests' UI layout work.
+@Test func bookmarkIconsAreBoundedAndAbandoned() async {
+  await #expect(processExitsWith: .success) {
+    try await checkBookmarkIconsAreBoundedAndAbandoned()
+  }
+}
+
+@MainActor private func checkBookmarkIconsAreBoundedAndAbandoned() async throws {
   let root = try chromeRoot()
   defer { try? FileManager.default.removeItem(at: root) }
   let ink = BookmarkFixture.Ink.self

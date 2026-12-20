@@ -117,7 +117,14 @@ import Testing
     #expect(await source.writes == 0)
   }
 
-  @Test func delayedWake() async throws {
+  // Compare the real debounce and capture timers without unrelated UI work between them.
+  @Test func delayedWake() async {
+    await #expect(processExitsWith: .success) {
+      try await SelectionCaptureTests().checkDelayedWake()
+    }
+  }
+
+  private func checkDelayedWake() async throws {
     let source = SelectionFixture()
     await source.set()
     let service = SelectionCaptureService(source: source) { app }

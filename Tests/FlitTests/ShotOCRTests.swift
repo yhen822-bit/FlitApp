@@ -17,7 +17,7 @@ private actor DelayedOCR {
 }
 
 extension ScreenshotBoardTests {
-  @MainActor @Test func shotOCRComposite() async throws {
+  @MainActor @Test(.privateBoard) func shotOCRComposite() async throws {
     try #require(Preferences.testSuite != nil)
     _ = NSApplication.shared
     let board = Board.current
@@ -151,7 +151,7 @@ extension ScreenshotBoardTests {
     }
   }
 
-  @MainActor @Test func shotOCRInvalidation() async throws {
+  @MainActor @Test(.privateBoard) func shotOCRInvalidation() async throws {
     try #require(Preferences.testSuite != nil)
     _ = NSApplication.shared
     let board = Board.current

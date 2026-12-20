@@ -71,7 +71,7 @@ import Testing
     #expect(filtered.text == "PUBLIC")
   }
 
-  @Test func hiddenCaptureHandoff() async throws {
+  @Test(.privateBoard) func hiddenCaptureHandoff() async throws {
     try #require(Preferences.testSuite != nil)
     _ = NSApplication.shared
     let app = AppState()

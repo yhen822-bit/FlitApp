@@ -13,7 +13,7 @@ import Testing
 }
 
 extension ScreenshotBoardTests {
-  @Test @MainActor func pinMultipleShots() async throws {
+  @Test(.privateBoard) @MainActor func pinMultipleShots() async throws {
     try #require(Preferences.testSuite != nil)
     _ = NSApplication.shared
     let count = Board.current.changeCount

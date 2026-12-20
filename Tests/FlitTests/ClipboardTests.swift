@@ -112,7 +112,7 @@ import Testing
   #expect(quota.trimmed([promoted[1]], now: now.addingTimeInterval(3600)).isEmpty)
 }
 
-@Test @MainActor func historyCopyAndCancellation() async throws {
+@Test(.privateBoard) @MainActor func historyCopyAndCancellation() async throws {
   try #require(Preferences.testSuite != nil && Board.current !== NSPasteboard.general)
   let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: root) }

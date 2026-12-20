@@ -3,7 +3,14 @@ import Testing
 
 @testable import Flit
 
-@Test @MainActor func terminationWaitsForFollowupsAndRepliesOnce() async throws {
+// Keep the real five-second quit deadline independent of unrelated main-actor work.
+@Test func terminationWaitsForFollowupsAndRepliesOnce() async {
+  await #expect(processExitsWith: .success) {
+    try await checkTerminationWaitsForFollowupsAndRepliesOnce()
+  }
+}
+
+@MainActor private func checkTerminationWaitsForFollowupsAndRepliesOnce() async throws {
   try #require(Preferences.testSuite != nil)
   let home = try UpdateHome.make()
   defer { home.clean() }

@@ -53,7 +53,7 @@ private func answer(_ text: String) -> String? {
   #expect(extra.map(\.title) == ["1", "2"])
 }
 
-@Test @MainActor func instantKeys() async throws {
+@Test(.privateBoard) @MainActor func instantKeys() async throws {
   try #require(Preferences.testSuite != nil)
   _ = NSApplication.shared
   let launcher = Launcher(state: AppState())

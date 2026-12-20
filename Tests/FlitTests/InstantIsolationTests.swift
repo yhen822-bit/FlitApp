@@ -54,7 +54,7 @@ private final class NoPower: AwakePower {
   print("2000 combined queries: \(elapsed)")
 }
 
-@Test @MainActor func instantInputIsolation() async throws {
+@Test(.privateBoard) @MainActor func instantInputIsolation() async throws {
   try #require(Preferences.testSuite != nil)
   _ = NSApplication.shared
   let power = NoPower()
@@ -117,7 +117,7 @@ private final class NoPower: AwakePower {
   #expect(!panel.isVisible && !panel.isKeyWindow)
 }
 
-@Test @MainActor func instantSelectionHandoff() async throws {
+@Test(.privateBoard) @MainActor func instantSelectionHandoff() async throws {
   try #require(Preferences.testSuite != nil)
   _ = NSApplication.shared
   let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

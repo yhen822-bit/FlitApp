@@ -25,7 +25,7 @@ struct SelectionIntegrationTests {
     return SelectionHost(storage: storage, capture: service, web: web)
   }
 
-  @Test func integration() async throws {
+  @Test(.privateBoard) func integration() async throws {
     try #require(Preferences.testSuite != nil)
     _ = NSApplication.shared
     let suite = "Flit.Test." + UUID().uuidString

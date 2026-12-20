@@ -375,7 +375,14 @@ func relaunchDownloadsAgainWhenTheCopyIsUnusable(_ damage: String) async throws 
   home.clean()
 }
 
-@Test @MainActor func runningVersionConfirmsTheHandoffOnce() async throws {
+// Keep the actual notification deadline on an independent main actor.
+@Test func runningVersionConfirmsTheHandoffOnce() async {
+  await #expect(processExitsWith: .success) {
+    try await checkRunningVersionConfirmsTheHandoffOnce()
+  }
+}
+
+@MainActor private func checkRunningVersionConfirmsTheHandoffOnce() async throws {
   // The new version starts: confirm quietly, drop the request and its folder, then stay silent.
   var home = try UpdateHome.make(installWhenIdle: true)
   let request = PendingInstall(id: UUID(), tag: "v0.2.17", source: .automatic)
@@ -383,8 +390,24 @@ func relaunchDownloadsAgainWhenTheCopyIsUnusable(_ damage: String) async throws 
   let folder = home.root.appending(path: ".flit-" + request.id.uuidString)
   try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
   var rig = UpdateRig.make(home, current: "0.2.17")
+  // Subscribe before tick. An early callback is buffered; a missing callback ends
+  // the stream at the original deadline. Count all deliveries, including repeats.
+  let (events, sender) = AsyncStream<ContinuousClock.Instant>.makeStream()
+  let record = rig.updates.upgraded
+  rig.updates.upgraded = { version in
+    record(version)
+    sender.yield(.now)
+  }
+  let deadline = ContinuousClock.now + .seconds(5)
+  let timeout = Task {
+    try await Task.sleep(until: deadline, clock: .continuous)
+    sender.finish()
+  }
+  defer { timeout.cancel(); sender.finish() }
   rig.updates.tick()
-  await rig.wait { rig.notices.count == 1 }
+  var iterator = events.makeAsyncIterator()
+  let delivery = await iterator.next()
+  #expect(delivery.map { $0 < deadline } == true)
   #expect(rig.notices == ["0.2.17"] && rig.request == nil)
   await rig.wait { !FileManager.default.fileExists(atPath: folder.path) }
   #expect(!FileManager.default.fileExists(atPath: folder.path))
@@ -595,7 +618,8 @@ func rejectedPackagesStopUntilARetryIsDeliberate(_ failure: UpdateFailure) async
   rig.advance(18_000)
   NSWorkspace.shared.notificationCenter.post(
     Notification(name: NSWorkspace.didWakeNotification))
-  await rig.wait { rig.checks == 1 }
+  await rig.wait { rig.checks == 1 && rig.updates.task == nil }
+  #expect(rig.checks == 1 && rig.updates.task == nil)
   #expect(rig.updates.last == rig.clock)
   #expect(rig.schedule.next == rig.clock.addingTimeInterval(14_400))
 
@@ -609,6 +633,7 @@ func rejectedPackagesStopUntilARetryIsDeliberate(_ failure: UpdateFailure) async
   rig.advance(120)
   NSWorkspace.shared.notificationCenter.post(
     Notification(name: NSWorkspace.screensDidWakeNotification))
-  await rig.wait { rig.checks == 3 }
+  await rig.wait { rig.checks == 3 && rig.updates.task == nil }
+  #expect(rig.checks == 3 && rig.updates.task == nil)
   #expect(rig.schedule.failures == 0)
 }

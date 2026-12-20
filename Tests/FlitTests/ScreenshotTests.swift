@@ -102,7 +102,7 @@ import Testing
 }
 
 @Suite(.serialized) struct ScreenshotBoardTests {
-  @Test @MainActor func scaledSelectionAndCancelledCopy() async throws {
+  @Test(.privateBoard) @MainActor func scaledSelectionAndCancelledCopy() async throws {
     try #require(Preferences.testSuite != nil)
     _ = NSApplication.shared
     let bitmap = try ShotImage.bitmap(1280, 720)

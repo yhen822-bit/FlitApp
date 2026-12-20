@@ -4,9 +4,28 @@ import UniformTypeIdentifiers
 
 @MainActor
 enum Board {
-  static let current: NSPasteboard = Preferences.testSuite == nil ? .general : .withUniqueName()
-  static var ownCount: Int?
-  static weak var history: Clipboard?
+  @MainActor final class Context {
+    let board: NSPasteboard
+    var ownCount: Int?
+    weak var history: Clipboard?
+
+    init(_ board: NSPasteboard) { self.board = board }
+  }
+
+  // Child tasks inherit the case's pasteboard and its associated write state.
+  // AppKit callbacks outside a test scope keep the process default.
+  @TaskLocal static var scoped: Context?
+  private static let process = Context(Preferences.testSuite == nil ? .general : .withUniqueName())
+  private static var context: Context { scoped ?? process }
+  static var current: NSPasteboard { context.board }
+  static var ownCount: Int? {
+    get { context.ownCount }
+    set { context.ownCount = newValue }
+  }
+  static var history: Clipboard? {
+    get { context.history }
+    set { context.history = newValue }
+  }
   static let limit = 50 * 1024 * 1024
   static let blocked = Set([
     "org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType",

@@ -4,7 +4,7 @@ import Testing
 
 @testable import Flit
 
-@Test @MainActor func bookmarkCopyRoutes() async throws {
+@Test(.privateBoard) @MainActor func bookmarkCopyRoutes() async throws {
   let search = try BookmarkSearch()
   defer { search.clean() }
   try await search.enable()
@@ -42,7 +42,7 @@ import Testing
   if count > 2 { print("Bookmark copy ms, menu then direct", samples) }
 }
 
-@Test @MainActor func bookmarkCopyGuards() async throws {
+@Test(.privateBoard) @MainActor func bookmarkCopyGuards() async throws {
   let search = try BookmarkSearch()
   defer { search.clean() }
   try await search.enable()
@@ -85,7 +85,7 @@ import Testing
   #expect(search.launcher.visible && search.opened.addresses.isEmpty && board.changeCount == count)
 }
 
-@Test @MainActor func bookmarkCopyFromMenuAndModifiedReturn() async throws {
+@Test(.privateBoard) @MainActor func bookmarkCopyFromMenuAndModifiedReturn() async throws {
   let search = try BookmarkSearch(chrome: true)
   defer { search.clean() }
   try await search.enable()
@@ -108,7 +108,7 @@ import Testing
   #expect(board.changeCount == count)
 }
 
-@Test(arguments: [true, false]) @MainActor func bookmarkCopyRepeatAndResignedPanel(repeatKey: Bool) async throws {
+@Test(.privateBoard, arguments: [true, false]) @MainActor func bookmarkCopyRepeatAndResignedPanel(repeatKey: Bool) async throws {
   let search = try BookmarkSearch()
   defer { search.clean() }
   try await search.enable()
@@ -133,7 +133,7 @@ import Testing
   #expect(board.changeCount == count && search.opened.addresses.isEmpty)
 }
 
-@Test @MainActor func bookmarkCopyRefreshAndKeypad() async throws {
+@Test(.privateBoard) @MainActor func bookmarkCopyRefreshAndKeypad() async throws {
   let search = try BookmarkSearch()
   defer { search.clean() }
   try await search.enable()
@@ -152,7 +152,7 @@ import Testing
   #expect(board.changeCount == count && !search.launcher.visible)
 }
 
-@Test @MainActor func bookmarkCopyDoesNotOverrideLinkParameters() async throws {
+@Test(.privateBoard) @MainActor func bookmarkCopyDoesNotOverrideLinkParameters() async throws {
   let search = try BookmarkSearch()
   defer { search.clean() }
   try await search.enable()
