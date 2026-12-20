@@ -53,6 +53,12 @@ struct SelectionMouseGesture {
 @MainActor final class SelectionTriggers {
   var compatibility = false
   var delayMilliseconds = 300
+
+  // TextEdit can deliver the selection change from mouse-up after the first AX read.
+  // Let that notification settle before attaching the snapshot's invalidation observer.
+  var mouseCaptureDelay: Duration {
+    .milliseconds(max(32, min(1500, delayMilliseconds)))
+  }
   var canWake: () -> Bool = { true }
   var willWake: () -> Void = {}
   enum Trigger: Sendable { case hotkey, mouse, doubleOption }
@@ -142,11 +148,11 @@ struct SelectionMouseGesture {
     cancel()
     guard canWake() else { return }
     willWake()
-    let delay = min(1500, max(0, delayMilliseconds))
+    let delay = mouseCaptureDelay
     let generation = service.generation
     pending = Task { [weak self, service] in
       if trigger == .mouse {
-        do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+        do { try await Task.sleep(for: delay) } catch { return }
       }
       guard !Task.isCancelled, service.generation == generation, self?.canWake() == true else { return }
       let snapshot = await service.capture(allowManualCopy: trigger != .mouse && self?.compatibility == true)

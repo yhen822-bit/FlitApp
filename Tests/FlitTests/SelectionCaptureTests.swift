@@ -178,6 +178,15 @@ import Testing
     triggers.stop()
   }
 
+  @Test func mouseCaptureWaitsForPendingSelectionNotifications() {
+    let service = SelectionCaptureService(source: SelectionFixture()) { app }
+    let triggers = SelectionTriggers(service: service) { _, _ in }
+    for (configured, expected) in [(0, 32), (50, 50), (300, 300), (1500, 1500), (1501, 1500)] {
+      triggers.delayMilliseconds = configured
+      #expect(triggers.mouseCaptureDelay == .milliseconds(expected))
+    }
+  }
+
   @Test func mouseGestures() {
     var mouse = SelectionMouseGesture()
     func release() -> Bool { mouse.up() }
