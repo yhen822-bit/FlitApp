@@ -1039,3 +1039,8 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 
 - e867bb6 完整包在本地空白页的 Safari 地址栏与网页均没有替换。AX 检查表明原生地址栏经 AXToolbar 到当前窗口，textarea 与 contenteditable 均经 AXWebArea。现在仅确认同进程、完整可写工具栏文本框时提供替换。最多检查 16 层，超时或不完整时只读，写前先复查父链再校验选区。Chrome 保持只读。
 - build/v57/native.log、beforeweb.log、beforeNative.log、trialnative.log。首次测试编译遇到隔离诊断，纯角色路径判断改为不依赖执行器的静态函数后 swift test --filter SelectionCaptureTests 退出 0，9 项通过。试制签名包地址栏大写转换后读回值完全一致，未提交或模拟粘贴。
+
+## 2026-12-20 · 兼容读取的多项保护
+
+- 系统板实测两项文本时只显示第一项，第二项带合成令牌前缀时仍然如此。仅对兼容模式的手动读取限制为一个粘贴板项目，给出重新复制提示。单个项目可保留多种格式，原有敏感类型与长度检查不变。
+- 新增集成断言，拒绝两项后系统板不变、无额外打开和入库，仍能在同一会话接受下一次单项复制。FLIT_TEST_TRASH=1 swift test --filter 'SelectionIntegrationTests|SelectionCaptureTests' 退出 0，14 项通过。见 build/v57/focused.log。

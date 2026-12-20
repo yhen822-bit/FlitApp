@@ -353,7 +353,10 @@ import NaturalLanguage
       let count = board.changeCount
       guard let start = boardStart, count > start, original?.needsManualCopy == true,
         preferences.compatibilityMode, let anchor = original?.anchor,
-        let text = Board.linkText(board, expected: count),
+        let items = board.pasteboardItems, !items.isEmpty, board.changeCount == count
+      else { throw SelectionServicesError.empty }
+      guard items.count == 1 else { throw SelectionServicesError.multipleItems }
+      guard let text = Board.linkText(board, expected: count),
         text.utf16.count <= capture.maximumLength,
         !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       else {

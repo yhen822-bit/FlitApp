@@ -2,7 +2,7 @@ import SwiftUI
 import Translation
 
 enum SelectionServicesError: Error, Equatable, LocalizedError {
-  case oldSystem, missingPack, unsupported, translation, empty, denied, invalidTarget, opening, ocr
+  case oldSystem, missingPack, unsupported, translation, empty, multipleItems, denied, invalidTarget, opening, ocr
 
   var errorDescription: String? {
     switch self {
@@ -11,6 +11,7 @@ enum SelectionServicesError: Error, Equatable, LocalizedError {
     case .unsupported: "系统不支持这组翻译语言，请更换语言。"
     case .translation: "本地翻译失败，请检查已安装的语言包。"
     case .empty: "没有可用文本。"
+    case .multipleItems: "请只复制一项文本后再读取。"
     case .denied: "此操作尚未获准。"
     case .invalidTarget: "目标不可用或已更改，请重新确认。"
     case .opening: "无法打开目标。"

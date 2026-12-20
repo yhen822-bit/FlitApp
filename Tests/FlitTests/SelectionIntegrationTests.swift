@@ -103,6 +103,19 @@ struct SelectionIntegrationTests {
     }
     #expect(board.changeCount == previous)
     board.clearContents()
+    let first = NSPasteboardItem()
+    let second = NSPasteboardItem()
+    first.setString("first", forType: .string)
+    second.setString("second", forType: .string)
+    try #require(board.writeObjects([first, second]))
+    let multiple = board.changeCount
+    host.run(.action("manual"))
+    try await waitFor {
+      host.toolbar.state?.result == .error(SelectionServicesError.multipleItems.localizedDescription)
+    }
+    #expect(board.changeCount == multiple && opened.count == 1)
+    #expect(app.clipboard.entries.isEmpty)
+    board.clearContents()
     board.setString("https://example.invalid/compat", forType: .string)
     let copied = board.changeCount
     try await Task.sleep(for: .milliseconds(600))
