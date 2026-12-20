@@ -962,3 +962,11 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 9f8d814 初次 scripts/check-bookmark-restart.sh 退出 1。两个无窗口进程分别写入和恢复独立偏好，恢复进程能跳过根和配置拒绝，但手动回退误选根目录会替换已有引用。修复后保存前排除自动根及其父级，仅以目录描述符核对直接书签文件或已知加密副本，不跟随链接，不枚举。swift build --disable-automatic-resolution -j 3、两次脚本复测均退出 0。末轮进程 28662、28869，已在首进程退出前恢复 POSIX 权限，次进程 35 次扫描和监视入口探针均在可读范围内。正常来源修改、删除、重建、换根、撤权、关闭清退及显式恢复通过。
 - FLIT_UNIVERSAL=0 scripts/build-app.sh 退出 0。有效 FLIT_INSPECTION_ID 配合 --inspect-ui --inspect-bookmarks --system-only 使用临时会话内 Chrome，重开自动扫描，不读取个人配置。完整签名应用真实设置开启后显示合成 POSIX 拒绝。恢复临时目录权限后，通过 AXPress 打开 NSOpenPanel，位置直接为 Chrome，取消后仍显示拒绝与自动识别，再次打开直接点允许访问后 2 条 2 配置。最初 terminate 请求未实际结束旧进程，作废重开观察。后续以 SIGTERM 结束并确认 PID 消失，29676 部分拒绝为 1 条，29715 重开仍 1 条，直接确认恢复 2 条，29740 重开仍 2 条。
 - 使用普通 Chrome 独立临时配置和回环网页，实际添加书签。完整应用索引 1 条，独立调试测试加载同一临时来源，检索命中和本地图标均为 1。未记录个人内容。真实窗口测试只确认合成目录，未代点系统隐私授权。未验证 TCC、公司策略、个人配置、物理鼠标、macOS 14。未安装、推送或发布。
+
+## 2026-12-20 · 0.5.3（39）联合候选本地验收
+
+- 保留独立书签 c11e04f 和划词 205ec9e，从 205ec9e 新建 candidate/0.5.3-joint，3f692bc 移植全部书签改动，504adba 更新版本与中文说明。验收材料在本地 build/verify053/REPORT.md。未合主线、推送、发布、安装。
+- FLIT_TEST_TRASH=1，Debug 与 Release 依次 swift build 和 swift test（--disable-automatic-resolution -j 3，测试加 --no-parallel），均退出 0。各 11 套 349 项通过，含临时废纸篓往返。手动入口默认不打开窗口，两进程脚本独立执行见前节。
+- FLIT_UNIVERSAL=0 scripts/build-app.sh、scripts/build-dmg.sh 退出 0。arm64 镜像 3195884 字节，SHA-256 693d02cefe54924ff68292e1492322df00cfd3d008a34cba807629252ebbf449。验收脚本首次提取证书参数错误，修正为等号后重跑退出 0。只读挂载内容一致，双方严格验签，叶证书与已装 0.5.2 和项目固定身份一致，版本 0.5.3（39），LSUIElement 为 true。两包分别 --smoke-test --system-only --check-bookmarks --check-history 各 17 PASS，均正常菜单退出。bash scripts/check-update.sh 退出 0，回环独立签名夹具 16 PASS，含启动失败和观察期退出回滚，手动及自动重启保留偏好。
+- 使用新的隔离会话和 --inspect-ui --inspect-bookmarks --inspect-selection --system-only 启动完整签名应用。设置页确认合成目录拒绝后，NSOpenPanel 三次直接定位 Chrome，取消不改变来源，直接确认后索引两配置。撤销一个配置权限后保留另一个，终止指定测试 PID 并确认退出，恢复 POSIX 权限重启后仍跳过被拒来源。再次确认和下一次重启均 2 条 2 配置。普通 Chrome 独立临时配置实际添加回环网页书签，设置索引 1 条。键盘投递未命中非激活搜索框，改用 AX 设置实际搜索框后显示 1 条匹配，独立调试探针确认生产模型搜索及本地图标均为 1。
+- 在设置开启鼠标触发，普通 Chrome（无强制辅助参数）正文、文本框及 TextEdit 文稿，各常拖、无等待快拖和双击 3/3，27 次均由独立进程观察到选中 9 个字符、匹配合成原文、源保持前台、面板显示、Esc 关闭且保留选区。Chrome 首次约 2.70 秒观察到面板。关闭后 9 次均选中且面板不弹，单击及空选均未误触发。使用 CGEvent HID 事件，非物理鼠标。已关闭临时文稿、浏览器和应用，清理三组测试目录及偏好，停止回环服务，确认原前台恢复。未测试实际公司策略、TCC 隐私授权、个人配置、跨机或公网更新、macOS 14 及多屏。
