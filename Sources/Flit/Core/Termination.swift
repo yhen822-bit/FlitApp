@@ -7,7 +7,7 @@ final class FlitApplication: NSApplication {
   private var beginQuit: (() -> Bool)?
 
   func coordinateQuit(_ termination: Termination, clipboard: Clipboard, updates: Updates) {
-    beginQuit = { termination.prepare(clipboard: clipboard, updates: updates) }
+    beginQuit = { termination.scheduleQuit(clipboard: clipboard, updates: updates) }
   }
 
   override func terminate(_ sender: Any?) {
@@ -33,14 +33,23 @@ final class Termination {
     self.timeout = timeout
   }
 
-  @discardableResult
-  func prepare(clipboard: Clipboard, updates: Updates) -> Bool {
-    guard !requested else { return false }
+  // An external quit can ask the delegate first, then call terminate(_:)
+  // after approval. Stopping admission does not schedule that final call.
+  private var scheduled = false
+
+  func scheduleQuit(clipboard: Clipboard, updates: Updates) -> Bool {
+    guard waiting == nil, !scheduled else { return false }
+    scheduled = true
+    prepare(clipboard: clipboard, updates: updates)
+    return true
+  }
+
+  private func prepare(clipboard: Clipboard, updates: Updates) {
+    guard !requested else { return }
     requested = true
     clipboard.beginTermination()
     updates.suspend()
     updates.task?.cancel()
-    return true
   }
 
   func request(
@@ -68,6 +77,7 @@ final class Termination {
       if !proceed {
         clipboard.cancelTermination()
         updates.resumeAfterCancelledQuit()
+        scheduled = false
         requested = false
       }
       reply(proceed)

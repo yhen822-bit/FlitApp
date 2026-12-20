@@ -33,10 +33,13 @@ import Testing
     events.append("duplicate")
   }
   #expect(first == .terminateLater && second == .terminateLater)
+  #expect(!quit.scheduleQuit(clipboard: clipboard, updates: rig.updates))
   clipboard.pendingOperations = 0
   await rig.wait { events.count >= 2 }
   #expect(events == ["saved", "yes"])
   #expect(quit.requested && writes.isEmpty)
+  #expect(quit.scheduleQuit(clipboard: clipboard, updates: rig.updates))
+  #expect(!quit.scheduleQuit(clipboard: clipboard, updates: rig.updates))
 }
 
 @Test @MainActor func terminationTimeoutAndRetry() async throws {
@@ -48,6 +51,7 @@ import Testing
   let writes = PendingWrites()
   let quit = Termination(timeout: .milliseconds(50))
   var replies = [Bool]()
+  #expect(quit.scheduleQuit(clipboard: clipboard, updates: rig.updates))
   clipboard.pendingOperations = 1
   let response = quit.request(clipboard: clipboard, writes: writes, updates: rig.updates) {
     replies.append($0)
@@ -62,6 +66,7 @@ import Testing
   await rig.settle()
   #expect(rig.checks == 1)
   clipboard.pendingOperations = 0
+  #expect(quit.scheduleQuit(clipboard: clipboard, updates: rig.updates))
   let retry = quit.request(clipboard: clipboard, writes: writes, updates: rig.updates) {
     replies.append($0)
   }
@@ -147,6 +152,7 @@ import Testing
   let writes = PendingWrites()
   let quit = Termination(timeout: .milliseconds(75))
   var replies = [Bool]()
+  #expect(quit.scheduleQuit(clipboard: clipboard, updates: rig.updates))
   clipboard.pendingOperations = 1
   func request() -> NSApplication.TerminateReply {
     quit.request(clipboard: clipboard, writes: writes, updates: rig.updates) { replies.append($0) }
@@ -159,4 +165,19 @@ import Testing
   clipboard.pendingOperations = 0
   await rig.wait { replies.count == 2 }
   #expect(replies == [false, true] && quit.requested)
+}
+
+@Test @MainActor func externalApprovalStillSchedulesOneQuit() throws {
+  try #require(Preferences.testSuite != nil)
+  let home = try UpdateHome.make()
+  defer { home.clean() }
+  let rig = UpdateRig.make(home)
+  let clipboard = Clipboard()
+  let quit = Termination()
+  let response = quit.request(clipboard: clipboard, writes: PendingWrites(), updates: rig.updates) {
+    _ in Issue.record("Unexpected asynchronous reply")
+  }
+  #expect(response == .terminateNow && quit.requested)
+  #expect(quit.scheduleQuit(clipboard: clipboard, updates: rig.updates))
+  #expect(!quit.scheduleQuit(clipboard: clipboard, updates: rig.updates))
 }
