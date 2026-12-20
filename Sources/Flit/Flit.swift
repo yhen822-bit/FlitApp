@@ -48,8 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return
       }
       if let command = WindowCommand.supported.first(where: { $0.id == name }) {
-        if self.launcher.visible { self.launcher.hide() } else { self.launcher.front.capture() }
-        self.launcher.windowActions.run(command, front: self.launcher.front)
+        self.launcher.runWindowCommand(command)
       }
       if name == "history" { self.launcher.showHistory() }
       if name == "launcher" { self.launcher.toggle() }

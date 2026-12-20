@@ -202,7 +202,10 @@ final class WindowActions {
   private var pending: Task<Void, Never>?
   private var dismiss: Task<Void, Never>?
 
-  func run(_ command: WindowCommand, front: Frontmost, success: @escaping () -> Void = {}) {
+  func run(
+    _ command: WindowCommand, front: Frontmost, host: NSPanel? = nil,
+    success: @escaping () -> Void = {}
+  ) {
     guard AXIsProcessTrusted() else {
       notify(Strings.needAccess, access: true)
       return
@@ -215,6 +218,20 @@ final class WindowActions {
       notify(Strings.missingWindow)
       return
     }
+    let panel: FramePanel?
+    if (command == .moveExact || command == .resizeExact)
+      && (restrictedTo == nil || fixtureInput == nil)
+    {
+      let input = FramePanel(command, host: host)
+      guard input.begin() else {
+        input.finish()
+        notify(Strings.missingWindow)
+        return
+      }
+      panel = input
+    } else {
+      panel = nil
+    }
     let screens = NSScreen.screens.map {
       var area = ScreenArea.fromAppKit(
         frame: $0.frame, visible: $0.visibleFrame, primaryTop: primary.frame.maxY)
@@ -225,7 +242,10 @@ final class WindowActions {
     let previous = pending
     outstanding += 1
     pending = Task {
-      defer { outstanding -= 1 }
+      defer {
+        panel?.finish()
+        outstanding -= 1
+      }
       await previous?.value
       guard let window = await captured.value, !target.isTerminated,
         target.isActive || NSApp.isActive
@@ -257,8 +277,7 @@ final class WindowActions {
         if restrictedTo != nil, let fixtureInput {
           exact = fixtureInput(command, before)
         } else {
-          exact = prompt(command, before: before)
-          if NSApp.isActive && !target.isTerminated { target.activate() }
+          exact = panel?.prompt(before: before)
         }
         guard exact != nil, !target.isTerminated, target.isActive || NSApp.isActive else { return }
       }

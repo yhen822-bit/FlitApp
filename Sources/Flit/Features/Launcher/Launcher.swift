@@ -71,7 +71,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   private var previousQuery = ""
   private var previousIndex = 0
   var openSettings: (() -> Void)?
-  var visible: Bool { panel.isVisible }
+  var visible: Bool { panel.isVisible && panel.contentView === backdrop }
 
   init(state: AppState) {
     self.state = state
@@ -194,6 +194,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   func toggle() {
+    guard panel.contentView === backdrop else { return }
     guard !state.shots.capturing else { return }
     if visible {
       hide()
@@ -277,6 +278,16 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     expectedTarget = nil
   }
 
+  func runWindowCommand(_ command: WindowCommand, success: @escaping () -> Void = {}) {
+    guard panel.contentView === backdrop else { return }
+    let wasVisible = visible
+    if !wasVisible { front.capture() }
+    // Keep the same key window across Return. Trading two nonactivating
+    // panels can briefly route rapid typing back to the source document.
+    windowActions.run(command, front: front, host: wasVisible ? panel : nil, success: success)
+    if wasVisible { hide() }
+  }
+
   func hide() {
     if ownsInput { state.selection.cancel() }
     side.clear()
@@ -294,7 +305,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     generation += 1
     backdrop.layer?.removeAnimation(forKey: "show")
     backdrop.layer?.removeAnimation(forKey: "scale")
-    panel.orderOut(nil)
+    if panel.contentView === backdrop { panel.orderOut(nil) }
     ownsInput = false
   }
 
@@ -649,8 +660,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       hide()
       if let error = state.awake.run(request) { Dialog.message(error) } else { success() }
     } else if let command = WindowCommand.allCases.first(where: { $0.id == target.id }) {
-      hide()
-      windowActions.run(command, front: front, success: success)
+      runWindowCommand(command, success: success)
     } else if target.id == "history" {
       showHistory()
       if results.history { success() }
@@ -712,6 +722,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   func handle(_ event: NSEvent) -> Bool {
+    guard panel.contentView === backdrop else { return false }
     if (search.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
     // An explicit OCR result can sit above a restored launcher or history.
     if state.selection.visible {
@@ -1084,7 +1095,7 @@ extension Launcher {
 
 extension Launcher {
   func showHistory() {
-    guard !state.shots.capturing else { return }
+    guard panel.contentView === backdrop, !state.shots.capturing else { return }
     if visible && results.history {
       hide()
       return

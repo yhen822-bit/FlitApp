@@ -21,26 +21,39 @@ extension WindowCommand {
 // keeps the target application active. An ordinary NSAlert can leave typing
 // in the target document when a cooperative activation request is declined.
 @MainActor
-final class FramePanel: NSPanel {
+final class FramePanel: NSObject, NSTextFieldDelegate {
+  let window: NSPanel
+  private let originalContent: NSView?
+  private let originalResponder: NSView?
+  private let originalFrame: CGRect
+  private let command: WindowCommand
+  private var edited = Set<Int>()
+  private var pendingSubmit = false
+  private var cancelled = false
   let fields: [NSTextField]
-  override var canBecomeKey: Bool { true }
-  override var canBecomeMain: Bool { false }
 
-  init(_ command: WindowCommand, before: CGRect) {
+  init(_ command: WindowCommand, host: NSPanel? = nil) {
+    window = host ?? NSPanel(contentRect: .zero, styleMask: [.titled, .nonactivatingPanel],
+      backing: .buffered, defer: false)
+    originalContent = host?.contentView
+    originalResponder = host?.initialFirstResponder
+    originalFrame = window.frame
+    self.command = command
     let move = command == .moveExact
     let labels = move ? ["X", "Y"] : Strings.dimensions
-    let values = move ? [before.minX, before.minY] : [before.width, before.height]
-    fields = values.map { NSTextField(string: String(Int($0.rounded()))) }
-    super.init(contentRect: .zero, styleMask: [.titled, .nonactivatingPanel],
-      backing: .buffered, defer: false)
-    title = command.title
-    level = .floating
-    collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+    fields = labels.map { _ in NSTextField(string: "") }
+    super.init()
+    if host == nil {
+      window.title = command.title
+      window.level = .floating
+      window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+    }
     let inputs = NSStackView()
     inputs.orientation = .horizontal
     inputs.spacing = 10
     for (field, label) in zip(fields, labels) {
       inputs.addArrangedSubview(NSTextField(labelWithString: label))
+      field.delegate = self
       field.controlSize = .large
       field.bezelStyle = .roundedBezel
       field.setAccessibilityLabel(label)
@@ -55,39 +68,87 @@ final class FramePanel: NSPanel {
     buttons.orientation = .horizontal
     let hint = NSTextField(labelWithString: move ? Strings.positionHint : Strings.sizeHint)
     let stack = NSStackView(views: [hint, inputs, buttons])
+    if host != nil {
+      let title = NSTextField(labelWithString: command.title)
+      title.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+      stack.insertArrangedSubview(title, at: 0)
+      stack.wantsLayer = true
+      stack.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+      stack.layer?.cornerRadius = 14
+    }
     stack.orientation = .vertical
     stack.alignment = .trailing
     stack.spacing = 16
     stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 16, right: 20)
-    contentView = stack
-    setContentSize(stack.fittingSize)
-    initialFirstResponder = fields[0]
+    window.contentView = stack
+    window.setContentSize(stack.fittingSize)
+    window.initialFirstResponder = fields[0]
     fields[0].nextKeyView = fields[1]
     fields[1].nextKeyView = fields[0]
-    center()
+    window.center()
   }
 
-  @objc private func submit() { NSApp.stopModal(withCode: .OK) }
+  // Start receiving keys before hiding the launcher. AX may still be
+  // resolving the original frame when the first characters arrive.
+  func begin() -> Bool {
+    NotificationCenter.default.addObserver(self, selector: #selector(resigned),
+      name: NSWindow.didResignKeyNotification, object: window)
+    window.makeKeyAndOrderFront(nil)
+    fields[0].selectText(nil)
+    return window.isKeyWindow && fields[0].currentEditor() != nil
+  }
 
-  override func cancelOperation(_ sender: Any?) { NSApp.stopModal(withCode: .cancel) }
-}
+  func controlTextDidChange(_ notification: Notification) {
+    guard let field = notification.object as? NSTextField,
+      let index = fields.firstIndex(of: field) else { return }
+    edited.insert(index)
+  }
 
-extension WindowActions {
-  func prompt(_ command: WindowCommand, before: CGRect) -> CGRect? {
-    let panel = FramePanel(command, before: before)
-    defer { panel.orderOut(nil) }
-    panel.makeKeyAndOrderFront(nil)
-    panel.fields[0].selectText(nil)
-    guard panel.isKeyWindow, panel.fields[0].currentEditor() != nil else {
-      NSSound.beep()
-      return nil
+  func fillDefaults(_ before: CGRect) {
+    let values = command == .moveExact ? [before.minX, before.minY] : [before.width, before.height]
+    for index in fields.indices where !edited.contains(index) {
+      let field = fields[index]
+      field.stringValue = String(Int(values[index].rounded()))
+      if field.currentEditor() != nil { field.selectText(nil) }
     }
-    while NSApp.runModal(for: panel) == .OK {
-      if let frame = command.exactFrame(panel.fields.map(\.stringValue), original: before) {
+  }
+
+  @objc private func submit() {
+    if NSApp.modalWindow === window { NSApp.stopModal(withCode: .OK) }
+    else { pendingSubmit = true }
+  }
+
+  @objc func cancelOperation(_ sender: Any?) {
+    cancelled = true
+    if NSApp.modalWindow === window { NSApp.stopModal(withCode: .cancel) }
+    else { window.orderOut(nil) }
+  }
+
+  @objc private func resigned() {
+    cancelled = true
+    if NSApp.modalWindow === window { NSApp.stopModal(withCode: .cancel) }
+  }
+
+  func finish() {
+    NotificationCenter.default.removeObserver(self)
+    window.orderOut(nil)
+    if let originalContent {
+      window.contentView = originalContent
+      window.initialFirstResponder = originalResponder
+      window.setFrame(originalFrame, display: false)
+    }
+  }
+
+  func prompt(before: CGRect) -> CGRect? {
+    guard !cancelled, window.isKeyWindow else { return nil }
+    fillDefaults(before)
+    while !cancelled && (pendingSubmit || NSApp.runModal(for: window) == .OK) {
+      pendingSubmit = false
+      if let frame = command.exactFrame(fields.map(\.stringValue), original: before) {
         return frame
       }
       NSSound.beep()
-      panel.fields[0].selectText(nil)
+      fields[0].selectText(nil)
     }
     return nil
   }
