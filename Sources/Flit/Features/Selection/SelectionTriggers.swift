@@ -51,6 +51,11 @@ struct SelectionMouseGesture {
 }
 
 @MainActor final class SelectionTriggers {
+  // Compare only the aggregate counter. Never register Esc before the panel is
+  // visible or inspect what the user typed in another application.
+  var keyDownCount: () -> UInt32 = {
+    CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+  }
   var compatibility = false
   var delayMilliseconds = 300
 
@@ -136,7 +141,7 @@ struct SelectionMouseGesture {
       // Compare only the system counter. No key-down monitor or key contents.
       if taps.change(
         optionOnly: flags == .option, released: flags.isEmpty, time: event.timestamp,
-        keyCount: CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown))
+        keyCount: keyDownCount())
       {
         wake(.doubleOption)
       }
@@ -148,6 +153,7 @@ struct SelectionMouseGesture {
     cancel()
     guard canWake() else { return }
     willWake()
+    let keys = trigger == .mouse ? keyDownCount() : nil
     let delay = mouseCaptureDelay
     let generation = service.generation
     pending = Task { [weak self, service] in
@@ -155,8 +161,13 @@ struct SelectionMouseGesture {
         do { try await Task.sleep(for: delay) } catch { return }
       }
       guard !Task.isCancelled, service.generation == generation, self?.canWake() == true else { return }
+      if let keys, keys != self?.keyDownCount() { return }
       let snapshot = await service.capture(allowManualCopy: trigger != .mouse && self?.compatibility == true)
       guard !Task.isCancelled, self?.canWake() == true else { return }
+      if let keys, keys != self?.keyDownCount() {
+        service.invalidate()
+        return
+      }
       self?.deliver(snapshot, trigger)
     }
   }

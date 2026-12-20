@@ -161,6 +161,7 @@ import Testing
     let service = SelectionCaptureService(source: source) { app }
     var events: [SelectionTriggers.Trigger] = []
     let triggers = SelectionTriggers(service: service) { _, reason in events.append(reason) }
+    triggers.keyDownCount = { 0 }
     triggers.wake(.mouse)
     await Task.yield()
     service.invalidate()
@@ -175,6 +176,27 @@ import Testing
     #expect(await source.reads == 1)
     try await Task.sleep(for: .milliseconds(300))
     #expect(events == [.hotkey, .mouse])
+    triggers.stop()
+  }
+
+  @Test(arguments: [2, 3])
+  func keyboardActivityCancelsMouseCapture(at observation: Int) async throws {
+    let source = SelectionFixture()
+    await source.set()
+    let service = SelectionCaptureService(source: source) { app }
+    var events: [SelectionTriggers.Trigger] = []
+    let triggers = SelectionTriggers(service: service) { _, reason in events.append(reason) }
+    triggers.delayMilliseconds = 0
+    var checks = 0
+    triggers.keyDownCount = {
+      checks += 1
+      return checks < observation ? 7 : 8
+    }
+    triggers.wake(.mouse)
+    try await Task.sleep(for: .milliseconds(250))
+    #expect(checks == observation)
+    #expect(events.isEmpty)
+    #expect(await source.reads == (observation == 2 ? 0 : 1))
     triggers.stop()
   }
 
