@@ -1029,3 +1029,8 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - fd99323 签名包在 Safari 本地 textarea 两次显示替换并在点击后关闭面板，但网页和重新复制结果均为原文。Chrome 同路径仅可复制。无法据此断定系统写入返回码。Safari 沿用 Chrome 的应用级只读策略，原生控件也不再显示替换。测试覆盖两种标识符、排除、可读、不可替换和零写入。
 - build/sel56 中 red.log 修复前 Safari 三项断言失败。swift build、FLIT_TEST_TRASH=1 swift test --filter Selection（45 项）、scripts/build-app.sh 和签名副本独立冒烟（17 PASS）均退出 0。同证书副本重放 Safari 与 Chrome，转换复制逐字相同、原文不变且无替换按钮，TextEdit 小写替换落盘正确。已恢复原环境。未安装、发布或修改权限。
 - FLIT_TEST_TRASH=1 默认并行全量两次各 359 项，均退出 1，仅 wakingCatchesUpOnAnOverdueCheck 失败，分别 4 和 2 项断言。独立重放退出 0。见 all.log、retry.log、wake.log，单独跟进测试隔离。
+
+## 2026-12-20 · 更新唤醒测试独立主线程
+
+- 两轮默认并行均出现唤醒请求计数不符合预期，单跑通过。将这一用例按现有计时测试模式置于独立子进程，保留 NSWorkspace 通知、重连延迟、5 秒截止点和全部断言。未改更新产品逻辑。具体影响调度的并行工作仍未定位。
+- build/sel56/wake2.log 单跑退出 0。FLIT_TEST_TRASH=1 swift test --skip-build 默认并行 359 项两轮均退出 0，31.485 秒与 33.102 秒，见 final1.log、final2.log。

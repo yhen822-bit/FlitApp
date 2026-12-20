@@ -603,7 +603,15 @@ func rejectedPackagesStopUntilARetryIsDeliberate(_ failure: UpdateFailure) async
   #expect(rig.updates.release?.tag_name == "v0.2.17")
 }
 
-@Test @MainActor func wakingCatchesUpOnAnOverdueCheck() async throws {
+// The workspace observer and reconnect delay both run on the main actor.
+// Keep their real timing independent of other tests' synchronous UI work.
+@Test func wakingCatchesUpOnAnOverdueCheck() async {
+  await #expect(processExitsWith: .success) {
+    try await checkWakingCatchesUpOnAnOverdueCheck()
+  }
+}
+
+@MainActor private func checkWakingCatchesUpOnAnOverdueCheck() async throws {
   let home = try UpdateHome.make()
   defer { home.clean() }
   // The previous session checked four hours before this launch.
