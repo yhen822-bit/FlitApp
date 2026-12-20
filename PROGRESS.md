@@ -1009,3 +1009,10 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 
 - 0.5.5 签名原包开启截图命令后，从 TextEdit 用 ⌥Space 输入「截图」和 Screenshot 均列出「截取屏幕区域」，输入该完整标题却无匹配。自定义检索词覆盖了默认标题，已在该命令词表中补入 Strings.takeShot，未改其他命令或排序算法。
 - 新增 captureCommandMatchesDisplayedTitleAndShortName 修复前失败。swift build、swift test --no-parallel 定向 4 项和 FLIT_UNIVERSAL=0 scripts/build-app.sh 退出 0。合并本地更新视口修复的同证书完整测试副本走相同热键及键入路径，三种查询均命中，见 build/accept055/{presearch,testsearch,show2,searchfix}.log。原发布包未改。
+
+## 2026-12-20 · 0.5.6（42）本地候选
+
+- 从 739d0a3 仅延续 92c40fb、9289029，未引入 4b4b3dc 台账。更新中文说明与构建号。原始脱敏证据和驱动在 build/check056，详见 REPORT.md。正式候选使用官方源，完整起始副本只改为本机回环源及 0.5.5 元数据并独立同证书签名。以 100 行说明及候选 DMG 驱动真实设置、菜单和鼠标点击。最小窗口（请求 720×510，含标题区外框实际 720×542）、812×636、1080×820 均无需再滚动即重启，逐文件与 0.5.6 一致，偏好标记保留。主动滚离与启动器忙时保持等待，返回继续，稍后及下载中、验证后取消均未误重启。720×510 无边框由回归测试覆盖。
+- 同证书候选 ⌥Space 实际输入「截取屏幕区域」「截图」和 Screenshot，禁用后 Flit 命令均消失，恢复后均可搜。TextEdit 安全别名为唯一匹配。面板内切至双拼，9 组键入和回车时序均未执行。两轮确认「我」候选后回车未执行，AX 字段仅显示后缀 w，未据此认定完整拼音。空格选字得「我」，ABC 正对照执行一次。临时文稿逐字未变。其他输入源、旧系统和多屏未测。
+- FLIT_UNIVERSAL=0 scripts/build-app.sh、scripts/build-dmg.sh、FLIT_TEST_TRASH=1 swift build 及 swift test（Debug、Release 均 --disable-automatic-resolution -j 4，测试加 --no-parallel）均退出 0。两套各 11 组 358 项通过，含临时废纸篓往返。构建与只读挂载应用内容及证书一致，严格验签和串行冒烟各 17 PASS。arm64 DMG 3206512 字节，SHA-256 8a0163aae14b3ff8a0a65601400eff702dbecee4e4fa549b25805bc6c6131fc2。
+- bash scripts/check-update.sh 独立回环 16 PASS，退出 0，含故障回滚和手动、自动重启偏好。恢复原库目录、偏好、剪贴板、输入源、原安装应用及前台，未安装候选、合入、推送或发布。并行隔离及其余台账未在本批执行。
