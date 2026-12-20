@@ -69,9 +69,7 @@ private final class CapturePanel: NSPanel {
 final class ScreenshotController: NSObject {
   weak var launcher: Launcher?
   weak var reviewing: SelectionView?
-  var readShot: ShotOCR.Reader = {
-    try await SelectionServicesLocal.recognize(png: $0, reader: ShotOCR.recognize)
-  }
+  var readShot: ShotOCR.Reader?
   weak var selectionHost: SelectionHost? {
     didSet {
       for panel in panels { (panel.contentView as? SelectionView)?.updateOCRAvailability() }

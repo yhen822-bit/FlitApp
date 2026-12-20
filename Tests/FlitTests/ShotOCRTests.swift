@@ -241,8 +241,54 @@ extension ScreenshotBoardTests {
   let image = try ShotImage(#require(canvas.makeImage()))
   var history = MarkHistory()
   history.redact([CGRect(x: 0, y: height - 4192, width: 1000, height: 192)], within: image.bounds)
-  let result = try await ShotOCR.run(image: image, history: history, crop: image.bounds) {
-    try await SelectionServicesLocal.recognize(png: $0, reader: ShotOCR.recognize)
-  }
+  let result = try await ShotOCR.run(image: image, history: history, crop: image.bounds)
   #expect(result.text.uppercased().split(separator: "\n") == ["ALPHA", "BRAVO", "OMEGA"])
+}
+
+@Test func shotOCROverlapKeepsDistinctRepeats() {
+  typealias Piece = ShotOCR.Fragment
+  let pieces = [
+    Piece(x: 2050, y: 2049, height: 34, text: "ECHO", width: 97),
+    Piece(x: 2048, y: 2047, height: 36, text: "ECHO", width: 101),
+    Piece(x: 600, y: 2049, height: 36, text: "ECHO", width: 100),
+    Piece(x: 600, y: 2149, height: 36, text: "ECHO", width: 100),
+    Piece(x: 1890, y: 2300, height: 36, text: "FIRST", width: 120),
+    Piece(x: 2049, y: 2300, height: 36, text: "SECOND", width: 162),
+    Piece(x: 1892, y: 2301, height: 35, text: "FIRST SECOND", width: 320),
+  ]
+  #expect(ShotOCR.joined(pieces) == "ECHO ECHO\nECHO\nFIRST SECOND")
+}
+
+@Test func shotOCRWideCropWithMaskedIntersection() async throws {
+  let canvas = try ShotImage.bitmap(4500, 2500)
+  canvas.setFillColor(gray: 1, alpha: 1)
+  canvas.fill(CGRect(x: 0, y: 0, width: 4500, height: 2500))
+  let font = CTFontCreateWithName("Helvetica-Bold" as CFString, 48, nil)
+  let crop = CGRect(x: 117, y: 90, width: 4200, height: 2300)
+  func line(_ text: String, _ x: CGFloat, _ y: CGFloat) {
+    canvas.textPosition = CGPoint(x: crop.minX + x, y: crop.maxY - y - 17)
+    CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text,
+      attributes: [.font: font, .foregroundColor: NSColor.black])), canvas)
+  }
+  line("HIDDEN", 200, -65)
+  line("ALPHA", 40, 100)
+  line("BRAVO", 1960, 100)
+  line("ECHO", 3800, 100)
+  line("ECHO", 60, 2048)
+  line("SECRET", 1950, 2048)
+  line("OMEGA", 3750, 2048)
+  let image = try ShotImage(#require(canvas.makeImage()))
+  var history = MarkHistory()
+  let mask = CGRect(x: crop.minX + 1900, y: crop.maxY - 2112, width: 390, height: 128)
+  history.redact([mask], within: crop)
+  let output = try await ShotOCR.run(image: image, history: history, crop: crop)
+  #expect(output.text.uppercased() == "ALPHA BRAVO ECHO\nECHO OMEGA")
+}
+
+@Test func shotOCRRejectsOversizedSource() async throws {
+  let canvas = try ShotImage.bitmap(16_385, 32)
+  let image = try ShotImage(#require(canvas.makeImage()))
+  await #expect(throws: SelectionServicesError.ocr) {
+    try await ShotOCR.run(image: image, history: MarkHistory(), crop: image.bounds)
+  }
 }

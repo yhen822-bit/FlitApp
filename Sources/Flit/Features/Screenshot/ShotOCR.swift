@@ -11,36 +11,50 @@ extension Strings {
 enum ShotOCR {
   typealias Reader = @Sendable (Data) async throws -> SelectionServicesLocal.OCRResult
 
-  // Avoid shrinking the entire scrolling capture to the clipboard reader's 4096 px limit.
-  // Only the final composite is decoded, so no tile can recover a covered pixel.
-  static func recognize(_ data: Data, accurate: Bool) throws -> String {
-    let image = try Media.decode(data, maxSize: nil)
-    guard image.height > 4096, image.width <= 4096 else {
-      return try Media.recognize(data, accurate: accurate)
+  // Crop and mark in source coordinates. Rendering just the current tile avoids a second
+  // full-size bitmap and a PNG encode/decode round trip for very long or wide captures.
+  private static func recognize(_ image: ShotImage, history: MarkHistory, crop: CGRect) throws -> String {
+    let width = Int(crop.width), height = Int(crop.height)
+    guard width > 0, height > 0, width <= 16_384, height <= 32_000, width <= 64_000_000 / height else {
+      throw SelectionServicesError.ocr
     }
+    let step = 2048
+    let single = max(width, height) <= step
     var fragments: [Fragment] = []
-    for start in stride(from: 0, to: image.height, by: 2048) {
-      try Task.checkCancellation()
-      try autoreleasepool {
-        let end = min(image.height, start + 2048)
-        let top = max(0, start - 128), bottom = min(image.height, end + 128)
-        let rect = CGRect(x: 0, y: top, width: image.width, height: bottom - top)
-        guard let tile = image.cropping(to: rect) else { throw SelectionServicesError.ocr }
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = accurate ? .accurate : .fast
-        request.automaticallyDetectsLanguage = true
-        try VNImageRequestHandler(cgImage: tile, options: [:]).perform([request])
-        // The overlap supplies context. Each band owns only centers within its half-open range.
-        for item in request.results ?? [] {
-          let box = item.boundingBox
-          let y = CGFloat(top) + (1 - box.midY) * rect.height
-          guard y >= CGFloat(start), y < CGFloat(end),
-            let text = item.topCandidates(1).first?.string else { continue }
-          fragments.append(Fragment(x: box.minX, y: y, height: box.height * rect.height, text: text))
+    let bounds = CGRect(origin: .zero, size: crop.size)
+    for y in stride(from: 0, to: height, by: step) {
+      for x in stride(from: 0, to: width, by: step) {
+        try Task.checkCancellation()
+        try autoreleasepool {
+          let core = CGRect(x: x, y: y, width: step, height: step).intersection(bounds)
+          let area = core.insetBy(dx: -256, dy: -128).intersection(bounds)
+          let source = CGRect(x: crop.minX + area.minX, y: crop.maxY - area.maxY,
+            width: area.width, height: area.height)
+          let tile = try image.flattened(history.marks, selection: source)
+          try Task.checkCancellation()
+          let request = VNRecognizeTextRequest()
+          request.recognitionLevel = .accurate
+          request.automaticallyDetectsLanguage = true
+          try VNImageRequestHandler(cgImage: tile, options: [:]).perform([request])
+          // Keep a small tolerance for Vision's box drift near a seam. Resolve duplicate
+          // observations by position, never by the text, which may legitimately repeat.
+          for item in request.results ?? [] {
+            let normalized = item.boundingBox
+            let box = CGRect(x: area.minX + normalized.minX * area.width,
+              y: area.minY + (1 - normalized.maxY) * area.height,
+              width: normalized.width * area.width, height: normalized.height * area.height)
+            let center = CGPoint(x: box.midX, y: box.midY)
+            guard core.insetBy(dx: -12, dy: -12).contains(center),
+              let text = item.topCandidates(1).first?.string else { continue }
+            fragments.append(Fragment(x: box.minX, y: box.midY, height: box.height,
+              text: text, width: box.width))
+          }
         }
       }
     }
-    return joined(fragments)
+    try Task.checkCancellation()
+    // Preserve Vision's original reading order for ordinary screenshots.
+    return single ? fragments.map(\.text).joined(separator: "\n") : joined(fragments)
   }
 
   struct Fragment {
@@ -48,13 +62,24 @@ enum ShotOCR {
     let y: CGFloat
     let height: CGFloat
     let text: String
+    var width: CGFloat = 0
   }
 
   // Vision can split a line into several observations and return them column first.
   static func joined(_ fragments: [Fragment]) -> String {
     var lines: [String] = []
     var row: [Fragment] = []
-    func line() -> String { row.sorted { $0.x < $1.x }.map(\.text).joined(separator: " ") }
+    func line() -> String {
+      // Prefer an intact observation over smaller pieces from the neighboring tile.
+      var words: [Fragment] = []
+      for piece in row.sorted(by: { $0.width > $1.width }) {
+        if !words.contains(where: {
+          let overlap = min($0.x + $0.width, piece.x + piece.width) - max($0.x, piece.x)
+          return overlap > 0.7 * piece.width
+        }) { words.append(piece) }
+      }
+      return words.sorted { $0.x < $1.x }.map(\.text).joined(separator: " ")
+    }
     for fragment in fragments.sorted(by: { $0.y < $1.y }) {
       if let first = row.first, fragment.y - first.y > min(first.height, fragment.height) / 2 {
         lines.append(line())
@@ -66,11 +91,21 @@ enum ShotOCR {
     return lines.joined(separator: "\n")
   }
 
-  static func run(image: ShotImage, history: MarkHistory, crop: CGRect, reader: Reader) async throws
+  static func run(image: ShotImage, history: MarkHistory, crop: CGRect, reader: Reader? = nil) async throws
     -> SelectionServicesLocal.OCRResult
   {
     try Task.checkCancellation()
-    let pixels = try image.flattened(history.marks, selection: crop)
+    let region = crop.integral.intersection(image.bounds)
+    guard !region.isEmpty else { throw SelectionServicesError.ocr }
+    guard let reader else {
+      let text = try recognize(image, history: history, crop: region)
+      guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        throw SelectionServicesError.ocr
+      }
+      return .init(text: text)
+    }
+    // A supplied PNG consumer still receives one fully composited image.
+    let pixels = try image.flattened(history.marks, selection: region)
     try Task.checkCancellation()
     let data = try ShotImage.encodePNG(pixels)
     try Task.checkCancellation()

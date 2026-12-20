@@ -992,3 +992,10 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - a3d1654 正式签名副本中，Safari 全屏本地滚动页 160 行，截图 1000×11520，自动拼接的 160 个色带均为 72 px 且顺序完全相同。相同实色遮盖后两次 OCR 仅返回 39 行，145 个应保留的校验码只命中 38 个。原路径把长边压到 4096 px。
 - 仅对截图中高于 4096 且宽度不超过 4096 px 的合成 PNG 做分段 Vision 识别，保留重叠上下文、按中心归属和原图行序合并。未改历史 OCR、遮盖、取消或测试阈值。补接缝、遮盖和排序回归。超宽、复杂分栏、跨段大字仍待验证。
 - swift build --disable-automatic-resolution -j 4、FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --deep --strict 与叶证书比对均退出 0。swift test --no-parallel --filter 'shotOCR|selectionServicesOCR' 6 项、签名应用 --smoke-test --system-only --check-bookmarks --check-history 17 项通过。同证书本地修复版在原 Safari 路径两次命中 145/145 个可见校验码，无被遮校验码。无遮挡 160/160 按序各一次，仍有标点误识别。手框外部残留字母 R 可读，框内抽查全黑。测试版沿用原版本号，未发布或安装。
+
+## 2026-12-20 · 0.5.5（41）宽图和长图截图识别候选
+
+- 从 a3d1654 上的 bdc500d 继续，复现 4097×11520 三栏仅中 9/18、16384×3906 仅中 7/18。截图本机识别改为逐块合成框选及遮盖，直接输入 Vision，去掉常规路径的 PNG 编解码。2048 px 核心区块带重叠上下文，按位置合并，分块间检查取消。选区最多 16384×32000 且不超过 6400 万像素。历史识别和脱敏检测逻辑未变。
+- build/check055/REPORT.md 和 matrix.txt 记录独立对照。候选 14/14 组校验码及重复词按序匹配，11/14 组逐字匹配，其余三组多出竖线。2000×32000 独立进程峰值 footprint 从 1079.0 降至 616.5 MiB。实际签名应用打开 4097×11520 PNG，六行三栏全文一致。Safari 本地长页无遮挡 160/160 个码、96 行逐字一致，遮盖后 145/145 个可见码、92 行逐字一致，15 个被遮码均未出现，框外残留的 R 仍可见。取消、快速重框和确认脱敏后识别通过。自动检测可能漏选，跨块长句、复杂分栏和竖排仍可能错漏。其他系统及多屏未测。
+- FLIT_UNIVERSAL=0 scripts/build-app.sh、FLIT_TEST_TRASH=1 swift build 和 swift test（Debug、Release 均 --disable-automatic-resolution -j 4，测试加 --no-parallel）退出 0。两套各 11 组 357 项通过，含临时废纸篓往返。scripts/build-dmg.sh 与本地 artifacts.sh 退出 0。arm64 镜像 3206470 字节，SHA-256 4d72ffbcce14a351ed097eefdcd4883dd9b6c43f06c2601e37a8fc71b41ea889。只读挂载内容、严格验签和叶证书一致，构建包及挂载包串行冒烟各 17 PASS。
+- 独立补测内缩 117 px 的选区，2048 上下各 1 px 及线上、两端边缘、三次重复词均按预期，框外词未出现。bash scripts/check-update.sh 退出 0，回环更新和回滚 16 PASS。恢复剪贴板、原偏好、原安装应用及前台。仅本地候选，未安装、合入、推送或发布。
