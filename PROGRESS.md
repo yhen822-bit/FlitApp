@@ -1056,3 +1056,8 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 7bbf652 的两个同名同图标临时包在「添加应用」中无法区分。给第一项设置别名后，启动器所选行重复别名，丢失 Bundle ID。目录变化时缓存同名集合，仅为重名的设置项补标识。启动器继续用原副标题，别名单独检索与显示。
 - 新增回归测试覆盖两个标识、别名命中、移除重名后恢复短名称。首次可变调用放在断言宏内编译失败，拆分后针对性 3 项通过。swift build、FLIT_TEST_TRASH=1 swift test 默认并行 361 项均退出 0。
 - 同源隔离目录仅含可执行目标，scripts/build-app.sh 成功，签名严格校验及原证书比对通过。完整应用实测添加、快捷键行、管理、别名选中、下键切换及复制第二项标识正确。签名应用 --smoke-test --system-only --check-bookmarks --check-history 退出 0。证据见 build/a57/REPORT.md。超长同名截断与受限目录未验，未安装或发布。
+
+### #81 防休眠部分释放失败（本地测试）
+
+- 扩展现有测试电源对象，允许按模式注入释放失败。新增 partialReleaseCanBeRetried，先阻止显示断言释放，再只阻止系统断言释放，分别检查两项仍在、退回系统模式仅剩一项、重试后全部释放。不改变产品行为和既有失败断言。
+- FLIT_TEST_TRASH=1 下 swift test --no-parallel 及 swift test -c release --no-parallel 均退出 0，各 362 项通过。另以签名应用菜单和 pmset 验证正常释放序列。异常路径为模拟，未制造系统故障。见 build/v58/power.log、debug.log、release.log。

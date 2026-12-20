@@ -10,6 +10,7 @@ private final class TestPower: AwakePower {
   var live = [UInt32: AwakeMode]()
   var attempts: UInt32 = 0
   var blocked = false
+  var blockedMode: AwakeMode?
   var time = AwakeSession.Time(date: Date(timeIntervalSince1970: 0), instant: .now)
   func acquire(_ mode: AwakeMode) -> UInt32? {
     attempts += 1
@@ -18,7 +19,7 @@ private final class TestPower: AwakePower {
     return attempts
   }
   func release(_ id: UInt32) -> Bool {
-    if blocked { return false }
+    if blocked || (blockedMode != nil && live[id] == blockedMode) { return false }
     return live.removeValue(forKey: id) != nil
   }
   func make() -> AwakeSession { AwakeSession(power: self) { self.time } }
@@ -101,6 +102,29 @@ struct AwakeTests {
     power.blocked = false
     session.run(.stop)
     #expect(power.live.isEmpty)
+  }
+
+  @Test func partialReleaseCanBeRetried() {
+    let power = TestPower()
+    let session = power.make()
+    session.select(.display)
+    #expect(session.run(.manual) == nil)
+    #expect(power.live.count == 2)
+
+    power.blockedMode = .display
+    session.select(.system)
+    #expect(session.error != nil && session.mode == .display)
+    #expect(session.run(.stop) != nil)
+    #expect(session.active && power.live.count == 2)
+
+    power.blockedMode = .system
+    #expect(session.run(.stop) != nil)
+    #expect(session.active && session.mode == .system)
+    #expect(Array(power.live.values) == [.system])
+
+    power.blockedMode = nil
+    #expect(session.run(.stop) == nil)
+    #expect(!session.active && power.live.isEmpty && session.error == nil)
   }
 
   @Test func menu() throws {
