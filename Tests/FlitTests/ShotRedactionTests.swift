@@ -52,6 +52,41 @@ struct ShotRedactionTests {
     #expect(rect == CGRect(x: 2792, y: 28500, width: 500, height: 1000))
   }
 
+  @Test func clippedEmailIncludesNeighboringTileSuffix() throws {
+    let bounds = CGRect(x: 0, y: 0, width: 2400, height: 1280)
+    let left = CGRect(x: 0, y: 0, width: 2048, height: 1280)
+    let right = CGRect(x: 1792, y: 0, width: 608, height: 1280)
+    let line = ShotRedaction.Line(text: "probe4@example.invali",
+      rect: CGRect(x: 1112, y: 506, width: 936, height: 148))
+    let suffix = ShotRedaction.Line(text: "invalid", rect: CGRect(x: 1792, y: 576, width: 300, height: 72))
+    let box = try #require(ShotRedaction.matches([line]).first)
+    #expect(try ShotRedaction.matches([suffix]).isEmpty)
+    let nearby = [
+      suffix.rect, CGRect(x: 1792, y: 415, width: 300, height: 72),
+      CGRect(x: 2160, y: 576, width: 200, height: 72),
+    ]
+    let mask = ShotRedaction.extendingSeam(box, tile: left, bounds: bounds, observations: nearby)
+    #expect(mask == box.union(suffix.rect.insetBy(dx: -4, dy: -4)))
+    #expect(ShotRedaction.extendingSeam(box, tile: bounds, bounds: bounds, observations: nearby) == box)
+
+    let clippedLeft = CGRect(x: 1790, y: 506, width: 310, height: 148)
+    let fromRight = ShotRedaction.extendingSeam(clippedLeft, tile: right, bounds: bounds,
+      observations: [line.rect])
+    #expect(fromRight.contains(line.rect))
+    #expect(fromRight.contains(clippedLeft))
+  }
+
+  @Test func seamIncludesSplitPrefixWithoutChaining() {
+    let bounds = CGRect(x: 0, y: 0, width: 2400, height: 1280)
+    let tile = CGRect(x: 0, y: 0, width: 2048, height: 1280)
+    let seed = CGRect(x: 1308, y: 203, width: 746, height: 131)
+    let prefix = CGRect(x: 1119, y: 196, width: 134, height: 54)
+    let distant = CGRect(x: 980, y: 196, width: 134, height: 54)
+    let mask = ShotRedaction.extendingSeam(seed, tile: tile, bounds: bounds,
+      observations: [prefix, distant, CGRect(x: 1792, y: 256, width: 608, height: 72)])
+    #expect(mask == CGRect(x: 1115, y: 192, width: 1285, height: 142))
+  }
+
   @Test func longImage() async throws {
     let bitmap = try ShotImage.bitmap(64, 32_000)
     var draft = ShotRedaction(source: try #require(bitmap.makeImage()))

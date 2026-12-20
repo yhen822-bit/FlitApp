@@ -149,14 +149,35 @@ struct ShotRedaction: Sendable {
     return result
   }
 
+  // A clipped suffix can still match the pattern (e.g. ".invali"). The next
+  // tile may see just "invalid", which cannot independently trigger a mask.
+  // Use original-pixel geometry only and never chain through unrelated columns.
+  static func extendingSeam(_ box: CGRect, tile: CGRect, bounds: CGRect, observations: [CGRect]) -> CGRect {
+    guard (tile.minX > bounds.minX && box.minX <= tile.minX + 8)
+      || (tile.maxX < bounds.maxX && box.maxX >= tile.maxX - 8)
+    else { return box.intersection(bounds) }
+
+    var result = box
+    for other in observations {
+      let overlap = min(box.maxY, other.maxY) - max(box.minY, other.minY)
+      let gap = max(box.minX - other.maxX, other.minX - box.maxX)
+      guard overlap >= 0.5 * min(box.height, other.height),
+        gap <= box.height / 2 else { continue }
+      result = result.union(other.insetBy(dx: -4, dy: -4).integral)
+    }
+    return result.intersection(bounds)
+  }
+
   func scan() async throws -> Self {
     try Task.checkCancellation()
     try checkSize()
     var draft = Self(source: source)
     for y in Self.starts(source.height) {
+      var observations: [CGRect] = []
+      var matches: [(tile: CGRect, boxes: [CGRect])] = []
       for x in Self.starts(source.width) {
         try Task.checkCancellation()
-        let boxes: [CGRect] = try autoreleasepool {
+        try autoreleasepool {
           let crop = CGRect(x: x, y: y, width: min(2048, source.width - x), height: min(2048, source.height - y))
           guard let image = source.cropping(to: crop) else { throw Failure.render }
           let tile = preview(crop, scale: 1)
@@ -167,13 +188,18 @@ struct ShotRedaction: Sendable {
           do { try VNImageRequestHandler(cgImage: image, orientation: .up).perform([request]) }
           catch { throw Failure.recognition }
           try Task.checkCancellation()
-          return try Self.matches((request.results ?? []).compactMap { observation in
+          let lines = (request.results ?? []).compactMap { observation -> Line? in
             guard let value = observation.topCandidates(1).first else { return nil }
             return Line(text: value.string, rect: Self.original(observation.boundingBox, tile: tile))
-          })
+          }
+          observations.append(contentsOf: lines.map(\.rect))
+          matches.append((tile, try Self.matches(lines)))
         }
+      }
+      for (tile, boxes) in matches {
         for box in boxes {
-          let rect = box.intersection(bounds)
+          try Task.checkCancellation()
+          let rect = Self.extendingSeam(box, tile: tile, bounds: bounds, observations: observations)
           guard !rect.isEmpty, !draft.candidates.contains(where: { $0.rect.contains(rect) }) else { continue }
           draft.candidates.append(Candidate(rect: rect, manual: false))
         }
