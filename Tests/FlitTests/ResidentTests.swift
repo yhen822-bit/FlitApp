@@ -126,3 +126,28 @@ private func referenceTrim(_ input: [Clip], config: ClipConfig, now: Date) -> [C
   #expect(try await reopened.history() == rows)
   #expect(try await reopened.prune(zero, now: now).map(\.text) == ["fixture-1"])
 }
+
+@Test func residentHistoryReadsFreshValuesAndRejectsMalformedRows() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let store = try await Storage.open(at: root)
+  let other = try await Storage.open(at: root)
+  let now = Date(timeIntervalSince1970: 1_800_000_000)
+  var rows = [String: Clip]()
+  for i in 1...64 {
+    let id = String(format: "%064x", i)
+    rows[id] = Clip(id: id, date: now, recency: i % 3 == 0 ? nil : i % 7 + 1,
+                    text: "fixture-\(i)", kind: .text, bytes: i, pinned: i % 5 == 0)
+  }
+  try await store.save(["ignored": "not a clip"], scope: "other")
+  try await store.save(rows, scope: "clips")
+  #expect(try await store.history() == Clip.sorted(Array(rows.values)))
+  let removed = try #require(rows.keys.sorted().first)
+  rows.removeValue(forKey: removed)
+  try await other.save([String: Clip](), scope: "clips", deleting: [removed])
+  #expect(try await store.history() == Clip.sorted(Array(rows.values)))
+  try await other.save(["bad": "not a clip"], scope: "clips")
+  await #expect(throws: DecodingError.self) { _ = try await store.history() }
+  try await other.save([String: Clip](), scope: "clips", deleting: ["bad"])
+  #expect(try await store.history() == Clip.sorted(Array(rows.values)))
+}
