@@ -19,7 +19,7 @@ struct ResultRow: Identifiable, Sendable {
   var awake: AwakeRequest?
   static let capture = ResultRow(
     id: "capture", title: Strings.takeShot, subtitle: "Screenshot",
-    symbol: "viewfinder", group: Strings.commands, terms: [Strings.capture, "screenshot"])
+    symbol: "viewfinder", group: Strings.commands, terms: [Strings.takeShot, Strings.capture, "screenshot"])
   static let settings = ResultRow(
     id: "settings", title: Strings.settings, subtitle: "Settings",
     symbol: "gearshape", group: Strings.commands)

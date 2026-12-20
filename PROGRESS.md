@@ -1004,3 +1004,8 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 
 - 原签名 0.5.4 在临时目录通过菜单从官方检查发现 0.5.5。两次长说明加载后下载验证，状态换行使操作中心从屏幕 y=739 移至 747，812×636 设置窗口中停在等待空闲。首次滚动后正常安装；第二次鼠标点击后等约 19 秒仍未重启，取消并点稍后正常清理。新增 720×510 手动等待态用例在 739d0a3 原代码失败，默认尺寸无边框测试与正式窗口布局有差异。
 - 缩减长说明区域可用高度，为换行提示留空间，不改变可见性、忙时和签名保护。swift build、swift test --no-parallel --filter 'generalUpdateSectionStates|generalAndUpdateScrollDestinations|waitsForIdleAndRevalidatesAfterABusyMoment'、FLIT_UNIVERSAL=0 scripts/build-app.sh 均退出 0，3 项通过。完整同证书本地修复包仅在回归副本改版本元数据为 0.5.4（40）后重签，走同一官方入口，从 y=675 实际点击，无滚动即重启到原版 0.5.5。固定 5 秒检查曾遇交接进程未退出，随后单 PID、包内容、安装记录和偏好标记均核对成功。见 build/accept055/{repeat,fixrun,fixfinal}.log。未修改原安装。
+
+## 2026-12-20 · 截图命令完整标题检索（本地）
+
+- 0.5.5 签名原包开启截图命令后，从 TextEdit 用 ⌥Space 输入「截图」和 Screenshot 均列出「截取屏幕区域」，输入该完整标题却无匹配。自定义检索词覆盖了默认标题，已在该命令词表中补入 Strings.takeShot，未改其他命令或排序算法。
+- 新增 captureCommandMatchesDisplayedTitleAndShortName 修复前失败。swift build、swift test --no-parallel 定向 4 项和 FLIT_UNIVERSAL=0 scripts/build-app.sh 退出 0。合并本地更新视口修复的同证书完整测试副本走相同热键及键入路径，三种查询均命中，见 build/accept055/{presearch,testsearch,show2,searchfix}.log。原发布包未改。

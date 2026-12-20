@@ -415,3 +415,9 @@ import Testing
   let later = try render(35)
   #expect(first != later)
 }
+
+@Test func captureCommandMatchesDisplayedTitleAndShortName() {
+  for query in [Strings.takeShot, Strings.capture, "Screenshot"] {
+    #expect(Fuzzy.search([.capture], query: query).map(\.id) == ["capture"])
+  }
+}
