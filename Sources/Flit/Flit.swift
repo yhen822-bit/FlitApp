@@ -247,6 +247,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    state.selection.stop()
     state.awake.run(.stop)
     if CommandLine.arguments.contains("--smoke-test") { print("PASS: menu quit") }
     if let suite = Preferences.testSuite {

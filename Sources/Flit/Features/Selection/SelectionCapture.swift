@@ -85,7 +85,17 @@ enum SelectionAttempt: Sendable {
 
 @MainActor final class SelectionCaptureService {
   var onInvalidated: (() -> Void)?
-  var excludedBundleIDs: Set<String> = [] { didSet { invalidate() } }
+  var excludedBundleIDs: Set<String> = [] {
+    didSet {
+      if excludedBundleIDs.contains(Self.chromeID) { cancelPreparation() }
+      invalidate()
+    }
+  }
+  private static let chromeID = "com.google.Chrome"
+  private var mouseEnabled = false
+  private var prepared = Set<pid_t>()
+  private(set) var preparation: (pid: pid_t, task: Task<Void, Never>)?
+  private let prepare: (@AXWorker @Sendable (pid_t) async -> Void)?
   var maximumLength = 4096 { didSet { invalidate() } }
   private let source: any SelectionSource
   private let context: () -> SelectionContext?
@@ -99,7 +109,7 @@ enum SelectionAttempt: Sendable {
   private(set) var unavailableAnchor: CGRect?
 
   convenience init() {
-    self.init(source: SelectionAXSource()) {
+    self.init(source: SelectionAXSource(), prepare: { await SelectionAXSource().prepareChrome(pid: $0) }) {
       guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
         let app = NSWorkspace.shared.frontmostApplication, app != .current, !app.isTerminated,
         let bundle = app.bundleIdentifier, let primary = NSScreen.screens.first
@@ -108,17 +118,81 @@ enum SelectionAttempt: Sendable {
         pid: app.processIdentifier, bundleID: bundle,
         primaryHeight: primary.frame.maxY, pointer: NSEvent.mouseLocation)
     }
-    NSWorkspace.shared.notificationCenter.addObserver(
-      self, selector: #selector(focusLost), name: NSWorkspace.didDeactivateApplicationNotification,
+    let center = NSWorkspace.shared.notificationCenter
+    center.addObserver(
+      self, selector: #selector(didDeactivate(_:)), name: NSWorkspace.didDeactivateApplicationNotification,
       object: nil)
+    center.addObserver(self, selector: #selector(didActivate(_:)),
+      name: NSWorkspace.didActivateApplicationNotification, object: nil)
+    center.addObserver(self, selector: #selector(terminated(_:)),
+      name: NSWorkspace.didTerminateApplicationNotification, object: nil)
   }
 
-  @objc private func focusLost() { invalidate() }
+  @objc private func didDeactivate(_ notification: Notification) {
+    let previous = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+    focusLost(previous: previous?.processIdentifier)
+  }
+
+  func focusLost(previous: pid_t? = nil) {
+    // AppKit may announce the new activation before the previous deactivation.
+    // Only preserve preparation if its own process is still eligible and frontmost.
+    if let pending = preparation,
+      previous == nil || previous == pending.pid || allowed()?.pid != pending.pid {
+      cancelPreparation()
+    }
+    invalidate()
+  }
+
+  @objc private func terminated(_ notification: Notification) {
+    guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+      app.bundleIdentifier == Self.chromeID else { return }
+    forgetChrome(app.processIdentifier)
+  }
+
+  func forgetChrome(_ pid: pid_t) {
+    prepared.remove(pid)
+    if preparation?.pid == pid { cancelPreparation() }
+  }
+
+  private func cancelPreparation() {
+    preparation?.task.cancel()
+    preparation = nil
+  }
+
+  func setMouseEnabled(_ enabled: Bool) {
+    mouseEnabled = enabled
+    if enabled { activated() } else { cancelPreparation() }
+  }
+
+  @objc private func didActivate(_ notification: Notification) {
+    guard mouseEnabled,
+      let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+      app.bundleIdentifier == Self.chromeID else { return }
+    activated()
+  }
+
+  func activated() {
+    guard mouseEnabled, let prepare, let app = allowed(), app.bundleID == Self.chromeID,
+      !prepared.contains(app.pid), preparation?.pid != app.pid else { return }
+    cancelPreparation()
+    let task = Task { [weak self, prepare] in
+      guard !Task.isCancelled else { return }
+      defer { if !Task.isCancelled { self?.preparation = nil } }
+      guard let current = self?.allowed(), current.pid == app.pid,
+        current.bundleID == app.bundleID else { return }
+      await prepare(app.pid)
+      guard !Task.isCancelled else { return }
+      self?.prepared.insert(app.pid)
+    }
+    preparation = (app.pid, task)
+  }
 
   init(
     source: any SelectionSource, lifetime: Duration = .seconds(30),
+    prepare: (@AXWorker @Sendable (pid_t) async -> Void)? = nil,
     context: @escaping () -> SelectionContext?
   ) {
+    self.prepare = prepare
     self.source = source
     self.context = context
     self.lifetime = lifetime
@@ -169,7 +243,7 @@ enum SelectionAttempt: Sendable {
     guard let app = allowed(), maximumLength > 0 else { return nil }
     let id = generation
     let limit = maximumLength
-    let chrome = app.bundleID == "com.google.Chrome"
+    let chrome = app.bundleID == Self.chromeID
     let safari = app.bundleID == "com.apple.Safari"
     let task = Task { @AXWorker [source] () -> SelectionAttempt in
       guard !Task.isCancelled else { return .empty }

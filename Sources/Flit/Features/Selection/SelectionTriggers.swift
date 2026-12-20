@@ -86,6 +86,7 @@ struct SelectionMouseGesture {
 
   func configure(mouse: Bool, doubleOption: Bool) {
     stop()
+    service.setMouseEnabled(mouse)
     var mask: NSEvent.EventTypeMask = []
     if mouse { mask.formUnion([.leftMouseDown, .leftMouseDragged, .leftMouseUp]) }
     if doubleOption { mask.insert(.flagsChanged) }
@@ -96,6 +97,7 @@ struct SelectionMouseGesture {
   }
 
   func stop() {
+    service.setMouseEnabled(false)
     if let monitor { NSEvent.removeMonitor(monitor) }
     monitor = nil
     cancel()

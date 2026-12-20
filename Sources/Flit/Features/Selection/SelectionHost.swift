@@ -203,6 +203,11 @@ struct ManualCopySession {
     return true
   }
 
+  func stop() {
+    triggers.stop()
+    clear()
+  }
+
   @objc func cancel() {
     triggers.cancel()
     clear()

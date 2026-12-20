@@ -31,19 +31,39 @@ struct SelectionAXSource: SelectionSource {
     let key = "AXEnhancedUserInterface"
     var names: CFArray?
     var writable = DarwinBoolean(false)
-    guard AXUIElementCopyAttributeNames(app, &names) == .success,
+    guard !Task.isCancelled, AXUIElementCopyAttributeNames(app, &names) == .success,
       (names as? [String])?.contains(key) == true,
-      AXUIElementIsAttributeSettable(app, key as CFString, &writable) == .success,
+      !Task.isCancelled, AXUIElementIsAttributeSettable(app, key as CFString, &writable) == .success,
       writable.boolValue, attribute(app, key) as? Bool == false,
       !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
-      attribute(app, kAXFrontmostAttribute) as? Bool == true
+      attribute(app, kAXFrontmostAttribute) as? Bool == true, !Task.isCancelled
     else { return }
     _ = AXUIElementSetAttributeValue(app, key as CFString, kCFBooleanTrue)
   }
 
-  // Probe at two seconds as well as the existing 2.2 and 2.8 second
-  // fallback points. Only a missing focused element can reach another probe.
-  static let chromeFocusDelays = [0, 150, 650, 1200, 200, 600]
+  // Application attributes only. Never ask for a window, control or text here.
+  func prepareChrome(pid: pid_t) async {
+    guard !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return }
+    let app = AXUIElementCreateApplication(pid)
+    guard AXUIElementSetMessagingTimeout(app, 0.15) == .success else { return }
+    // Workspace activation can precede Chrome's application-level AX state.
+    for delay in [0, 40, 80, 160, 240, 320] {
+      if delay > 0 {
+        do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+      }
+      guard !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return }
+      if attribute(app, kAXFrontmostAttribute) as? Bool == true {
+        requestAccessibility(app)
+        return
+      }
+    }
+  }
+
+  // Sample partial warm-up promptly, retaining the cold renderer fallback.
+  static let chromeFocusOffsets = [
+    0, 40, 90, 150, 240, 350, 500, 650, 800, 1000, 1200, 1400, 1600, 1800,
+    2000, 2100, 2200, 2400, 2600, 2800,
+  ]
 
   func browserSelection(pid: pid_t, chrome: Bool, limit: Int) async -> SelectionAttempt {
     let app = AXUIElementCreateApplication(pid)
@@ -53,10 +73,14 @@ struct SelectionAXSource: SelectionSource {
       let window = element(app, kAXFocusedWindowAttribute, pid: pid)
     else { return .empty }
 
-    let waits = chrome ? Self.chromeFocusDelays : [0, 150]
-    for delay in waits {
-      if delay > 0 {
-        do { try await Task.sleep(for: .milliseconds(delay)) } catch { return .empty }
+    let start = ContinuousClock.now
+    let offsets = chrome ? Self.chromeFocusOffsets : [0, 150]
+    for offset in offsets {
+      if offset > 0 {
+        let target = start.advanced(by: .milliseconds(offset))
+        // Skip missed slots instead of bursting after a slow AX response.
+        if chrome && target < .now { continue }
+        do { try await Task.sleep(until: target, clock: .continuous) } catch { return .empty }
       }
       guard !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
         attribute(app, kAXFrontmostAttribute) as? Bool == true,
@@ -66,7 +90,7 @@ struct SelectionAXSource: SelectionSource {
       var raw: CFTypeRef?
       let status = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &raw)
       if status == .noValue {
-        if chrome && delay == 0 { requestAccessibility(app) }
+        if chrome && offset == 0 { requestAccessibility(app) }
         continue
       }
       guard status == .success, let raw, CFGetTypeID(raw) == AXUIElementGetTypeID(),

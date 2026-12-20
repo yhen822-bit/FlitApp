@@ -7,6 +7,8 @@ import Testing
   private var current: SelectionReading?
   private(set) var writes = 0
   private(set) var reads = 0
+  private(set) var requests: [pid_t] = []
+  func prepare(_ pid: pid_t) { requests.append(pid) }
 
   func set(
     pid: pid_t = 10, window: String = "w", control: String = "c", start: Int = 2,
@@ -41,13 +43,135 @@ import Testing
     pointer: CGPoint(x: -40, y: 60))
 
   @Test func chromeFocusProbeKeepsFallbackBudget() async {
-    let delays = await SelectionAXSource.chromeFocusDelays
-    var elapsed = 0
-    let offsets = delays.map { delay in
-      elapsed += delay
-      return elapsed
+    let offsets = await SelectionAXSource.chromeFocusOffsets
+    #expect(offsets.filter { [0, 150, 800, 2000, 2200, 2800].contains($0) }
+      == [0, 150, 800, 2000, 2200, 2800])
+    #expect(offsets.last == 2800)
+    #expect(offsets.count <= 20)
+    for (a, b) in zip(offsets, offsets.dropFirst()) {
+      #expect((40...200).contains(b - a))
     }
-    #expect(offsets == [0, 150, 800, 2000, 2200, 2800])
+    #expect(offsets.prefix(4) == [0, 40, 90, 150])
+  }
+
+  @Test func chromePreparationLifecycle() async {
+    let source = SelectionFixture()
+    let chrome = SelectionContext(pid: 11, bundleID: "com.google.Chrome",
+      primaryHeight: 900, pointer: .zero)
+    var current: SelectionContext? = chrome
+    let service = SelectionCaptureService(source: source, prepare: { source.prepare($0) }) {
+      current
+    }
+    service.activated()
+    #expect(service.preparation == nil)
+    current = nil
+    service.setMouseEnabled(true)
+    #expect(service.preparation == nil)
+    current = app
+    service.activated()
+    #expect(service.preparation == nil)
+    service.excludedBundleIDs = [chrome.bundleID]
+    current = chrome
+    service.activated()
+    #expect(service.preparation == nil)
+    service.excludedBundleIDs = []
+    service.activated()
+    service.focusLost()
+    service.activated()
+    service.setMouseEnabled(false)
+    service.setMouseEnabled(true)
+    service.forgetChrome(11)
+    service.activated()
+    service.excludedBundleIDs = [chrome.bundleID]
+    #expect(service.preparation == nil)
+    #expect(await source.requests.isEmpty)
+    service.excludedBundleIDs = []
+    service.activated()
+    service.activated()
+    await service.preparation?.task.value
+    service.focusLost()
+    service.activated()
+    #expect(service.preparation == nil)
+    #expect(await source.requests == [11])
+    service.forgetChrome(11)
+    service.activated()
+    await service.preparation?.task.value
+    #expect(await source.requests == [11, 11])
+    #expect(await source.reads == 0)
+    #expect(await source.writes == 0)
+  }
+
+  @Test func prepareAlreadyFrontmostAndRestartedChrome() async {
+    let source = SelectionFixture()
+    var pid: pid_t = 41
+    let service = SelectionCaptureService(source: source, prepare: { source.prepare($0) }) {
+      SelectionContext(pid: pid, bundleID: "com.google.Chrome", primaryHeight: 900, pointer: .zero)
+    }
+    // Enabling while already frontmost requires no activation notification.
+    service.setMouseEnabled(true)
+    await service.preparation?.task.value
+    #expect(await source.requests == [41])
+    service.setMouseEnabled(false)
+    service.setMouseEnabled(true)
+    #expect(service.preparation == nil)
+    service.focusLost()
+    service.forgetChrome(41)
+    pid = 42
+    service.activated()
+    await service.preparation?.task.value
+    service.forgetChrome(42)
+    service.activated()
+    await service.preparation?.task.value
+    #expect(await source.requests == [41, 42, 42])
+    #expect(await source.reads == 0)
+  }
+
+  @Test(arguments: ["disabled", "excluded", "deactivated", "terminated", "changed"])
+  func cancelQueuedChromePreparation(reason: String) async throws {
+    let source = SelectionFixture()
+    var pid: pid_t = 41
+    let service = SelectionCaptureService(source: source, prepare: { source.prepare($0) }) {
+      SelectionContext(pid: pid, bundleID: "com.google.Chrome", primaryHeight: 900, pointer: .zero)
+    }
+    service.setMouseEnabled(true)
+    let task = try #require(service.preparation?.task)
+    switch reason {
+    case "disabled": service.setMouseEnabled(false)
+    case "excluded": service.excludedBundleIDs = ["com.google.Chrome"]
+    case "deactivated": service.focusLost()
+    case "terminated": service.forgetChrome(pid)
+    default: pid = 42
+    }
+    await task.value
+    #expect(service.preparation == nil)
+    #expect(await source.requests.isEmpty)
+    #expect(await source.reads == 0)
+    service.activated()
+    if reason == "excluded" || reason == "disabled" {
+      #expect(service.preparation == nil)
+    }
+    service.excludedBundleIDs = []
+    service.setMouseEnabled(true)
+    await service.preparation?.task.value
+    #expect(await source.requests == [pid])
+  }
+
+  @Test(arguments: [("previous", true), ("current", false), ("lost", false)])
+  func activationBeforeDeactivation(order: String, expected: Bool) async throws {
+    let source = SelectionFixture()
+    var pid: pid_t = 41
+    let service = SelectionCaptureService(source: source, prepare: { source.prepare($0) }) {
+      SelectionContext(pid: pid, bundleID: "com.google.Chrome", primaryHeight: 900, pointer: .zero)
+    }
+    service.setMouseEnabled(true)
+    let queued = try #require(service.preparation?.task)
+    let generation = service.generation
+    if order == "lost" { pid = 42 }
+    service.focusLost(previous: order == "current" ? 41 : 40)
+    await queued.value
+    #expect(service.generation != generation)
+    #expect(await source.requests == (expected ? [41] : []))
+    #expect(await source.reads == 0)
   }
 
   @Test func geometry() {
