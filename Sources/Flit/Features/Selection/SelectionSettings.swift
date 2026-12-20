@@ -54,7 +54,7 @@ struct SelectionSettingsView: View {
         Text("请在「系统设置 → 隐私与安全性 → 辅助功能」中允许 Flit。面板打开时用方向键选择、回车执行、Esc 关闭。").font(.caption).foregroundStyle(.secondary)
         ShortcutRow(keys: keys, name: SelectionPreferences.shortcutName, title: "显示工具栏", initial: .selection)
         Toggle("鼠标划选后显示", isOn: $preferences.mouseSelection)
-        Text("拖选文字或双击鼠标选词后显示。单击不会触发。").font(.caption).foregroundStyle(.secondary)
+        Text("拖选文字或双击鼠标选词后显示。单击不会触发。等待期间按 Esc 或普通字符键会取消这次划词。").font(.caption).foregroundStyle(.secondary)
         Stepper("显示延迟  \(preferences.delayMilliseconds) 毫秒",
                 value: $preferences.delayMilliseconds, in: 0...1500, step: 50)
           .disabled(!preferences.mouseSelection)
@@ -92,7 +92,7 @@ struct SelectionSettingsView: View {
       }
       Section("兼容与隐私", symbol: "hand.raised") {
         Toggle("启用兼容模式", isOn: $preferences.compatibilityMode)
-        Text("仅在主动唤醒且能确认是只读静态文本时，提示自行复制。点按读取后仅在本机处理。").font(.caption)
+        Text("仅在主动唤醒且能确认是只读静态文本时，提示自行复制。点按读取后仅在本机处理。提示期间暂停历史采集。可能仍有复制写入时，关闭后再暂停约 400 毫秒。连续唤醒时，请等保护结束后重新复制。").font(.caption)
         Toggle("允许联网操作", isOn: $preferences.networkEnabled)
         Text("打开网址或 IP 会交给默认浏览器，可能留下记录。快捷链接还需逐项授权。").font(.caption)
         if !links.isEmpty {
