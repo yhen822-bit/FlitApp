@@ -59,6 +59,7 @@ struct SelectionContext: Sendable {
 
 @AXWorker protocol SelectionSource: Sendable {
   func read(pid: pid_t, limit: Int, geometry: Bool) -> SelectionReading?
+  func isNativeSafariField(_ reading: SelectionReading) -> Bool
   func write(_ text: String, to reading: SelectionReading, deadline: ContinuousClock.Instant)
     -> Bool
 }
@@ -66,9 +67,10 @@ struct SelectionContext: Sendable {
 extension SelectionSource {
   func replace(
     _ original: SelectionReading, with text: String, limit: Int,
-    deadline: ContinuousClock.Instant
+    deadline: ContinuousClock.Instant, safari: Bool
   ) -> Bool {
     guard original.editable, !Task.isCancelled, ContinuousClock.now < deadline,
+      !safari || isNativeSafariField(original),
       let current = read(pid: original.pid, limit: limit, geometry: false),
       current.editable, original.matches(current), !Task.isCancelled,
       ContinuousClock.now < deadline
@@ -89,7 +91,7 @@ enum SelectionAttempt: Sendable {
   private let context: () -> SelectionContext?
   private let lifetime: Duration
   private(set) var generation = UUID()
-  private var active: (reading: SelectionReading, deadline: ContinuousClock.Instant)?
+  private var active: (reading: SelectionReading, deadline: ContinuousClock.Instant, safari: Bool)?
   private var focus: Task<Void, Never>?
   private var expiration: Task<Void, Never>?
   private var writing: Task<Bool, Never>?
@@ -168,10 +170,10 @@ enum SelectionAttempt: Sendable {
     let id = generation
     let limit = maximumLength
     let chrome = app.bundleID == "com.google.Chrome"
-    let browser = chrome || app.bundleID == "com.apple.Safari"
+    let safari = app.bundleID == "com.apple.Safari"
     let task = Task { @AXWorker [source] () -> SelectionAttempt in
       guard !Task.isCancelled else { return .empty }
-      if let ax = source as? SelectionAXSource, browser {
+      if let ax = source as? SelectionAXSource, chrome || safari {
         return await ax.browserSelection(pid: app.pid, chrome: chrome, limit: limit)
       }
       guard let value = source.read(pid: app.pid, limit: limit, geometry: true) else { return .empty }
@@ -193,8 +195,13 @@ enum SelectionAttempt: Sendable {
       value.text.utf16.count <= limit,
       value.unsupported || !value.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     else { return nil }
+    var editable = !chrome && value.editable && !value.unsupported
+    if safari && editable {
+      editable = await source.isNativeSafariField(value)
+      guard generation == id, !Task.isCancelled, allowed()?.pid == app.pid else { return nil }
+    }
     let deadline = ContinuousClock.now.advanced(by: lifetime)
-    active = (value, deadline)
+    active = (value, deadline, safari)
     if source is SelectionAXSource {
       focus = Task { [weak self] in
         await SelectionFocus.start(id, reading: value) { [weak self] in
@@ -209,8 +216,7 @@ enum SelectionAttempt: Sendable {
     }
     return SelectionSnapshot(
       text: value.text, anchor: app.anchor(value.bounds),
-      // Both browsers can advertise writable AXSelectedText without changing the page.
-      isEditable: !browser && value.editable && !value.unsupported, needsManualCopy: value.unsupported, id: id)
+      isEditable: editable, needsManualCopy: value.unsupported, id: id)
   }
 
   func replace(_ snapshot: SelectionSnapshot, with text: String) async -> Bool {
@@ -220,7 +226,9 @@ enum SelectionAttempt: Sendable {
       text.utf16.count <= maximumLength
     else { return false }
     let task = Task { @AXWorker [source, maximumLength] in
-      source.replace(active.reading, with: text, limit: maximumLength, deadline: active.deadline)
+      source.replace(
+        active.reading, with: text, limit: maximumLength, deadline: active.deadline,
+        safari: active.safari)
     }
     writing = task
     return await withTaskCancellationHandler {

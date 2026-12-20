@@ -23,6 +23,10 @@ import Testing
     return current
   }
 
+  private var nativeField = false
+  func setNativeField(_ value: Bool) { nativeField = value }
+  func isNativeSafariField(_ reading: SelectionReading) -> Bool { nativeField }
+
   func write(_ text: String, to reading: SelectionReading, deadline: ContinuousClock.Instant)
     -> Bool
   {
@@ -65,12 +69,13 @@ import Testing
   }
 
   @Test(arguments: ["com.google.Chrome", "com.apple.Safari"])
-  func browserNeverWritesEvenWhenAXClaimsEditable(_ bundle: String) async throws {
+  func unverifiedBrowserSelectionRemainsReadOnly(_ bundle: String) async throws {
     let source = SelectionFixture()
     await source.set()
     let service = SelectionCaptureService(source: source) {
       SelectionContext(pid: 10, bundleID: bundle, primaryHeight: 900, pointer: .zero)
     }
+    if bundle == "com.google.Chrome" { await source.setNativeField(true) }
     service.excludedBundleIDs = [bundle]
     #expect(await service.capture() == nil)
     #expect(await source.reads == 0)
@@ -80,6 +85,31 @@ import Testing
     #expect(!selection.isEditable)
     #expect(await service.replace(selection, with: "ABC") == false)
     #expect(await source.writes == 0)
+  }
+
+  @Test func safariToolbarRequiresPositiveAncestryAtWrite() async throws {
+    #expect(SelectionAXSource.nativeToolbarPath(["AXTextField", "AXGroup", "AXToolbar", "AXWindow"]))
+    for path in [
+      ["AXTextArea", "AXWebArea", "AXWindow"], ["AXTextField", "AXToolbar"],
+      ["AXTextField", "AXWebArea", "AXToolbar", "AXWindow"], ["AXTextField", "AXWindow"],
+      ["AXTextArea", "AXToolbar", "AXWindow"], []
+    ] { #expect(!SelectionAXSource.nativeToolbarPath(path)) }
+
+    let source = SelectionFixture()
+    await source.set()
+    let service = SelectionCaptureService(source: source) {
+      SelectionContext(pid: 10, bundleID: "com.apple.Safari", primaryHeight: 900, pointer: .zero)
+    }
+    await source.setNativeField(true)
+    let old = try #require(await service.capture())
+    #expect(old.isEditable)
+    await source.setNativeField(false)
+    #expect(await service.replace(old, with: "ABC") == false)
+    #expect(await source.writes == 0)
+    await source.setNativeField(true)
+    let fresh = try #require(await service.capture())
+    #expect(await service.replace(fresh, with: "ABC"))
+    #expect(await source.writes == 1)
   }
 
   @Test func singleUse() async throws {

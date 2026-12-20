@@ -1034,3 +1034,8 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 
 - 两轮默认并行均出现唤醒请求计数不符合预期，单跑通过。将这一用例按现有计时测试模式置于独立子进程，保留 NSWorkspace 通知、重连延迟、5 秒截止点和全部断言。未改更新产品逻辑。具体影响调度的并行工作仍未定位。
 - build/sel56/wake2.log 单跑退出 0。FLIT_TEST_TRASH=1 swift test --skip-build 默认并行 359 项两轮均退出 0，31.485 秒与 33.102 秒，见 final1.log、final2.log。
+
+## 2026-12-20 · Safari 原生工具栏选区
+
+- e867bb6 完整包在本地空白页的 Safari 地址栏与网页均没有替换。AX 检查表明原生地址栏经 AXToolbar 到当前窗口，textarea 与 contenteditable 均经 AXWebArea。现在仅确认同进程、完整可写工具栏文本框时提供替换。最多检查 16 层，超时或不完整时只读，写前先复查父链再校验选区。Chrome 保持只读。
+- build/v57/native.log、beforeweb.log、beforeNative.log、trialnative.log。首次测试编译遇到隔离诊断，纯角色路径判断改为不依赖执行器的静态函数后 swift test --filter SelectionCaptureTests 退出 0，9 项通过。试制签名包地址栏大写转换后读回值完全一致，未提交或模拟粘贴。

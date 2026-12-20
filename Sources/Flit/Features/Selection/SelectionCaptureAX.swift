@@ -117,6 +117,33 @@ struct SelectionAXSource: SelectionSource {
     return rect
   }
 
+  // WebKit may report a writable selection but leave the page unchanged.
+  // Require a complete same-process path to the captured window, not just
+  // the absence of a web area in a partial parent chain.
+  nonisolated static func nativeToolbarPath(_ roles: [String]) -> Bool {
+    roles.first == kAXTextFieldRole && roles.last == kAXWindowRole
+      && roles.contains(kAXToolbarRole) && !roles.contains("AXWebArea")
+  }
+
+  func isNativeSafariField(_ reading: SelectionReading) -> Bool {
+    guard CFGetTypeID(reading.control) == AXUIElementGetTypeID() else { return false }
+    var node = reading.control as! AXUIElement
+    var roles: [String] = []
+    let deadline = ContinuousClock.now + .milliseconds(150)
+    for _ in 0..<16 {
+      guard !Task.isCancelled, ContinuousClock.now < deadline,
+        let role = attribute(node, kAXRoleAttribute) as? String,
+        role != "AXWebArea" else { return false }
+      roles.append(role)
+      if role == kAXWindowRole {
+        return CFEqual(node, reading.window) && Self.nativeToolbarPath(roles)
+      }
+      guard let parent = element(node, kAXParentAttribute, pid: reading.pid) else { return false }
+      node = parent
+    }
+    return false
+  }
+
   func read(pid: pid_t, limit: Int, geometry: Bool) -> SelectionReading? {
     var range = CFRange()
     guard let (window, control) = focused(pid) else { return nil }
