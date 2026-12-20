@@ -999,3 +999,8 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - build/check055/REPORT.md 和 matrix.txt 记录独立对照。候选 14/14 组校验码及重复词按序匹配，11/14 组逐字匹配，其余三组多出竖线。2000×32000 独立进程峰值 footprint 从 1079.0 降至 616.5 MiB。实际签名应用打开 4097×11520 PNG，六行三栏全文一致。Safari 本地长页无遮挡 160/160 个码、96 行逐字一致，遮盖后 145/145 个可见码、92 行逐字一致，15 个被遮码均未出现，框外残留的 R 仍可见。取消、快速重框和确认脱敏后识别通过。自动检测可能漏选，跨块长句、复杂分栏和竖排仍可能错漏。其他系统及多屏未测。
 - FLIT_UNIVERSAL=0 scripts/build-app.sh、FLIT_TEST_TRASH=1 swift build 和 swift test（Debug、Release 均 --disable-automatic-resolution -j 4，测试加 --no-parallel）退出 0。两套各 11 组 357 项通过，含临时废纸篓往返。scripts/build-dmg.sh 与本地 artifacts.sh 退出 0。arm64 镜像 3206470 字节，SHA-256 4d72ffbcce14a351ed097eefdcd4883dd9b6c43f06c2601e37a8fc71b41ea889。只读挂载内容、严格验签和叶证书一致，构建包及挂载包串行冒烟各 17 PASS。
 - 独立补测内缩 117 px 的选区，2048 上下各 1 px 及线上、两端边缘、三次重复词均按预期，框外词未出现。bash scripts/check-update.sh 退出 0，回环更新和回滚 16 PASS。恢复剪贴板、原偏好、原安装应用及前台。仅本地候选，未安装、合入、推送或发布。
+
+## 2026-12-20 · 手动更新可见性修复（本地）
+
+- 原签名 0.5.4 在临时目录通过菜单从官方检查发现 0.5.5。两次长说明加载后下载验证，状态换行使操作中心从屏幕 y=739 移至 747，812×636 设置窗口中停在等待空闲。首次滚动后正常安装；第二次鼠标点击后等约 19 秒仍未重启，取消并点稍后正常清理。新增 720×510 手动等待态用例在 739d0a3 原代码失败，默认尺寸无边框测试与正式窗口布局有差异。
+- 缩减长说明区域可用高度，为换行提示留空间，不改变可见性、忙时和签名保护。swift build、swift test --no-parallel --filter 'generalUpdateSectionStates|generalAndUpdateScrollDestinations|waitsForIdleAndRevalidatesAfterABusyMoment'、FLIT_UNIVERSAL=0 scripts/build-app.sh 均退出 0，3 项通过。完整同证书本地修复包仅在回归副本改版本元数据为 0.5.4（40）后重签，走同一官方入口，从 y=675 实际点击，无滚动即重启到原版 0.5.5。固定 5 秒检查曾遇交接进程未退出，随后单 PID、包内容、安装记录和偏好标记均核对成功。见 build/accept055/{repeat,fixrun,fixfinal}.log。未修改原安装。

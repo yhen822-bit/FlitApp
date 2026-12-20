@@ -204,7 +204,8 @@ struct SettingsView: View {
         Label(Strings.failed, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
       }
       Section {
-        UpdateSettings(model: state.updates, notesHeight: min(240, max(72, height - 304)),
+        // Reserve space for the cancel control and wrapped verification status.
+        UpdateSettings(model: state.updates, notesHeight: min(240, max(72, height - 368)),
           notesResized: notesResized) {
           state.settingsPage = .updates
           state.updates.check()

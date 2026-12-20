@@ -183,6 +183,18 @@ func generalAndUpdateScrollDestinations(granted: Bool) async throws {
   try await show("update-available-dark", CGSize(width: 720, height: 510), dark: true)
   #expect(quiet.updates.restartButtonVisible)
 
+  // A manual download adds a cancel button and a multiline status. The restart
+  // action must stay in the viewport without a second scroll from the user.
+  quiet.updates.canRestart = { _ in false }
+  quiet.updates.download()
+  await quiet.wait { quiet.updates.waiting }
+  try await show("update-manual-small", CGSize(width: 720, height: 510))
+  #expect(quiet.updates.restartButtonVisible)
+  try await show("update-manual-default", CGSize(width: 812, height: 636))
+  #expect(quiet.updates.restartButtonVisible)
+  quiet.updates.task?.cancel()
+  await quiet.settle()
+
   // Downloaded and verified, waiting for the machine to be idle.
   state.updates = rig.updates
   rig.latest = published("v0.2.18")
