@@ -1044,3 +1044,9 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 
 - 系统板实测两项文本时只显示第一项，第二项带合成令牌前缀时仍然如此。仅对兼容模式的手动读取限制为一个粘贴板项目，给出重新复制提示。单个项目可保留多种格式，原有敏感类型与长度检查不变。
 - 新增集成断言，拒绝两项后系统板不变、无额外打开和入库，仍能在同一会话接受下一次单项复制。FLIT_TEST_TRASH=1 swift test --filter 'SelectionIntegrationTests|SelectionCaptureTests' 退出 0，14 项通过。见 build/v57/focused.log。
+
+## 2026-12-20 · 0.5.7（43）本地候选
+
+- 从 e867bb6 独立推进，未带入 3872719 台账。核对唤醒测试方法体与其父版相同，7 处断言均保留。Safari 原生地址栏替换后 AX 值准确，未提交。改选、同窗换控件后旧面板关闭。Safari 和普通 Chrome 两类网页编辑区转换复制准确、原文保持，TextEdit 替换并落盘。兼容 4096 单元正常，4097 拒绝，三类多项目均拒绝，提示期未入库。基线实际设置授权、撤销、模板变更及取消路径只产生一次预期的本机回环请求。
+- build/v57/REPORT.md、times、results。swift build、scripts/build-app.sh、scripts/build-dmg.sh 均退出 0。FLIT_TEST_TRASH=1，Debug 和 Release 串行、默认并行两轮，四轮各 360 项通过。相同证书 arm64 构建包与只读挂载包逐文件相同，独立冒烟各 17 PASS。scripts/check-update.sh 隔离回环 16 PASS，含两类回滚。验证分时运行，所有退出码均为 0。
+- 镜像位于 build/v57/dev/build/Flit-0.5.7-arm64.dmg，SHA-256 为 debc8dfbaa7e73a6a7cdaa044ba97149336c6ea7fad619c8d17ee0cd34fe823f。仍需跨机、多屏、其他浏览器版本和公网发布后验证。已恢复现场，未安装、合并、推送或发布。
