@@ -214,3 +214,35 @@ extension ScreenshotBoardTests {
     }
   }
 }
+
+@Test func shotOCRReadingOrder() {
+  typealias Piece = ShotOCR.Fragment
+  #expect(ShotOCR.joined([]).isEmpty)
+  let pieces = [
+    Piece(x: 0.6, y: 125, height: 20, text: "two"),
+    Piece(x: 0.1, y: 103, height: 20, text: "row"),
+    Piece(x: 0.6, y: 100, height: 20, text: "one"),
+    Piece(x: 0.1, y: 127, height: 20, text: "row"),
+  ]
+  #expect(ShotOCR.joined(pieces) == "row one\nrow two")
+}
+
+@Test func shotOCRLongMaskedSeam() async throws {
+  let height = 11_520
+  let canvas = try ShotImage.bitmap(1000, height)
+  canvas.setFillColor(gray: 1, alpha: 1)
+  canvas.fill(CGRect(x: 0, y: 0, width: 1000, height: height))
+  let font = CTFontCreateWithName("Helvetica-Bold" as CFString, 48, nil)
+  for (text, baseline) in [("ALPHA", 80), ("BRAVO", 2064), ("SECRET", 4112), ("OMEGA", 11460)] {
+    canvas.textPosition = CGPoint(x: 130, y: height - baseline)
+    CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: text,
+      attributes: [.font: font, .foregroundColor: NSColor.black])), canvas)
+  }
+  let image = try ShotImage(#require(canvas.makeImage()))
+  var history = MarkHistory()
+  history.redact([CGRect(x: 0, y: height - 4192, width: 1000, height: 192)], within: image.bounds)
+  let result = try await ShotOCR.run(image: image, history: history, crop: image.bounds) {
+    try await SelectionServicesLocal.recognize(png: $0, reader: ShotOCR.recognize)
+  }
+  #expect(result.text.uppercased().split(separator: "\n") == ["ALPHA", "BRAVO", "OMEGA"])
+}

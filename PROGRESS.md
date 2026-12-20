@@ -986,3 +986,9 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - 默认并行 Debug 9adef58 两次分别 26、20 个问题，43b2fdb 上轮 19 个，本轮 27 个。24 个在基线相同行出现，另 1 个媒体粘贴板断言上轮已失败，更新通知 2 个断言本轮并行独有。多用例跨异步操作共享测试粘贴板，亦有时间阈值失败，未逐项确认根因。三项面板用例并行通过。基线相关筛选串行 17 项及补测 2 项均通过。
 - FLIT_UNIVERSAL=0 scripts/build-app.sh、scripts/build-dmg.sh、bash scripts/check-update.sh 均退出 0。arm64 DMG 3200275 字节，SHA-256 b53b378bf46548b5a27cb3cda8ed00081aa56047460a1b5d9e71592b88cc2921。只读挂载与构建包一致，严格验签和叶证书核对通过。与其他测试重叠的两轮冒烟分别在挂载包、构建包历史检查中途退出 1，具体原因未确认。停止其他桌面测试后重跑，两个包各 17 PASS 正常菜单退出，回环更新与回滚 16 PASS。未发布、推送或安装候选。
 - 3f6d6ae，FLIT_TEST_TRASH=1，Debug 及 Release 各执行 swift build 和 swift test（--disable-automatic-resolution -j 4，测试加 --no-parallel）均退出 0，各 11 套 352 项通过，含实际临时废纸篓往返。git diff --check、镜像与签名主程序摘要复核通过。并行运行局限仍保留。
+
+## 2026-12-20 · 0.5.4 长图截图识别本地修复
+
+- a3d1654 正式签名副本中，Safari 全屏本地滚动页 160 行，截图 1000×11520，自动拼接的 160 个色带均为 72 px 且顺序完全相同。相同实色遮盖后两次 OCR 仅返回 39 行，145 个应保留的校验码只命中 38 个。原路径把长边压到 4096 px。
+- 仅对截图中高于 4096 且宽度不超过 4096 px 的合成 PNG 做分段 Vision 识别，保留重叠上下文、按中心归属和原图行序合并。未改历史 OCR、遮盖、取消或测试阈值。补接缝、遮盖和排序回归。超宽、复杂分栏、跨段大字仍待验证。
+- swift build --disable-automatic-resolution -j 4、FLIT_UNIVERSAL=0 scripts/build-app.sh、codesign --verify --deep --strict 与叶证书比对均退出 0。swift test --no-parallel --filter 'shotOCR|selectionServicesOCR' 6 项、签名应用 --smoke-test --system-only --check-bookmarks --check-history 17 项通过。同证书本地修复版在原 Safari 路径两次命中 145/145 个可见校验码，无被遮校验码。无遮挡 160/160 按序各一次，仍有标点误识别。手框外部残留字母 R 可读，框内抽查全黑。测试版沿用原版本号，未发布或安装。
