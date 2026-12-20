@@ -274,17 +274,19 @@ final class Clipboard {
   @ObservationIgnored private var selectionResume: Task<Void, Never>?
 
   @discardableResult
-  func pauseForSelection(_ paused: Bool) -> Task<Void, Never>? {
+  func pauseForSelection(_ paused: Bool, pendingCopy: Bool = true) -> Task<Void, Never>? {
     guard selectionPaused != paused else { return selectionResume }
     selectionPaused = paused
-    selectionResume?.cancel()
-    selectionResume = nil
+    // A new prompt must not shorten a previous unresolved copy's guard.
     guard !paused else { return nil }
+    lastCount = monitored.changeCount
+    guard pendingCopy else { return selectionResume }
+    selectionResume?.cancel()
 
     // A focus change may reach us before the previous app handles Copy.
     // Rebaseline once without reading the contents, even between poll ticks.
     selectionResume = Task { [weak self] in
-      do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+      do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
       guard let self, !Task.isCancelled else { return }
       lastCount = monitored.changeCount
       selectionResume = nil

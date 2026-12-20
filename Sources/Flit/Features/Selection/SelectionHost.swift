@@ -2,6 +2,20 @@ import AppKit
 import Carbon.HIToolbox
 import NaturalLanguage
 
+// Only compare aggregate counts. A routed toolbar action is not an input
+// to the source app. A pasteboard change alone cannot establish its origin.
+struct ManualCopySession {
+  let start: Int
+  var accountedKeys: UInt32
+  var consumed: Int?
+
+  func mayHavePendingWrite(keys: UInt32, count: Int) -> Bool {
+    let unaccounted = keys &- accountedKeys
+    if unaccounted == 0 { return false }
+    return unaccounted != 1 || consumed != count || count == start
+  }
+}
+
 @MainActor @Observable final class SelectionHost: NSObject {
   static let liveSelection = Preferences.testSuite == nil ||
     (Preferences.inspectionID != nil && CommandLine.arguments.contains("--inspect-selection"))
@@ -17,7 +31,7 @@ import NaturalLanguage
   private var expiry: Task<Void, Never>?
   private var original: SelectionSnapshot?
   private var input = ""
-  private var boardStart: Int?
+  private var manualCopy: ManualCopySession?
   private var offered = Set<String>()
   private var version = UUID()
   var visible: Bool { toolbar.session != nil }
@@ -183,6 +197,7 @@ import NaturalLanguage
     guard name.hasPrefix(Self.prefix) else { return false }
     guard visible else { return false }
     if let code = UInt16(name.dropFirst(Self.prefix.count)) {
+      manualCopy?.accountedKeys &+= 1
       _ = toolbar.handleKey(code)
     }
     return true
@@ -199,8 +214,12 @@ import NaturalLanguage
     work = nil
     expiry?.cancel()
     expiry = nil
-    if boardStart != nil { app?.clipboard.pauseForSelection(false) }
-    boardStart = nil
+    if let session = manualCopy {
+      manualCopy = nil
+      let pending = session.mayHavePendingWrite(
+        keys: triggers.keyDownCount(), count: Board.current.changeCount)
+      app?.clipboard.pauseForSelection(false, pendingCopy: pending)
+    }
     original = nil
     input = ""
     offered = []
@@ -226,7 +245,7 @@ import NaturalLanguage
         cancel()
         return
       }
-      boardStart = Board.current.changeCount
+      manualCopy = ManualCopySession(start: Board.current.changeCount, accountedKeys: triggers.keyDownCount())
       app?.clipboard.pauseForSelection(true)
       show(
         snapshot.anchor, [.init(id: "manual", title: "读取已复制文本", symbol: "doc.on.clipboard")],
@@ -351,7 +370,7 @@ import NaturalLanguage
     if id == "manual" {
       let board = Board.current
       let count = board.changeCount
-      guard let start = boardStart, count > start, original?.needsManualCopy == true,
+      guard let start = manualCopy?.start, count > start, original?.needsManualCopy == true,
         preferences.compatibilityMode, let anchor = original?.anchor,
         let items = board.pasteboardItems, !items.isEmpty, board.changeCount == count
       else { throw SelectionServicesError.empty }
@@ -362,6 +381,7 @@ import NaturalLanguage
       else {
         throw SelectionServicesError.empty
       }
+      manualCopy?.consumed = count
       cancel()
       analyze(text, anchor: anchor, readOnly: true)
       return

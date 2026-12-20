@@ -165,3 +165,38 @@ import Testing
   Board.copy("ordinary copy")
   #expect(poll())
 }
+
+@Test func manualCopyEvidence() {
+  var session = ManualCopySession(start: 20, accountedKeys: 8)
+  #expect(!session.mayHavePendingWrite(keys: 8, count: 20))
+  session.accountedKeys &+= 1
+  #expect(!session.mayHavePendingWrite(keys: 9, count: 20))
+  #expect(session.mayHavePendingWrite(keys: 10, count: 20))
+  #expect(session.mayHavePendingWrite(keys: 10, count: 21))
+  session.consumed = 21
+  #expect(!session.mayHavePendingWrite(keys: 10, count: 21))
+  #expect(session.mayHavePendingWrite(keys: 10, count: 22))
+  #expect(session.mayHavePendingWrite(keys: 11, count: 21))
+}
+
+@Test(.privateBoard) @MainActor func compatibilityResumePreservesEarlierGuard() async throws {
+  let model = Clipboard()
+  func poll() -> Bool {
+    model.consumeChange(Board.current.changeCount, excluded: false, secure: false)
+  }
+  model.pauseForSelection(true)
+  Board.copy("consumed")
+  #expect(model.pauseForSelection(false, pendingCopy: false) == nil)
+  #expect(!poll())
+  Board.copy("next ordinary copy")
+  #expect(poll())
+  model.pauseForSelection(true)
+  let pending = try #require(model.pauseForSelection(false, pendingCopy: true))
+  model.pauseForSelection(true)
+  model.pauseForSelection(false, pendingCopy: false)
+  Board.copy("previous session")
+  #expect(!poll())
+  await pending.value
+  Board.copy("resumed")
+  #expect(poll())
+}
