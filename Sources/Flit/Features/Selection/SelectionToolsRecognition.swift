@@ -11,6 +11,15 @@ extension SelectionTools {
     return url
   }
 
+  /// http(s) addresses and bare "www." hosts. Parsing only; nothing is loaded.
+  static func webAddress(_ value: String) -> URL? {
+    if let url = webURL(value) { return url }
+    guard value.utf8.count <= 4096, !value.contains("\\"),
+      value.range(of: #"^www\.[^\s/\\]+\.[^\s/\\]+"#, options: [.regularExpression, .caseInsensitive]) != nil
+    else { return nil }
+    return webURL("https://" + value)
+  }
+
   static func isIP(_ value: String) -> Bool {
     guard value.utf8.count <= 45, !value.utf8.contains(0) else { return false }
     var address = in6_addr()
@@ -36,10 +45,21 @@ extension SelectionTools {
     let parts = value.dropFirst(4).dropLast().split(separator: ",", omittingEmptySubsequences: false)
     let bytes = parts.compactMap { part -> UInt8? in
       let s = part.trimmingCharacters(in: .whitespaces)
-      return s.allSatisfy { $0.isASCII && $0.isNumber } ? UInt8(s) : nil
+      return s.allSatisfy({ $0.isASCII && $0.isNumber }) ? UInt8(s) : nil
     }
     guard parts.count == 3, bytes.count == 3 else { return nil }
     return Color(red: bytes[0], green: bytes[1], blue: bytes[2])
+  }
+
+  /// "#123" is more often a reference than a color: a short hex form needs a letter.
+  static func believableColor(_ value: String) -> Bool {
+    guard value.hasPrefix("#"), value.dropFirst().count == 3 else { return true }
+    return value.dropFirst().contains { ("a"..."f").contains(Character($0.lowercased())) }
+  }
+
+  /// Plain lowercase words are text even when they happen to decode.
+  static func looksEncoded(_ value: String) -> Bool {
+    !value.allSatisfy { $0.isLowercase }
   }
 
   struct Timestamp {
@@ -58,6 +78,17 @@ extension SelectionTools {
       formatter.timeZone = .gmt
       formatter.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
       return formatter.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
+    }
+
+    /// Weekday and distance for a calendar date.
+    func describe(now: Date) -> String {
+      var calendar = Calendar(identifier: .iso8601)
+      calendar.timeZone = .current
+      let date = Date(timeIntervalSince1970: Double(ms) / 1000)
+      let names = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"]
+      let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: now), to: date).day ?? 0
+      let distance = days == 0 ? "今天" : days > 0 ? "还有 \(days) 天" : "\(-days) 天前"
+      return names[calendar.component(.weekday, from: date) - 1] + " · " + distance
     }
   }
 
@@ -103,5 +134,15 @@ extension SelectionTools {
       offset = (hours * 60 + minutes) * (suffix.first == "-" ? -60 : 60)
     }
     return Timestamp(kind: .date, ms: (Int64(date.timeIntervalSince1970.rounded()) - Int64(offset)) * 1000 + Int64(fractional))
+  }
+
+  /// A bare number is offered as a timestamp only inside a window that excludes
+  /// phone, order and reference numbers. Explicit conversions keep `timestamp`.
+  static func recent(_ value: String, now: Date) -> Timestamp? {
+    guard let stamp = timestamp(value) else { return nil }
+    guard stamp.kind != .date else { return stamp }
+    let limit = Int64((now.timeIntervalSince1970 + 31_536_000) * 1000)
+    guard value.first != "0", (1_000_000_000_000...limit).contains(stamp.ms) else { return nil }
+    return stamp
   }
 }

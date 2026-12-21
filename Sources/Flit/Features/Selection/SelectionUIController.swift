@@ -18,6 +18,7 @@ final class SelectionToolbarController {
   private var monitors: [Any] = []
   private var anchor = CGRect.zero
   private var visible = CGRect.zero
+  private var left: CGFloat?
   var request: SelectionServicesTranslation? { didSet { render() } }
   var receive: @MainActor (UUID, Result<String, SelectionServicesError>) -> Void = { _, _ in }
   private(set) var state: SelectionUIState?
@@ -42,10 +43,12 @@ final class SelectionToolbarController {
   }
 
   // Anchor and visible frame use AppKit global screen coordinates in points.
+  // `left` is where the row starts on screen; it is fixed for a session, so
+  // 复制原文 keeps its place and an arriving result only extends the row to the right.
   @discardableResult
   func show(
-    anchor: CGRect, visibleFrame: CGRect, actions: [SelectionUIButton],
-    swatch: SelectionTools.Color? = nil, result: SelectionUIResult = .idle,
+    anchor: CGRect, visibleFrame: CGRect, actions: [SelectionUIButton], featured: [String] = [],
+    editable: Bool = false, swatch: SelectionTools.Color? = nil, result: SelectionUIResult = .idle,
     perform: @escaping (SelectionUICommand) -> Void
   ) -> UUID? {
     dismiss()
@@ -56,8 +59,11 @@ final class SelectionToolbarController {
     visible = visibleFrame
     callback = perform
     session = UUID()
-    state = SelectionUIState(
-      swatch: swatch, actions: actions, result: result, available: visibleFrame.size)
+    var initial = SelectionUIState(
+      swatch: swatch, actions: actions, featured: featured, result: result, editable: editable,
+      available: visibleFrame.size)
+    initial.index = initial.defaultIndex
+    state = initial
     expandLongResult()
     render()
     if SelectionHost.liveSelection {
@@ -68,13 +74,24 @@ final class SelectionToolbarController {
   }
 
   func update(_ result: SelectionUIResult, session token: UUID) {
-    guard token == session, let state else { return }
-    if result == .idle && state.actions.isEmpty {
+    guard token == session, let previous = state else { return }
+    if result == .idle && previous.actions.isEmpty {
       dismiss()
       return
     }
-    self.state = SelectionUIState(
-      swatch: state.swatch, actions: state.actions, result: result, available: visible.size)
+    var next = SelectionUIState(
+      swatch: previous.swatch, actions: previous.actions, featured: previous.featured, result: result,
+      editable: previous.editable, available: visible.size)
+    // Keep the keyboard on the same command when it is still offered, so an
+    // arriving result never moves Return onto a different action.
+    if previous.current.indices.contains(previous.index),
+      let position = next.current.firstIndex(of: previous.current[previous.index])
+    {
+      next.index = position
+    } else {
+      next.index = next.defaultIndex
+    }
+    state = next
     expandLongResult()
     render()
   }
@@ -87,6 +104,7 @@ final class SelectionToolbarController {
   func dismiss() {
     guard session != nil else { return }
     session = nil
+    left = nil
     monitors.forEach { NSEvent.removeMonitor($0) }
     monitors.removeAll()
     panel.orderOut(nil)
@@ -124,9 +142,9 @@ final class SelectionToolbarController {
       state.menu.toggle()
       state.index = state.menu ? 0 : state.row.count - 1
     case .expand:
+      // The selection stays on the result cell, so Right still reaches 复制结果.
       state.menu = false
       state.expanded.toggle()
-      state.index = 0
     default:
       if state.menu {
         state.menu = false
@@ -153,7 +171,9 @@ final class SelectionToolbarController {
       host.sizingOptions = []
       panel.contentView = host
     }
-    panel.setFrame(state.frame(anchor: anchor, visible: visible), display: true)
+    let placed = state.frame(anchor: anchor, visible: visible, left: left)
+    left = placed.left
+    panel.setFrame(placed.frame, display: true)
   }
 
   private func monitorClicks() {

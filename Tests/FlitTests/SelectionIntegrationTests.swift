@@ -6,11 +6,16 @@ import Testing
 
 @MainActor @Suite(.serialized)
 struct SelectionIntegrationTests {
-  private func waitFor(_ condition: () -> Bool) async throws {
+  private func names(_ row: [SelectionUICommand]) -> [String] {
+    row.map { $0.actionID ?? String(describing: $0) }
+  }
+
+  private func waitFor(file: StaticString = #filePath, line: UInt = #line, _ condition: () -> Bool) async throws {
     for _ in 0..<300 {
       if condition() { return }
       try await Task.sleep(for: .milliseconds(20))
     }
+    print("WAIT FAILED at \(file):\(line)")
     try #require(condition())
   }
 
@@ -54,12 +59,104 @@ struct SelectionIntegrationTests {
     await source.set(text: "3+4")
     #expect(host.route(shortcut))
     try await waitFor { host.visible }
-    #expect(host.toolbar.state?.result == .value("7", canReplace: true))
+    let math = try #require(host.toolbar.state)
+    #expect(math.result == .value("7", canReplace: true))
+    // 复制原文 comes first, then the answer with its cells, and 更多 last: no
+    // duplicate 计算 cell, no QR code, and Return starts on the answer's own cell.
+    #expect(names(math.row) == ["original", "expand", "copy", "replace", "more"])
+    #expect(math.index == 1 && math.layout.width < 190)
     #expect(host.route("selection.key." + String(kVK_RightArrow)))
     #expect(host.route("selection.key." + String(kVK_Return)))
     try await waitFor { !host.visible }
     #expect(board.changeCount > before && board.string(forType: .string) == "7")
     #expect(Board.ownCount == board.changeCount)
+    // Plain text keeps the generic row only.
+    await source.set(text: "今天的会议纪要请见附件三")
+    _ = host.route(shortcut)
+    try await waitFor { host.visible }
+    let plain = try #require(host.toolbar.state)
+    #expect(plain.result == .idle && names(plain.row) == ["original", "more"])
+    #expect(plain.overflow.contains { $0.id == "translate" })
+    #expect(!plain.overflow.contains { $0.id == SelectionTools.Action.calculate.id })
+    #expect(host.route(escape))
+    // Foreign prose leads with an on-device translation, but Return still copies the original.
+    let sentence = "The quick brown fox jumps over the lazy dog"
+    await source.set(text: sentence)
+    let beforeTranslation = board.changeCount
+    _ = host.route(shortcut)
+    try await waitFor { host.visible }
+    let foreign = try #require(host.toolbar.state)
+    #expect(foreign.result == .hint("英语 → 简体中文", .action("translate")))
+    #expect(names(foreign.row) == ["original", "translate", "more"])
+    #expect(foreign.index == 0)
+    #expect(host.route("selection.key." + String(kVK_Return)))
+    try await waitFor { !host.visible }
+    #expect(board.changeCount > beforeTranslation && board.string(forType: .string) == sentence)
+    // Conversions that would return the same text are not offered at all.
+    await source.set(text: "HELLO WORLD")
+    _ = host.route(shortcut)
+    try await waitFor { host.visible }
+    let shouted = try #require(host.toolbar.state)
+    #expect(!shouted.actions.contains { $0.id == SelectionTools.Action.uppercase.id })
+    #expect(shouted.actions.contains { $0.id == SelectionTools.Action.lowercase.id })
+    #expect(names(shouted.row) == ["original", "translate", "more"])
+    #expect(host.route(escape))
+    // Hiding the action behind a result hides the result with its copy and replace
+    // cells, for arithmetic and units alike; Return still copies the original.
+    host.preferences.hidden = [
+      SelectionTools.Action.calculate.id, SelectionTools.Action.convertUnits.id,
+      SelectionTools.Action.rgb.id, SelectionTools.Action.prettyJSON.id,
+    ]
+    for (text, action) in [
+      ("3+4", SelectionTools.Action.calculate), ("199打8.5折", .calculate), ("2 km", .convertUnits),
+      ("#FF8800", .rgb), ("{\"name\":\"Flit\"}", .prettyJSON),
+    ] {
+      await source.set(text: text)
+      let beforeHidden = board.changeCount
+      _ = host.route(shortcut)
+      try await waitFor { host.visible }
+      let hidden = try #require(host.toolbar.state)
+      #expect(hidden.result == .idle && hidden.swatch == nil, "for \(text)")
+      #expect(names(hidden.row) == ["original", "more"], "for \(text)")
+      #expect(!hidden.controls.contains(.copy) && !hidden.controls.contains(.replace), "for \(text)")
+      #expect(!hidden.actions.contains { $0.id == action.id }, "for \(text)")
+      #expect(host.route("selection.key." + String(kVK_Return)))
+      try await waitFor { !host.visible }
+      #expect(board.changeCount == beforeHidden + 1 && board.string(forType: .string) == text)
+    }
+    host.preferences.hidden = []
+    await source.set(text: "2 km")
+    _ = host.route(shortcut)
+    try await waitFor { host.visible }
+    let units = try #require(host.toolbar.state)
+    #expect(units.result == .value("2000 m", canReplace: true) && names(units.row) == [
+      "original", "expand", "copy", "replace", SelectionTools.Action.convertUnits.id, "more",
+    ])
+    #expect(host.route(escape))
+    // A customized order ranks the contextual actions; hidden ones disappear.
+    await source.set(text: "1700000000")
+    _ = host.route(shortcut)
+    try await waitFor { host.visible }
+    #expect(host.toolbar.state?.featured == [SelectionTools.Action.milliseconds.id, SelectionTools.Action.utc.id])
+    #expect(host.route(escape))
+    host.preferences.order = [SelectionTools.Action.utc.id] + host.catalog.map(\.id)
+    host.preferences.hidden = [SelectionTools.Action.milliseconds.id]
+    _ = host.route(shortcut)
+    try await waitFor { host.visible }
+    let ordered = try #require(host.toolbar.state)
+    #expect(ordered.featured == [SelectionTools.Action.utc.id])
+    #expect(!ordered.actions.contains { $0.id == SelectionTools.Action.milliseconds.id })
+    #expect(host.route(escape))
+    host.preferences = SelectionPreferences()
+    // Multi-line prose gets the practical cleanups between 复制原文 and 更多.
+    await source.set(text: "划词工具栏在选中文字后显示，\n首排固定复制原文与更多操作，\n中间只保留与内容相关的动作。\n\n   不强行填满，   也不重复。\n无可靠推荐时只保留通用项。")
+    _ = host.route(shortcut)
+    try await waitFor { host.visible }
+    #expect(names(host.toolbar.state?.row ?? []) == [
+      "original", SelectionTools.Action.mergeLines.id, SelectionTools.Action.cleanWhitespace.id, "more",
+    ])
+    #expect(host.toolbar.state?.result == .idle)
+    #expect(host.route(escape))
     _ = host.route(shortcut)
     try await waitFor { host.visible }
     await source.set(window: "other", text: "3+4")
@@ -121,13 +218,25 @@ struct SelectionIntegrationTests {
     try await Task.sleep(for: .milliseconds(600))
     #expect(app.clipboard.entries.isEmpty)
     host.run(.action("manual"))
+    // Read-only text still gets the local answer: the address shows its host.
     try await waitFor {
-      host.toolbar.state?.result == .value("https://example.invalid/compat", canReplace: false)
+      host.toolbar.state?.result == .value("example.invalid", canReplace: false)
     }
+    #expect(names(host.toolbar.state?.row ?? []) == ["original", "expand", "copy", "more"])
     host.run(.action(SelectionTools.Action.openURL.id))
     #expect(board.changeCount == copied && opened.count == 1)
     #expect(host.toolbar.state?.controls.contains(.replace) == false)
     host.run(.action(SelectionTools.Action.qr.id))
+    host.cancel()
+    host.preferences.hidden = [SelectionTools.Action.convertUnits.id]
+    _ = host.route(shortcut)
+    try await waitFor { host.visible }
+    board.clearContents()
+    board.setString("2 km", forType: .string)
+    host.run(.action("manual"))
+    // With the conversion hidden, read-only text only offers itself; no unit result.
+    try await waitFor { host.toolbar.state?.result == .value("2 km", canReplace: false) }
+    #expect(names(host.toolbar.state?.row ?? []) == ["original", "expand", "copy", "more"])
     host.cancel()
     try await Task.sleep(for: .milliseconds(100))
     #expect(!host.visible && host.toolbar.state == nil)

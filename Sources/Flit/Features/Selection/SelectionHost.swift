@@ -154,6 +154,9 @@ struct ManualCopySession {
       case .capitalize: "textformat"
       case .urlEncode, .base64Encode, .unicodeEncode: "lock"
       case .urlDecode, .base64Decode, .unicodeDecode: "lock.open"
+      case .mergeLines: "arrow.merge"
+      case .cleanWhitespace: "eraser"
+      case .convertUnits: "arrow.left.arrow.right.circle"
 
       }
     return .init(id: action.id, title: action.title, symbol: symbol)
@@ -274,27 +277,69 @@ struct ManualCopySession {
       guard let info = try? await SelectionTools.analyze(text), !Task.isCancelled,
         let self, self.version == token
       else { return }
-      let recommended = info.recommendations.map { self.button($0) }
-      let all = self.catalog
-      let priority = (info.kind == .english || info.kind == .text) ? Array(all.prefix(2)) : []
-      let external = self.preferences.networkEnabled && !readOnly
-      let actions = self.preferences.visible(priority + recommended + all).filter { item in
-        if item.id.hasPrefix("link.") { return external }
-        if item.id == Action.openURL.id { return external && info.kind == .url }
-        if item.id == Action.lookupIP.id { return external && info.kind == .ip }
-        if item.id == Action.revealPath.id { return !readOnly && info.kind == .path }
-        return true
+      let offered = self.session(info, readOnly: readOnly)
+      // A customized order ranks the contextual actions; otherwise relevance does.
+      var recommended = info.recommendations.map(\.id).filter { id in offered.contains { $0.id == id } }
+      if !self.preferences.order.isEmpty {
+        recommended.sort { lhs, rhs in
+          (offered.firstIndex { $0.id == lhs } ?? 0) < (offered.firstIndex { $0.id == rhs } ?? 0)
+        }
       }
-      let preview = info.inlineResult ?? (readOnly ? text : nil)
-      let result =
-        preview.map { SelectionUIResult.value($0, canReplace: self.editable($0)) } ?? .idle
-      self.show(anchor, actions, result, swatch: info.swatch, fromCapture: fromCapture)
+      // A result is the output of a catalog action. When the user hid that action
+      // its result is not shown either, so nothing can copy or replace with it.
+      let answer = info.inlineResult.flatMap { value in
+        info.resultAction.map { action in offered.contains { $0.id == action.id } ? value : nil } ?? value
+      }
+      var result: SelectionUIResult
+      var capsule = Set<String>()
+      if let value = answer ?? (readOnly ? text : nil) {
+        result = .value(value, canReplace: self.editable(value))
+      } else if let language = info.language, Self.family(language) != Self.family(self.preferences.targetLanguage),
+        let translate = offered.first(where: { $0.id == "translate" })
+      {
+        // Foreign text leads with an on-device translation; it only runs on request.
+        let names = [language, self.preferences.targetLanguage].map {
+          Locale(identifier: "zh-Hans").localizedString(forIdentifier: $0) ?? $0
+        }
+        result = .hint(names.joined(separator: " → "), .action(translate.id))
+        capsule.insert(translate.id)
+      } else {
+        result = .idle
+      }
+      self.show(
+        anchor, offered, result, featured: recommended.filter { !capsule.contains($0) },
+        editable: self.original?.isEditable == true, swatch: answer == nil ? nil : info.swatch,
+        fromCapture: fromCapture)
+    }
+  }
+
+  /// Traditional and Simplified Chinese share a family; a capsule would guess.
+  private static func family(_ language: String) -> Substring {
+    language.split(separator: "-").first ?? Substring(language)
+  }
+
+  /// Everything the bar may offer for this selection: the user's visible and
+  /// ordered catalog, limited to actions that are authorized and can do something.
+  private func session(_ info: SelectionTools.Analysis, readOnly: Bool) -> [SelectionUIButton] {
+    let external = preferences.networkEnabled && !readOnly
+    return preferences.ordered(catalog).filter { item in
+      guard !preferences.hidden.contains(item.id) else { return false }
+      if item.id.hasPrefix("link.") { return external }
+      guard let action = Action(id: item.id) else { return true }
+      switch action {
+      case .openURL: return external && info.kind == .url
+      case .lookupIP: return external && info.kind == .ip
+      case .revealPath: return !readOnly && info.kind == .path
+      case .qr: return true
+      default: return info.applicable.contains(action)
+      }
     }
   }
 
   private func show(
     _ anchor: CGRect, _ actions: [SelectionUIButton], _ result: SelectionUIResult,
-    swatch: SelectionTools.Color? = nil, fromCapture: Bool = false
+    featured: [String] = [], editable: Bool = false, swatch: SelectionTools.Color? = nil,
+    fromCapture: Bool = false
   ) {
     guard canShow, fromCapture || canWake else {
       cancel()
@@ -310,7 +355,7 @@ struct ManualCopySession {
     offered = Set(actions.map(\.id))
     let session = toolbar.show(
       anchor: anchor, visibleFrame: screen.visibleFrame,
-      actions: actions, swatch: swatch, result: result
+      actions: actions, featured: featured, editable: editable, swatch: swatch, result: result
     ) { [weak self] in self?.run($0) }
     guard let session else {
       cancel()

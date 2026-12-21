@@ -101,8 +101,11 @@ import Testing
     try #require(host.toolbar.state?.result == .value("PUBLIC", canReplace: false))
     #expect(!owner.capturing && !panel.isVisible && !launcher.visible)
     #expect(launcher.sendTestKey(kVK_DownArrow))
-    #expect(host.toolbar.state?.index == 1 && launcher.results.selection.index == 0)
+    // Return starts on the result cell right of 复制原文; Down moves that row, not the launcher.
+    #expect(host.toolbar.state?.index == 2 && host.toolbar.state?.row[1] == .expand
+      && launcher.results.selection.index == 0)
     #expect(launcher.sendTestKey(kVK_UpArrow))
+    #expect(host.toolbar.state?.index == 1)
     #expect(launcher.sendTestKey(kVK_Return))
     #expect(host.toolbar.state?.expanded == true)
     #expect(launcher.sendTestKey(kVK_Escape))

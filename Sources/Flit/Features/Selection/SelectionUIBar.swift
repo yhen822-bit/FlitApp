@@ -11,42 +11,25 @@ struct SelectionUIBar: View {
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 0) {
-        if state.result == .loading {
-          HStack(spacing: 5) {
-            ProgressView().controlSize(.small)
-            Text("处理中").font(.callout)
-          }.frame(width: state.inlineWidth).lineLimit(1)
-        } else if let text = state.text {
-          let hint = SelectionHint(.expand, state: state, enabled: enabled)
-          Button {
-            perform(.expand)
-          } label: {
-            HStack(spacing: 4) {
-              if let color = state.swatch, !isError {
-                Circle().fill(
-                  Color(
-                    red: Double(color.red) / 255, green: Double(color.green) / 255,
-                    blue: Double(color.blue) / 255)
-                ).frame(width: 15, height: 15)
-              }
-              Text(verbatim: text).lineLimit(1).truncationMode(.tail)
-                .foregroundStyle(isError ? Color.red : Color.primary)
-            }.padding(.horizontal, 6).frame(width: state.inlineWidth, alignment: .leading)
-          }.buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: hint.title))
-            .accessibilityValue(Text(verbatim: text))
-            .accessibilityHint(Text(verbatim: hint.spokenHelp))
-            .background(SelectionHoverTarget(hint: hint, index: state.index))
-        }
+        // Visual order is keyboard order: 复制原文, the result area, contextual cells, 更多.
         ForEach(state.row.indices, id: \.self) { i in
-          button(
-            state.row[i], selected: state.menu ? state.row[i] == .more : i == state.index,
-            menu: false)
+          let item = state.row[i]
+          if item == state.layout.textItem, let text = state.text, let command = state.textCommand {
+            textArea(text, command)
+          } else {
+            if i == state.layout.leading, state.result == .loading, state.layout.showsText {
+              HStack(spacing: 5) {
+                ProgressView().controlSize(.small)
+                Text("处理中").lineLimit(1)
+              }.frame(width: state.layout.text, alignment: .leading).padding(.leading, 6)
+            }
+            cell(item)
+          }
         }
       }.frame(height: 36)
       if state.menu {
         Divider()
-        let items = state.overflow
+        let items = state.current
         ScrollViewReader { proxy in
           ScrollView {
             VStack(spacing: 0) {
@@ -77,6 +60,54 @@ struct SelectionUIBar: View {
   private var isError: Bool {
     if case .error = state.result { return true }
     return false
+  }
+
+  private func cell(_ item: SelectionUICommand) -> some View {
+    let selected = state.menu ? item == .more : state.row.firstIndex(of: item) == state.index
+    return button(item, selected: selected, menu: false)
+  }
+
+  /// The result capsule's text area: a value to expand, or the label of the
+  /// most useful action when no value is known yet.
+  private func textArea(_ text: String, _ command: SelectionUICommand) -> some View {
+    let hint = SelectionHint(command, state: state, enabled: enabled)
+    let selected = state.row.firstIndex(of: command) == state.index
+    return Button {
+      perform(command)
+    } label: {
+      HStack(spacing: 4) {
+        if let color = state.swatch, !isError {
+          Circle().fill(
+            Color(
+              red: Double(color.red) / 255, green: Double(color.green) / 255,
+              blue: Double(color.blue) / 255)
+          ).frame(width: 15, height: 15)
+        } else if case .hint = state.result {
+          Image(systemName: state.label(command).1).font(.system(size: 13, weight: .medium)).frame(width: 16)
+            .foregroundStyle(.secondary)
+        }
+        Text(verbatim: text).lineLimit(1).truncationMode(.tail)
+          .foregroundStyle(isError ? Color.red : Color.primary)
+        if command == .expand {
+          Image(systemName: state.label(.expand).1).font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(.secondary).padding(.leading, 2)
+        }
+      }.padding(.horizontal, 6).frame(width: state.layout.text, alignment: .leading)
+      .background(
+        selected || hovered == command
+          ? Color.accentColor.opacity(selected ? 0.22 : 0.10) : Color.clear,
+        in: RoundedRectangle(cornerRadius: 8)
+      )
+      .contentShape(Rectangle())
+    }.buttonStyle(.plain)
+      .accessibilityLabel(Text(verbatim: hint.title))
+      .accessibilityValue(Text(verbatim: text))
+      .accessibilityHint(Text(verbatim: hint.spokenHelp))
+      .accessibilityAddTraits(selected ? .isSelected : [])
+      .background(SelectionHoverTarget(hint: hint, index: state.index))
+      .onHover { inside in
+        if inside { hovered = command } else if hovered == command { hovered = nil }
+      }
   }
 
   private func button(_ item: SelectionUICommand, selected: Bool, menu: Bool) -> some View {

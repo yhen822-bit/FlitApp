@@ -6,7 +6,7 @@ extension SelectionTools {
     let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
     switch action {
     case .openURL:
-      if let url = webURL(value) { return .openURL(url) }
+      if let url = webAddress(value) { return .openURL(url) }
     case .lookupIP:
       if isIP(value) { return .ip(value) }
     case .revealPath:
@@ -77,6 +77,18 @@ extension SelectionTools {
       }
       return .text(encoded)
     case .unicodeDecode: return .text(try unicodeDecode(input))
+    case .mergeLines:
+      let merged = SelectionToolsText.mergeLines(input)
+      guard merged != input else { throw Failure.invalid }
+      return .text(merged)
+    case .cleanWhitespace:
+      let cleaned = SelectionToolsText.cleanWhitespace(input)
+      guard cleaned != input else { throw Failure.invalid }
+      return .text(cleaned)
+    case .convertUnits:
+      let rows = InstantUnits.evaluate(value, now: Date(), timeZone: .current)
+      guard !rows.isEmpty else { throw Failure.invalid }
+      return .text(rows.map(\.value).joined(separator: "\n"))
     }
     throw Failure.invalid
   }

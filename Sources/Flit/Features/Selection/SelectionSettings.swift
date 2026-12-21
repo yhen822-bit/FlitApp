@@ -51,7 +51,7 @@ struct SelectionSettingsView: View {
     Form {
       Section("划词工具栏", symbol: "text.cursor") {
         Toggle("启用划词工具栏", isOn: $preferences.enabled)
-        Text("请在「系统设置 → 隐私与安全性 → 辅助功能」中允许 Flit。面板打开时用方向键选择、回车执行、Esc 关闭。").font(.caption).foregroundStyle(.secondary)
+        Text("请在「系统设置 → 隐私与安全性 → 辅助功能」中允许 Flit。面板打开时用方向键选择、回车执行、Esc 关闭。回车默认只展开结果或复制原文。").font(.caption).foregroundStyle(.secondary)
         ShortcutRow(keys: keys, name: SelectionPreferences.shortcutName, title: "显示工具栏", initial: .selection)
         Toggle("鼠标划选后显示", isOn: $preferences.mouseSelection)
         Text("拖选文字或双击鼠标选词后显示。单击不会触发。等待期间按 Esc 或普通字符键会取消这次划词。").font(.caption).foregroundStyle(.secondary)
@@ -66,6 +66,7 @@ struct SelectionSettingsView: View {
         }
       }
       Section("按钮与顺序", symbol: "line.3.horizontal") {
+        Text("首排固定显示「复制原文」和「更多操作」，中间最多三个与选中内容相关的操作，其余都在「更多操作」里。这里的顺序决定相关操作的先后和更多菜单的排列，不会改变首尾两项的位置。隐藏某项后，它的结果也不再显示。").font(.caption).foregroundStyle(.secondary)
         let ordered = preferences.ordered(actions)
         ForEach(ordered) { action in
           HStack {
