@@ -12,7 +12,7 @@
 - 机器：Apple Silicon，macOS 26.7.4，Swift 6.3.3。只有 Command Line Tools，没有完整 Xcode，`xcodebuild` 不可用。
 - 技术栈：Swift 6（strict concurrency）+ SwiftUI（界面）+ AppKit（面板、菜单栏、粘贴板、热键）。不用 Electron / Tauri / Flutter。
 - 工程：Swift Package，一个可执行 target + 一个单测 target。`.app` 由 `scripts/build-app.sh` 生成（目录结构、Info.plist、拷贝可执行文件、`codesign` 签名），输出到 `build/`。Info.plist 里 `LSUIElement = YES`（不显示 Dock 图标）。
-- 签名：优先用钥匙串里已有的稳定签名身份（Apple Development 或自签名证书）；没有就用 ad-hoc（`-`）。README 里说明：ad-hoc 签名重新构建后可能需要在「系统设置 → 隐私与安全性 → 辅助功能」重新勾选。
+- 签名：正式构建只用 `scripts/signing.sh` 固定的发布证书、Bundle ID 和 designated requirement，不得回退到其他身份或 ad-hoc，也不接受环境变量或本地配置覆盖。没有私钥的本机开发用 `scripts/build-app.sh --local`（输出 `build/local`，不写回执，不进发布）。README 里说明：ad-hoc 签名重新构建后可能需要在「系统设置 → 隐私与安全性 → 辅助功能」重新勾选。
 - 最低系统 macOS 14.0；更高版本才有的 API 用 `#available` 包裹并提供降级。
 - 依赖：最多 3 个成熟的 SPM 小依赖（例如 SQLite 用 GRDB.swift、设置存储用 Defaults），其余用系统框架。每引入一个直接依赖在 README 写一句理由。
 - 不启用 App Sandbox，不考虑上架 App Store。

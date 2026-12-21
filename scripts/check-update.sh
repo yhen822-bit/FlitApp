@@ -1,8 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-identity=$(git config --local --get flit.signingIdentity)
-test -n "$identity"
+source scripts/signing.sh
+release_identity_available
+identity=$FLIT_SIGNING_IDENTITY
 root=$(mktemp -d)
 root=$(cd "$root" && pwd -P)
 cleanup() {

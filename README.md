@@ -83,9 +83,9 @@ macOS 26 及以上在启动器、设置侧栏和截图浮动工具栏使用原�
 6. 新版本成功运行后，菜单栏图标下方显示一次「已更新到 Flit x.y.z」，点击或约十秒后自动消失。它不抢焦点、不弹对话框，也不申请通知权限。
 7. 确保应用及所在目录可写、支持原子交换。只读磁盘映像、App Translocation 或受限目录需先手动移到可写位置。Flit 不请求管理员权限。重启失败或新进程在启动后约四秒内退出时尝试换回旧包，无法换回会提示备份位置。断电、强制结束、稍后崩溃和数据库迁移不在自动回滚范围内。自签名不等同于公证，系统安全检查和权限提示仍由 macOS 决定。
 
-发布时使用相同的签名证书和 Bundle ID，按 `scripts/build-dmg.sh` 的名称与校验文件格式上传两个附件，将正式版设为 Latest。匿名检查 [最新正式版](https://github.com/yhen822-bit/FlitApp/releases/latest) 的 302 跳转，只接受本仓库的 v主版本.次版本.修订号 标签。按该标签定位 DMG 和 SHA-256 文件并检查大小，不调用 REST API。附件跳转仅接受 GitHub HTTPS 下载域名，使用新的无授权请求。参照 [Apple 代码签名技术说明](https://developer.apple.com/library/archive/technotes/tn2206/_index.html)，使用 Security 框架严格验证应用签名，比较运行中应用、原路径应用与候选应用的叶证书 DER，并检查版本、标识与 arm64。临时签名、换证、含符号链接的应用包都无法自动安装。
+发布时在要发布的提交上依次运行 `scripts/build-app.sh`、`scripts/build-dmg.sh`，两者都核验固定签名；按 `scripts/build-dmg.sh` 的名称与校验文件格式上传两个附件，将正式版设为 Latest。匿名检查 [最新正式版](https://github.com/yhen822-bit/FlitApp/releases/latest) 的 302 跳转，只接受本仓库的 v主版本.次版本.修订号 标签。按该标签定位 DMG 和 SHA-256 文件并检查大小，不调用 REST API。附件跳转仅接受 GitHub HTTPS 下载域名，使用新的无授权请求。参照 [Apple 代码签名技术说明](https://developer.apple.com/library/archive/technotes/tn2206/_index.html)，使用 Security 框架严格验证应用签名，比较运行中应用、原路径应用与候选应用的叶证书 DER，并检查版本、标识与 arm64。临时签名、换证、含符号链接的应用包都无法自动安装。
 
-本地验收先运行 `scripts/check.sh`，再用已配置的项目签名身份运行 `bash scripts/check-update.sh`。后者使用临时目录、独立应用标识和回环模拟发布，断言请求不带授权头或 Cookie，并实际挂载、验签、交换和重启：403/429 限流、错误签名与缺包、等待时取消和关闭、篡改后拒绝且不再请求、临时故障退避后恢复、校验失败停止并只响应手动重试、开启空闲安装后的手动检查、等待中退出后恢复（不重复下载、保留包被改后重新下载、官方版本变化后改装新版）、启动失败回滚一次且不循环。发布后运行 `build/Flit.app/Contents/MacOS/Flit --smoke-test --check-public-update`，用临时偏好验证匿名检查。
+本地验收先运行 `scripts/check.sh`，再运行 `scripts/check-signing.sh` 和 `bash scripts/check-update.sh`，两者都使用固定发布证书。后者使用临时目录、独立应用标识和回环模拟发布，断言请求不带授权头或 Cookie，并实际挂载、验签、交换和重启：403/429 限流、错误签名与缺包、等待时取消和关闭、篡改后拒绝且不再请求、临时故障退避后恢复、校验失败停止并只响应手动重试、开启空闲安装后的手动检查、等待中退出后恢复（不重复下载、保留包被改后重新下载、官方版本变化后改装新版）、启动失败回滚一次且不循环。发布后运行 `build/Flit.app/Contents/MacOS/Flit --smoke-test --check-public-update`，用临时偏好验证匿名检查。
 
 实机验收时，缩小设置窗口并切换浅色和深色。重复从菜单栏检查更新，应选中「通用」并显示软件更新，最近检查、下次检查和更新记录随之更新。滚到说明末尾，检查「更新并重启」和「稍后」可用。再点侧栏「通用」应回到顶部的登录启动选项。另检查自动开关、取消和重试、编辑中拒绝重启，等待安装时退出再打开应继续等待空闲，断网时应提示退避时间，以及重启后的版本、路径、快捷键、历史、系统授权和一次性的更新提示。
 
@@ -114,7 +114,7 @@ macOS 26 及以上在启动器、设置侧栏和截图浮动工具栏使用原�
 - 手动验收可用独立测试窗口显示带连续行号的静态长文档，分别检查到底、提前停止、取消、切换显示器和权限不足。核对 PNG 中行号连续、无浮层、无越界，取消时剪贴板不变。部分应用会忽略定向滚轮事件；完全相同的页面与到底无法区分。单帧最多 800 万像素，长图最多 3200 万像素、32000 像素高，最多滚动 100 次；无法唯一对齐或超限时提示重试。
 - 选区验收可运行 `mkdir -p build/preview && FLIT_RESIZE_PREVIEW="$PWD/build/preview" swift test --filter resize`，查看合成的 `region-light.png`、`region-dark.png`、`scroll-light.png`、`scroll-dark.png`。在独立测试账号中，分别在主屏和负坐标副屏框选带刻度的图案，画矩形后拖四边、四角至贴边或窄条，再拉回。核对光标、遮罩、尺寸、工具栏、撤销和标注位置。对比拷贝、保存、钉图的边缘像素，确认无圆点、边框和工具栏。在滚动模式先缩小再扩大至覆盖另一窗口，检查不能误滚动。重试时仅选正文，开始后确认不能再拖动边角。
 - 截图使用 ScreenCaptureKit，在内存中冻结各显示器画面。只导出选区和标注，不上传图片。敏感信息请用实色遮挡并核对输出，马赛克不适合作为保密措施。
-- 在 Apple Silicon Mac 上生成 arm64 安装包可运行 `scripts/build-app.sh && scripts/build-dmg.sh`。输出在 `build/`。
+- 在 Apple Silicon Mac 上生成 arm64 安装包可运行 `scripts/build-app.sh && scripts/build-dmg.sh`，需要发布证书，见「签名与权限」。输出在 `build/`。
 
 ### 截图标注、脱敏和钉图对比
 
@@ -131,19 +131,27 @@ macOS 26 及以上在启动器、设置侧栏和截图浮动工具栏使用原�
 ```sh
 swift build
 swift test
-scripts/build-app.sh
-open build/Flit.app
+scripts/build-app.sh --local
+open build/local/Flit.app
 ```
 
-将生成的 Flit.app 拷贝到「应用程序」即可使用。更新前先从菜单栏退出旧版本。启动后查看菜单栏闪电图标，点击打开设置或退出。应用不显示 Dock 图标。
+`scripts/build-app.sh` 只用于正式签名，需要发布私钥；没有私钥时加 `--local`，产物在 `build/local/Flit.app`，见「签名与权限」。要日常使用请下载正式版，用本地构建覆盖正式版后可能需要重新授权。更新前先从菜单栏退出旧版本。启动后查看菜单栏闪电图标，点击打开设置或退出。应用不显示 Dock 图标。
 
 ## 签名与权限
 
-本地长期使用时，请固定同一张代码签名证书，保持 Bundle ID 和安装路径不变。运行 `security find-identity -v -p codesigning` 确认证书可用，再用 `git config --local flit.signingIdentity <40位证书指纹>` 绑定当前仓库。可用 `git config --local --get flit.signingIdentity` 查看绑定。私钥保留在登录钥匙串，指纹配置仅在本地 Git 配置中，重新克隆后需重新绑定原证书。自签证书只用于本机开发。
+正式签名固定在 `scripts/signing.sh`，不随本机配置变化：Bundle ID `org.yhen.flit`，证书指纹（钥匙串 identity）`1B8218E0EDC071934E6469E39B6A8DF4BEC68547`，叶证书 SHA-256 `f54c2da1a632412f892d69dd53a40b6a7c7cf293d321293ab546f59fb7ef0164`（Flit Local Code Signing，自签名，有效期至 2036-12-12），designated requirement 为 `identifier "org.yhen.flit" and certificate leaf = H"1b8218e0edc071934e6469e39b6a8df4bec68547"`。0.5.16 的签名与这条要求相同。
 
-`scripts/build-app.sh` 优先使用显式指定的 `FLIT_SIGN_IDENTITY`，其次使用仓库绑定的证书。已绑定证书不可用时打包会失败，先检查钥匙串与证书有效期。未绑定时自动选择可用身份，优先 Apple Development，无可用身份才使用 ad-hoc。可用 `codesign -d -r- build/Flit.app` 检查签名身份规则。
+macOS 按 Bundle ID 和这条要求识别应用，并据此匹配「辅助功能」「屏幕录制」等已给出的授权。固定签名只防止意外换签：新版本满足同一要求时，不会仅因重新构建而被当成另一个应用；授权是否沿用仍由系统决定，这里不作保证。ad-hoc 签名、其他证书或改动的 Bundle ID 可能让系统要求重新授权。读取 Chrome 书签的授权另受系统限制，不完全取决于代码签名，见「Chrome 书签隐私与验收」。
 
-基础启动无需授权。切换证书或重新生成 ad-hoc 签名后，旧授权可能失效。请先退出其他副本，从固定安装位置启动 Flit。
+`scripts/build-app.sh` 只用这张证书：不读取 `FLIT_SIGN_IDENTITY`（设置了会直接报错退出），不再读取本地 Git 配置，证书缺失、过期或与固定指纹不符时构建失败，不会改用其他身份或 ad-hoc。私钥不在仓库中；私钥丢失或证书到期必须换证，届时用户可能需要重新授权。构建成功后写入 `build/Flit.app.signing`，记录源提交、版本、构建号和 CDHash。
+
+`scripts/build-dmg.sh` 不信任上一步的结果，独立重新核验 `build/Flit.app` 的 Bundle ID、签名完整性、designated requirement 和叶证书，并要求回执与当前 HEAD 及应用 CDHash 一致；随后挂载生成的镜像，对其中的应用做同样的核验并与构建包逐文件比对，再校验 SHA-256 文件。任何一步失败都不产出 DMG，旧构建、被替换或手动签名的包无法进入发布。
+
+发布前运行 `scripts/check-signing.sh [旧版 .app 或 .dmg]...` 复跑全部正反例。检查在独立的临时副本中进行（本仓库的本地克隆、工作区脚本和正式包副本），只读取真实的 `build/`，结束时比对其哈希，不搬动或删除其中的正式包、回执、镜像和本地构建。正例：正式包与回执、同一证书的不同构建相互满足要求、与给定旧版本相互满足要求、镜像内容一致。反例：ad-hoc、无签名、其他证书、其他 Bundle ID、更弱的 requirement、签名后被改动、缺失或过期的回执、含错误包的镜像、`FLIT_SIGN_IDENTITY` 覆盖、钥匙串缺少证书均被拒绝，且不留下镜像。可用 `codesign -d -r- build/Flit.app` 查看 requirement。
+
+没有发布私钥的开发者用 `scripts/build-app.sh --local [证书指纹]` 本地构建：缺省 ad-hoc，也可给出自己钥匙串中身份的 40 位指纹。产物在 `build/local/Flit.app`，不写回执，`scripts/build-dmg.sh` 不会打包它。ad-hoc 签名重新构建后，macOS 可能把每次构建都当作新应用，需要在「系统设置 → 隐私与安全性 → 辅助功能」重新勾选，屏幕录制同理；希望减少重复授权时，可用自己的证书签名并保持 Bundle ID 不变。
+
+基础启动无需授权。请先退出其他副本，从固定安装位置启动 Flit。
 
 ### 窗口管理和模拟粘贴
 
@@ -288,7 +296,7 @@ Finder 复制的图片文件和文件夹都按文件引用保存，多选保留�
 ## 回归与性能
 
 - T9 从旧版升级时保留 Application Support 和偏好，在新版本检查别名、隐藏项、排名、快捷键、链接和历史。从 0.5.15 及更早版本升级后，旧的划词开关与 ⌥D 绑定留在偏好中但不再注册，可在任一功能页把 ⌥D 绑定给其他命令；回滚后原绑定恢复。切换深浅色、减少动态效果和减少透明度，检查面板、列表与设置。
-- `scripts/check.sh` 依次执行构建、测试、打包、签名及临时库冒烟检查。退出旧版本后执行 `build/Flit.app/Contents/MacOS/Flit --smoke-test --benchmark` 可测 Release 包。测试会短暂重复显示面板，期间不要键入内容。
+- `scripts/check.sh` 依次执行构建、测试、打包、签名及临时库冒烟检查，打包使用固定发布证书；没有私钥时用 `scripts/check.sh --local [证书指纹]` 检查本地构建。退出旧版本后执行 `build/Flit.app/Contents/MacOS/Flit --smoke-test --benchmark` 可测 Release 包。测试会短暂重复显示面板，期间不要键入内容。
 - 测量从热键处理入口到编辑器就绪，以及输入事件到结果刷新，预热 10 次后采样 100 次。独立粘贴板分别测量三次纯文本复制。空闲 CPU 采样 60 秒。物理热键送达和中文组字需另行手测。
 
 ## 双屏集成检查

@@ -1112,3 +1112,12 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 
 - 移除划词及专用监听，旧绑定不再注册。保留启动器即时计算，截图文字识别改用独立只读面板。
 - Debug 与 Release 的串行、并行测试各通过 339 项。构建包和镜像各通过 18 项冒烟检查，升级回滚回环通过 16 项。使用隔离配置在文本编辑与 Chrome 对照验证划词移除及截图识别面板。
+
+## 2026-12-22 · 固定发布签名（仅打包，基于 50ee959，未升版）
+
+- 新增 `scripts/signing.sh`，固定 Bundle ID `org.yhen.flit`、钥匙串身份 `1B8218E0EDC071934E6469E39B6A8DF4BEC68547`、叶证书 SHA-256 `f54c2da1a632412f892d69dd53a40b6a7c7cf293d321293ab546f59fb7ef0164` 和 0.5.16 的 designated requirement `identifier "org.yhen.flit" and certificate leaf = H"1b82…"`，并提供共享核验函数。`scripts/build-app.sh` 正式渠道只读这些固定值：不再读取 `FLIT_SIGN_IDENTITY`（设置了直接报错退出）和本地 Git 配置，证书缺失、过期或核验不符即失败，不回退到其他身份或 ad-hoc；开始构建先删旧回执，成功后写 `build/Flit.app.signing`（源提交、版本、构建号、CDHash）。新增 `--local [证书指纹]` 供没有私钥的开发者本地构建，输出 `build/local/Flit.app`，不写回执。`scripts/build-dmg.sh` 独立重新核验 `build/Flit.app` 的标识、签名完整性、requirement 和叶证书，要求回执为当前 HEAD 且 CDHash 一致，再只读挂载镜像对其中的应用做同样核验并与构建包逐文件比对，最后校验 SHA-256 文件，任何一步失败都不产出镜像。`scripts/check-update.sh` 改用固定身份，`scripts/check.sh` 增加 `--local`。新增 `scripts/check-signing.sh` 复跑正反例。README「签名与权限」「构建与运行」和 AGENTS.md 签名约定同步更新，只说明防止意外换签，不保证授权沿用。未改 Swift 源码、版本号和产品行为。
+- 收尾：`scripts/check-signing.sh` 改为 `set -e`，全部检查在独立临时副本中运行（本仓库的本地克隆、工作区脚本、正式包与回执的副本），临时目录创建、克隆、复制或切换目录失败立即退出；真实的 `build/` 只读取，结束时比对其中正式包、回执、镜像和本地构建的哈希。去掉了需要完整 Release 编译的 `--local` 用例。
+- 实测（首轮）：swift build 退出 0；swift test 339 项、7 套件退出 0。scripts/build-app.sh、scripts/build-dmg.sh 退出 0：arm64，org.yhen.flit，0.5.16（52），LSUIElement 为 true，二进制不含主目录路径。构建包与只读挂载的镜像包冒烟各 13 项通过。scripts/check-update.sh 回环 16 项通过（ad-hoc 包被拒、升级、两类回滚）。抽查 v0.2.5 至 v0.5.16 的 20 个公开 DMG 均为同一证书和同一 requirement。
+- 实测（收尾复跑）：scripts/check-signing.sh 以 v0.5.15、v0.5.16 公开镜像为参照，38 项通过、0 失败，退出 0，耗时 32 秒。运行前后真实 build 目录中 Flit.app、回执、DMG 及其校验文件的哈希与修改时间一致，build/local 前后均不存在。用 PATH 垫片模拟 mktemp、git clone、ditto 失败，三次均立即以 1 退出，无残留临时目录或挂载。日志见 build/signing-check/。按任务要求本轮未跑 Swift 全量、升级和界面检查。
+- 未验证：真实授权是否跨版本保留未验证，发布后需实机确认；书签读取授权另受系统限制。macOS 14 至 25 未测。
+- 假设：回执绑定当前 HEAD，发布须在待发布提交上先运行 build-app.sh 再运行 build-dmg.sh；`FLIT_UNIVERSAL` 未改动，通用二进制仍被镜像步骤的 arm64 检查拒绝；旧的本机 flit.signingIdentity 配置不再被读取，可自行删除。仅本地提交，未合入、推送、安装或发布。
