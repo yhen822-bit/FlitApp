@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import SwiftUI
 import Testing
 @testable import Flit
@@ -7,7 +8,7 @@ private actor DelayedOCR {
   var waiting: Bool { wait != nil }
   private(set) var cancelled = false
 
-  func read() async -> SelectionServicesLocal.OCRResult {
+  func read() async -> ShotOCRText {
     await withCheckedContinuation { wait = $0 }
     cancelled = Task.isCancelled
     return .init(text: "OLD RESULT")
@@ -16,12 +17,22 @@ private actor DelayedOCR {
   func release() { wait?.resume(); wait = nil }
 }
 
+@MainActor private func resultKey(_ code: Int, _ flags: NSEvent.ModifierFlags = [], in window: NSWindow)
+  throws -> NSEvent
+{
+  try #require(NSEvent.keyEvent(
+    with: .keyDown, location: .zero, modifierFlags: flags,
+    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+    context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(code)))
+}
+
 extension ScreenshotBoardTests {
+  // Recognition reads the final crop with its marks. The result is only shown:
+  // the board changes when the user copies, never by recognizing or dismissing.
   @MainActor @Test(.privateBoard) func shotOCRComposite() async throws {
     try #require(Preferences.testSuite != nil)
     _ = NSApplication.shared
     let board = Board.current
-    let count = board.changeCount
     for long in [false, true] {
       let height = long ? 4400 : 720
       let canvas = try ShotImage.bitmap(960, height)
@@ -38,27 +49,16 @@ extension ScreenshotBoardTests {
       if !long { line("OUTSIDE", 20) }
       let image = try ShotImage(#require(canvas.makeImage()))
       let frame = CGRect(x: -50000, y: 0, width: 480, height: 360)
-      let suite = "Flit.Test." + UUID().uuidString
-      let storage = Preferences(try #require(UserDefaults(suiteName: suite)))
-      defer { storage.defaults.removePersistentDomain(forName: suite) }
-      var opened = [URL]()
-      let host = SelectionHost(storage: storage, web: SelectionServicesWeb { opened.append($0); return true })
       let app = AppState()
-      host.attach(app)
-      host.preferences.networkEnabled = true
       let owner = app.shots
-      defer { owner.finish(); host.cancel() }
-      host.ocr("OLD RESULT", anchor: frame)
-      for _ in 0..<100 where !host.visible { try await Task.sleep(for: .milliseconds(10)) }
-      try #require(host.visible)
+      defer { owner.finish() }
+      let count = board.changeCount
       let panel = owner.prepare(image, frame: frame, editing: long)
       panel.appearance = NSAppearance(named: long ? .darkAqua : .aqua)
       panel.orderFrontRegardless()
       let view = try #require(panel.contentView as? SelectionView)
       view.review = long
-      #expect(!host.visible && host.toolbar.state == nil)
-      #expect(!host.route("selection.key.53"))
-      #expect(host.route(SelectionPreferences.shortcutName) && !host.visible)
+      #expect(!owner.text.visible)
       func mouse(_ type: NSEvent.EventType, _ point: CGPoint) throws {
         panel.sendEvent(try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
           timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
@@ -73,6 +73,7 @@ extension ScreenshotBoardTests {
         reader: owner.readShot)
       let text = raw.text.uppercased()
       #expect(text.contains("PUBLIC") && text.contains("PRIVATE") && !text.contains("OUTSIDE"))
+      // A review that confirms a mask ends the pending request for the older image.
       let delayed = DelayedOCR()
       owner.readShot = { _ in await delayed.read() }
       view.recognizeShot()
@@ -94,12 +95,12 @@ extension ScreenshotBoardTests {
         try await Task.sleep(for: .milliseconds(5))
       }
       #expect(await delayed.cancelled)
-      #expect(!host.visible && !view.state.readingShot && owner.capturing)
+      #expect(!owner.text.visible && !view.state.readingShot && owner.capturing)
       owner.readShot = { data in
         let decoded = try Media.decode(data, maxSize: nil)
         let check = ShotRedaction.Result(image: decoded, masks: [mask])
         #expect(try await check.verifies(decoded))
-        return try await SelectionServicesLocal.recognize(png: data)
+        return try await ShotOCR.read(png: data)
       }
       try await Task.sleep(for: .milliseconds(160))
       view.layoutSubtreeIfNeeded()
@@ -124,33 +125,54 @@ extension ScreenshotBoardTests {
       try await Task.sleep(for: .milliseconds(25))
       try mouse(.leftMouseUp, point)
       for _ in 0..<500 where owner.capturing { try await Task.sleep(for: .milliseconds(10)) }
-      for _ in 0..<200 where !host.visible { try await Task.sleep(for: .milliseconds(10)) }
-      let state = try #require(host.toolbar.state)
-      #expect(state.result == .value("PUBLIC", canReplace: false))
-      #expect(!state.controls.contains(.replace))
-      #expect(!state.actions.contains { $0.id.hasPrefix("link.") ||
-        [SelectionTools.Action.openURL.id, SelectionTools.Action.lookupIP.id,
-         SelectionTools.Action.revealPath.id].contains($0.id) })
-      #expect(host.toolbar.request == nil && opened.isEmpty)
+      for _ in 0..<200 where !owner.text.visible { try await Task.sleep(for: .milliseconds(10)) }
+      #expect(owner.text.text == "PUBLIC")
+      // The title row, the text and the hint fit inside the panel instead of overflowing it.
+      let result = owner.text.panel
+      let host = try #require(result.contentView as? NSHostingView<ShotTextContent>)
+      #expect(host.bounds.size == result.frame.size)
+      let body = ShotTextLayout.bodyHeight("PUBLIC", width: host.bounds.width - 2 * ShotTextLayout.inset)
+      let needed = NSHostingView(
+        rootView: ShotTextContent(text: "PUBLIC", width: host.bounds.width, bodyHeight: body, copy: {}, close: {})
+      ).fittingSize
+      #expect(needed.height <= host.bounds.height + 0.5 && needed.width <= host.bounds.width + 0.5)
+      #expect(host.bounds.height >= ShotTextLayout.chrome(width: host.bounds.width) + body)
+      #expect(!owner.capturing && !panel.isVisible && owner.pins.panels.isEmpty)
+      #expect(board.changeCount == count && app.clipboard.entries.isEmpty)
       if let path = ProcessInfo.processInfo.environment["FLIT_OCR_PREVIEW"] {
-        let bar = SelectionUIBar(state: state) { _ in }
-          .padding(18).background(long ? Color(white: 0.16) : Color(white: 0.93))
-          .environment(\.colorScheme, long ? .dark : .light)
-        let ui = NSHostingView(rootView: bar)
-        ui.frame = CGRect(x: 0, y: 0, width: state.size.width + 36, height: state.size.height + 36)
-        ui.layoutSubtreeIfNeeded()
-        let rep = try #require(ui.bitmapImageRepForCachingDisplay(in: ui.bounds))
-        ui.cacheDisplay(in: ui.bounds, to: rep)
+        let content = owner.text.panel.contentView
+        let rep = try #require(content?.bitmapImageRepForCachingDisplay(in: content?.bounds ?? .zero))
+        content?.cacheDisplay(in: content?.bounds ?? .zero, to: rep)
         try #require(rep.representation(using: .png, properties: [:]))
-          .write(to: URL(fileURLWithPath: path).appendingPathComponent(long ? "bar-dark.png" : "bar-light.png"))
+          .write(to: URL(fileURLWithPath: path).appendingPathComponent(long ? "result-dark.png" : "result-light.png"))
       }
-      #expect(host.route("selection.key.53"))
-      #expect(!host.visible && host.toolbar.state == nil)
-      #expect(!owner.capturing && owner.pins.panels.isEmpty)
-      #expect(board.changeCount == count)
+      // Escape only closes. The result keeps its text off the board.
+      owner.text.panel.sendEvent(try resultKey(kVK_Escape, in: owner.text.panel))
+      #expect(!owner.text.visible && board.changeCount == count)
     }
+    // Explicit copy writes the whole text once and closes; nothing enters the history.
+    let app = AppState()
+    let owner = app.shots
+    defer { owner.finish() }
+    let count = board.changeCount
+    #expect(owner.text.show("LINE ONE\nLINE TWO", at: CGRect(x: 100, y: 300, width: 200, height: 40),
+      visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 900)) {})
+    #expect(owner.text.visible && board.changeCount == count)
+    #expect(owner.text.panel.performKeyEquivalent(with: try resultKey(kVK_ANSI_C, .command, in: owner.text.panel)))
+    #expect(board.string(forType: .string) == "LINE ONE\nLINE TWO")
+    #expect(Board.ownCount == board.changeCount && app.clipboard.entries.isEmpty)
+    #expect(!owner.text.visible)
+    // Losing the keyboard to another window or application only closes it.
+    let copied = board.changeCount
+    #expect(owner.text.show("PUBLIC", at: CGRect(x: 100, y: 300, width: 200, height: 40),
+      visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 900)) {})
+    NotificationCenter.default.post(
+      name: NSWindow.didResignKeyNotification, object: owner.text.panel)
+    #expect(!owner.text.visible && board.changeCount == copied)
   }
 
+  // Resize, undo, reselect, reset, a second request and finishing all drop a
+  // pending request. No result or board write survives them.
   @MainActor @Test(.privateBoard) func shotOCRInvalidation() async throws {
     try #require(Preferences.testSuite != nil)
     _ = NSApplication.shared
@@ -160,9 +182,6 @@ extension ScreenshotBoardTests {
     let area = CGRect(x: -50000, y: 0, width: 800, height: 450)
     let owner = ScreenshotController(pins: PinnedShots(areas: { [area] }))
     defer { owner.finish() }
-    let host = SelectionHost()
-    owner.selectionHost = host
-    defer { host.cancel() }
     let panel = owner.prepare(image, frame: area)
     panel.orderFrontRegardless()
     let view = try #require(panel.contentView as? SelectionView)
@@ -210,7 +229,7 @@ extension ScreenshotBoardTests {
         try await Task.sleep(for: .milliseconds(5))
       }
       #expect(await delayed.cancelled)
-      #expect(!host.visible && !view.state.readingShot && board.changeCount == count)
+      #expect(!owner.text.visible && !view.state.readingShot && board.changeCount == count)
     }
   }
 }
@@ -288,7 +307,56 @@ extension ScreenshotBoardTests {
 @Test func shotOCRRejectsOversizedSource() async throws {
   let canvas = try ShotImage.bitmap(16_385, 32)
   let image = try ShotImage(#require(canvas.makeImage()))
-  await #expect(throws: SelectionServicesError.ocr) {
+  await #expect(throws: ShotOCRFailure.unrecognized) {
     try await ShotOCR.run(image: image, history: MarkHistory(), crop: image.bounds)
   }
+}
+
+// The composited-image reader reports one local failure and keeps cancellation.
+@Test func shotOCRReadFailureAndCancellation() async throws {
+  await #expect(throws: ShotOCRFailure.unrecognized) {
+    try await ShotOCR.read(png: Data()) { _, _ in
+      throw NSError(domain: "secret", code: 7)
+    }
+  }
+  await #expect(throws: ShotOCRFailure.unrecognized) {
+    try await ShotOCR.read(png: Data()) { _, _ in "  \n" }
+  }
+  let task = Task {
+    try await ShotOCR.read(png: Data()) { _, _ in
+      withUnsafeCurrentTask { $0?.cancel() }
+      return "late"
+    }
+  }
+  await #expect(throws: CancellationError.self) { try await task.value }
+}
+
+// The result is placed beside the region, never outside the screen, and long
+// text scrolls instead of growing past the limit.
+@Test @MainActor func shotTextLayout() throws {
+  let visible = CGRect(x: 0, y: 0, width: 1440, height: 900)
+  let region = CGRect(x: 600, y: 500, width: 200, height: 80)
+  let one = try #require(ShotTextLayout.frame(text: "PUBLIC", chrome: 80, anchor: region, visible: visible))
+  #expect(one.width == 420 && one.height < 160)
+  #expect(one.maxY <= region.minY && visible.contains(one))
+  // No room below the region near the bottom edge of the main screen: it goes above.
+  let high = try #require(ShotTextLayout.frame(
+    text: "PUBLIC", chrome: 80, anchor: CGRect(x: -50000, y: 20, width: 200, height: 60), visible: visible))
+  #expect(high.minY >= 80 && visible.contains(high))
+  let long = try #require(ShotTextLayout.frame(
+    text: Array(repeating: "line of recognized text that wraps", count: 200).joined(separator: "\n"),
+    chrome: 80, anchor: region, visible: visible))
+  #expect(long.height == ShotTextLayout.bodyLimit + 80)
+  let narrow = CGRect(x: 0, y: 0, width: 300, height: 200)
+  let small = try #require(ShotTextLayout.frame(
+    text: "PUBLIC", chrome: 80, anchor: CGRect(x: 100, y: 100, width: 40, height: 20), visible: narrow))
+  #expect(small.width == 284 && narrow.contains(small))
+  #expect(ShotTextLayout.frame(
+    text: "PUBLIC", chrome: 80, anchor: .zero, visible: CGRect(x: 0, y: 0, width: 220, height: 120)) == nil)
+  #expect(ShotTextLayout.frame(
+    text: "PUBLIC", chrome: 80, anchor: .zero, visible: CGRect(x: 0, y: 0, width: 100, height: 600)) == nil)
+  #expect(ShotTextLayout.bodyHeight("one two", width: 400) < ShotTextLayout.bodyHeight("one\ntwo\nthree", width: 400))
+  // The measured chrome holds the title row, the hint and the padding at any width.
+  #expect(ShotTextLayout.chrome(width: 420) > 60)
+  #expect(ShotTextLayout.chrome(width: 284) >= ShotTextLayout.chrome(width: 420))
 }

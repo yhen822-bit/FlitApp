@@ -6,17 +6,30 @@ extension Strings {
   static let stopReadingShot = "停止识别文字"
 }
 
+enum ShotOCRFailure: Error, Equatable, LocalizedError {
+  case unrecognized
+
+  var errorDescription: String? {
+    switch self {
+    case .unrecognized: "未能识别图片中的文字。"
+    }
+  }
+}
+
+struct ShotOCRText: Equatable, Sendable {
+  let text: String
+}
+
 // Keep rendering and Vision in the same cancellable, non-main-actor task.
-// Only the fresh, cropped composite may cross into the selection service.
 enum ShotOCR {
-  typealias Reader = @Sendable (Data) async throws -> SelectionServicesLocal.OCRResult
+  typealias Reader = @Sendable (Data) async throws -> ShotOCRText
 
   // Crop and mark in source coordinates. Rendering just the current tile avoids a second
   // full-size bitmap and a PNG encode/decode round trip for very long or wide captures.
   private static func recognize(_ image: ShotImage, history: MarkHistory, crop: CGRect) throws -> String {
     let width = Int(crop.width), height = Int(crop.height)
     guard width > 0, height > 0, width <= 16_384, height <= 32_000, width <= 64_000_000 / height else {
-      throw SelectionServicesError.ocr
+      throw ShotOCRFailure.unrecognized
     }
     let step = 2048
     let single = max(width, height) <= step
@@ -92,17 +105,17 @@ enum ShotOCR {
   }
 
   static func run(image: ShotImage, history: MarkHistory, crop: CGRect, reader: Reader? = nil) async throws
-    -> SelectionServicesLocal.OCRResult
+    -> ShotOCRText
   {
     try Task.checkCancellation()
     let region = crop.integral.intersection(image.bounds)
-    guard !region.isEmpty else { throw SelectionServicesError.ocr }
+    guard !region.isEmpty else { throw ShotOCRFailure.unrecognized }
     guard let reader else {
       let text = try recognize(image, history: history, crop: region)
       guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-        throw SelectionServicesError.ocr
+        throw ShotOCRFailure.unrecognized
       }
-      return .init(text: text)
+      return ShotOCRText(text: text)
     }
     // A supplied PNG consumer still receives one fully composited image.
     let pixels = try image.flattened(history.marks, selection: region)
@@ -112,5 +125,24 @@ enum ShotOCR {
     let result = try await reader(data)
     try Task.checkCancellation()
     return result
+  }
+
+  /// Recognizes one fully composited PNG on this device. Nothing is sent anywhere.
+  static func read(
+    png: Data, accurate: Bool = true,
+    reader: @Sendable (Data, Bool) throws -> String = Media.recognize
+  ) async throws -> ShotOCRText {
+    try Task.checkCancellation()
+    let text: String
+    do { text = try reader(png, accurate) }
+    catch {
+      try Task.checkCancellation()
+      throw ShotOCRFailure.unrecognized
+    }
+    try Task.checkCancellation()
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw ShotOCRFailure.unrecognized
+    }
+    return ShotOCRText(text: text)
   }
 }

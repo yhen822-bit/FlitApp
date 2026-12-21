@@ -49,7 +49,7 @@ import Testing
       #expect(drag.rect(at: start, in: image.bounds) == crop)
     }
     let raw = try await ShotOCR.run(image: image, history: MarkHistory(), crop: crop) {
-      try await SelectionServicesLocal.recognize(png: $0)
+      try await ShotOCR.read(png: $0)
     }
     #expect(raw.text.contains("PUBLIC") && raw.text.contains("PRIVATE") && !raw.text.contains("OUTSIDE"))
     var history = MarkHistory()
@@ -66,86 +66,96 @@ import Testing
       if let dir = ProcessInfo.processInfo.environment["FLIT_JOINT_PREVIEW"] {
         try data.write(to: URL(fileURLWithPath: dir).appending(path: "vision-input.png"))
       }
-      return try await SelectionServicesLocal.recognize(png: data)
+      return try await ShotOCR.read(png: data)
     }
     #expect(filtered.text == "PUBLIC")
   }
 
-  @Test(.privateBoard) func hiddenCaptureHandoff() async throws {
+  // A recognized result is read-only and closes without a trace. The query under
+  // it survives, a later capture or a finished editor drops it or its request.
+  @Test(.privateBoard) func shotResultHandoff() async throws {
     try #require(Preferences.testSuite != nil)
     _ = NSApplication.shared
     let app = AppState()
     let launcher = Launcher(state: app)
-    let host = app.selection
-    host.attach(app, launcher: launcher)
     let owner = app.shots
-    defer { owner.finish(); host.cancel(); launcher.hide() }
+    defer { owner.finish(); launcher.hide() }
     let board = Board.current
     let initial = board.changeCount
     let frame = CGRect(x: 0, y: 0, width: 960, height: 720)
     let image = try ShotImage(#require(ShotImage.bitmap(800, 400).makeImage()))
-    launcher.beginInputSession()
     launcher.search.stringValue = "1920x1080"
     launcher.update()
     for _ in 0..<200 where launcher.results.current?.title != "16:9" {
       try await Task.sleep(for: .milliseconds(5))
     }
     try #require(launcher.results.current?.title == "16:9")
+    func escape() throws {
+      owner.text.panel.sendEvent(try #require(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: owner.text.panel.windowNumber,
+        context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53)))
+    }
+    func waitForResult(_ text: String) async throws {
+      for _ in 0..<200 where owner.text.text != text { try await Task.sleep(for: .milliseconds(10)) }
+      try #require(owner.text.text == text)
+    }
+
     owner.readShot = { _ in .init(text: "PUBLIC") }
-    let panel = owner.prepare(image, frame: frame, editing: true)
-    let view = try #require(panel.contentView as? SelectionView)
-    #expect(!panel.isVisible && !panel.isKeyWindow && owner.capturing)
-    #expect(host.route(SelectionPreferences.shortcutName) && !host.visible)
+    let capture = owner.prepare(image, frame: frame, editing: true)
+    let view = try #require(capture.contentView as? SelectionView)
+    #expect(!capture.isVisible && !capture.isKeyWindow && owner.capturing)
+    #expect(!owner.text.visible)
     view.recognizeShot()
-    for _ in 0..<200 where !host.visible { try await Task.sleep(for: .milliseconds(10)) }
-    try #require(host.toolbar.state?.result == .value("PUBLIC", canReplace: false))
-    #expect(!owner.capturing && !panel.isVisible && !launcher.visible)
-    #expect(launcher.sendTestKey(kVK_DownArrow))
-    // Return starts on the result cell right of 复制原文; Down moves that row, not the launcher.
-    #expect(host.toolbar.state?.index == 2 && host.toolbar.state?.row[1] == .expand
-      && launcher.results.selection.index == 0)
-    #expect(launcher.sendTestKey(kVK_UpArrow))
-    #expect(host.toolbar.state?.index == 1)
-    #expect(launcher.sendTestKey(kVK_Return))
-    #expect(host.toolbar.state?.expanded == true)
-    #expect(launcher.sendTestKey(kVK_Escape))
-    #expect(!host.visible && launcher.search.stringValue == "1920x1080")
+    try await waitForResult("PUBLIC")
+    #expect(!owner.capturing && !capture.isVisible && !capture.isKeyWindow)
+    #expect(launcher.search.stringValue == "1920x1080" && launcher.results.current?.title == "16:9")
+    #expect(board.changeCount == initial && app.clipboard.entries.isEmpty)
+    try escape()
+    #expect(!owner.text.visible && board.changeCount == initial)
     #expect(launcher.sendTestKey(kVK_DownArrow))
     #expect(launcher.results.current?.title == "2073600")
+    #expect(launcher.sendTestKey(kVK_UpArrow))
+    #expect(launcher.results.current?.title == "16:9")
     #expect(board.changeCount == initial && app.catalog.ranking.smart.choices.isEmpty)
 
     // Cancel the old editor before its asynchronous OCR can complete.
-    let stale = owner.prepare(image, frame: frame, editing: true)
-    let staleView = try #require(stale.contentView as? SelectionView)
     owner.readShot = { _ in
       try? await Task.sleep(for: .milliseconds(80))
       return .init(text: "OBSOLETE")
     }
+    let stale = owner.prepare(image, frame: frame, editing: true)
+    let staleView = try #require(stale.contentView as? SelectionView)
     staleView.recognizeShot()
     try #require(staleView.state.readingShot)
     try await Task.sleep(for: .milliseconds(15))
     owner.finish()
     try await Task.sleep(for: .milliseconds(120))
-    #expect(!host.visible && !staleView.state.readingShot && !stale.isVisible)
-    #expect(launcher.results.current?.title == "2073600")
+    #expect(!owner.text.visible && !staleView.state.readingShot && !stale.isVisible)
+    #expect(launcher.results.current?.title == "16:9")
 
     launcher.results.history = true
-    launcher.search.stringValue = "fixture"
     app.clipboard.entries = [Clip(id: "sample", date: .now, text: "fixture", kind: .text, bytes: 7)]
+    launcher.search.stringValue = "fixture"
     launcher.update()
     for _ in 0..<200 where launcher.results.current?.id != "sample" {
       try await Task.sleep(for: .milliseconds(5))
     }
     try #require(launcher.results.current?.id == "sample")
     owner.readShot = { _ in .init(text: "SAFE") }
-    let historyPanel = owner.prepare(image, frame: frame, editing: true)
-    let historyView = try #require(historyPanel.contentView as? SelectionView)
-    historyView.recognizeShot()
-    for _ in 0..<200 where !host.visible { try await Task.sleep(for: .milliseconds(10)) }
-    try #require(host.toolbar.state?.result == .value("SAFE", canReplace: false))
-    #expect(launcher.sendTestKey(kVK_Escape))
-    #expect(!host.visible && launcher.results.history && launcher.search.stringValue == "fixture")
+    let history = owner.prepare(image, frame: frame, editing: true)
+    (history.contentView as? SelectionView)?.recognizeShot()
+    try await waitForResult("SAFE")
+    try escape()
+    #expect(!owner.text.visible && launcher.results.history && launcher.search.stringValue == "fixture")
     #expect(launcher.results.current?.id == "sample")
-    #expect(!historyPanel.isVisible && !launcher.visible && board.changeCount == initial)
+    #expect(!history.isVisible && board.changeCount == initial)
+
+    // A new capture replaces a result that is still on screen.
+    let last = owner.prepare(image, frame: frame, editing: true)
+    (last.contentView as? SelectionView)?.recognizeShot()
+    try await waitForResult("SAFE")
+    owner.prepare(image, frame: frame, editing: true)
+    #expect(!owner.text.visible && board.changeCount == initial)
   }
 }

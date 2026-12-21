@@ -30,7 +30,7 @@ enum InstantResults {
       guard !Task.isCancelled else { return rows }
       let values = evaluate(expression, now, timeZone)
       guard !values.isEmpty else { continue }
-      let rgba = SelectionTools.parseColor(expression).map { color in
+      let rgba = InstantColor.parse(expression).map { color in
         UInt32(color.red) << 24 | UInt32(color.green) << 16 | UInt32(color.blue) << 8 | 255
       }
       for (label, value) in values where !value.isEmpty {

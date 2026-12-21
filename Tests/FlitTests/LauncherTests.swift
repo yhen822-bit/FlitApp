@@ -367,7 +367,7 @@ import Testing
 @MainActor private func compactResultsBitmap(_ results: Results) throws -> Data {
   _ = NSApplication.shared
   let frame = CGRect(x: 0, y: 0, width: 420, height: 240)
-  let panel = SelectionUIPanel(
+  let panel = NSPanel(
     contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
     backing: .buffered, defer: false)
   defer { panel.contentView = nil }

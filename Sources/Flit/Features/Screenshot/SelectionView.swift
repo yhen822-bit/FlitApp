@@ -66,7 +66,6 @@ final class DrawingState {
   var palette = false
   var scrollSizeValid = false
   var text = ""
-  var canReadShot = false
   var readingShot = false
   var history = MarkHistory() { didSet { view?.cancelOCR() } }
   weak var view: SelectionView?
@@ -86,7 +85,10 @@ final class SelectionView: NSView {
   let windows: [CGRect]
   let editing: Bool
   let state = DrawingState()
-  weak var controller: ScreenshotController? { didSet { updateOCRAvailability() } }
+  // A detached editor cannot deliver a result, so its pending request ends here.
+  weak var controller: ScreenshotController? {
+    didSet { if controller == nil { cancelOCR() } }
+  }
   private(set) var selection = CGRect.zero { didSet { cancelOCR() } }
   private var recognition: Task<Void, Never>?
   private var recognitionID: UUID?
@@ -203,12 +205,6 @@ final class SelectionView: NSView {
       height: high.y.rounded() - low.y.rounded())
   }
 
-  func updateOCRAvailability() {
-    cancelOCR()
-    state.canReadShot = controller?.selectionHost?.preferences.enabled == true
-    if toolbar != nil { positionTools() }
-  }
-
   func cancelOCR() {
     guard recognitionID != nil else { return }
     recognitionID = nil
@@ -217,31 +213,29 @@ final class SelectionView: NSView {
     state.readingShot = false
   }
 
+  // The result is only shown. It never copies, opens or sends anything by itself.
   func recognizeShot() {
     if state.readingShot { cancelOCR(); return }
-    guard let controller, let host = controller.selectionHost, host.preferences.enabled,
-      controller.reviewing == nil,
+    guard let controller, controller.reviewing == nil, controller.text.visible == false,
       !scrolling, !state.picking, exportID == nil, draft == nil, resize == nil,
       toolbar != nil, !crop.isEmpty else { return }
     let region = crop, history = state.history, id = UUID(), reader = controller.readShot
     recognitionID = id
     state.readingShot = true
     hint = nil
-    recognition = Task { [weak self, weak controller, weak host, image] in
+    recognition = Task { [weak self, weak controller, image] in
       do {
         let result = try await ShotOCR.run(image: image, history: history, crop: region, reader: reader)
         guard let self, recognitionID == id else { return }
         cancelOCR()
         guard let controller, self.controller === controller, let window,
-          state.history.revision == history.revision, crop == region,
-          let host, controller.selectionHost === host, host.preferences.enabled else { return }
+          state.history.revision == history.revision, crop == region else { return }
         let frame = window.convertToScreen(convert(selection, to: nil))
-        controller.completeExport()
-        host.ocr(result.text, anchor: frame, fromCapture: true)
+        controller.completeExport(withText: result.text, at: frame)
       } catch {
         guard let self, recognitionID == id, self.controller != nil else { return }
         cancelOCR()
-        hint = ShotHint(SelectionServicesError.ocr.localizedDescription, x: bounds.midX,
+        hint = ShotHint(ShotOCRFailure.unrecognized.localizedDescription, x: bounds.midX,
           toolbar: toolbar?.frame ?? .zero, bounds: bounds)
       }
     }
@@ -529,7 +523,7 @@ final class SelectionView: NSView {
     if scrolling {
       state.scrollSizeValid = (try? ScrollTarget.local(selection, size: bounds.size)) != nil
     }
-    let width: CGFloat = scrolling ? 288 : state.picking ? 510 : state.canReadShot ? 720 : 684
+    let width: CGFloat = scrolling ? 288 : state.picking ? 510 : 720
     let expanded = state.picking ? bounds.width < 526 : state.tool == .text || state.palette
     let size = CGSize(width: min(width, bounds.width - 16), height: expanded ? 84 : 48)
     var frame = ShotLayout.toolbar(size, selection: selection, bounds: bounds)
@@ -798,12 +792,10 @@ private struct ShotToolbar: View {
   private var markup: some View {
     VStack(spacing: 5) {
       HStack(spacing: 3) {
-        if state.canReadShot {
-          icon(state.readingShot ? "stop.circle" : "text.viewfinder",
-            state.readingShot ? Strings.stopReadingShot : Strings.readShot,
-            selected: state.readingShot) { state.view?.export(.recognize) }
-        }
-        if let view = state.view, view.bounds.width < (state.canReadShot ? 736 : 700) {
+        icon(state.readingShot ? "stop.circle" : "text.viewfinder",
+          state.readingShot ? Strings.stopReadingShot : Strings.readShot,
+          selected: state.readingShot) { state.view?.export(.recognize) }
+        if let view = state.view, view.bounds.width < 736 {
           ScrollView(.horizontal) { tools }.frame(height: 36)
         } else {
           tools

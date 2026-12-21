@@ -6,7 +6,6 @@ struct Shortcut: Codable, Equatable, Sendable {
   let modifiers: UInt32
   let label: String
 
-  static let selection = Shortcut(code: UInt32(kVK_ANSI_D), modifiers: UInt32(optionKey), label: "D")
   static let history = Shortcut(
     code: UInt32(kVK_ANSI_V), modifiers: UInt32(optionKey | shiftKey), label: "V")
   static let launcher = Shortcut(
@@ -123,6 +122,11 @@ final class Hotkeys {
   private let replace: (String, Shortcut?) -> Bool
   private var monitor: Any?
 
+  /// Bindings of a removed feature. An older version stored them next to the
+  /// others; they stay for a rollback but are never registered, recorded or
+  /// treated as a conflict, so the key combination is free for another command.
+  static let retired: Set<String> = ["selection.toolbar"]
+
   init(preferences: Preferences = Preferences(), replace: @escaping (String, Shortcut?) -> Bool) {
     self.preferences = preferences
     self.replace = replace
@@ -145,46 +149,26 @@ final class Hotkeys {
     }
   }
 
-  func installSelectionDefault() {
-    let name = SelectionPreferences.shortcutName
-    guard !preferences.read("selectionShortcutInstalled", fallback: false) else { return }
-    if let data = preferences.defaults.data(forKey: "shortcuts"),
-      (try? JSONDecoder().decode([String: Shortcut].self, from: data)) == nil { return }
-    var next = values
-    if next[name] == nil && !next.values.contains(.selection) { next[name] = .selection }
-    do {
-      try preferences.write(next, key: "shortcuts")
-      values = next
-      try preferences.write(true, key: "selectionShortcutInstalled")
-    } catch { lastFailure = (name, Strings.failed) }
-  }
-
-  private var selectionEnabled = true
-
-  func setSelectionEnabled(_ enabled: Bool) {
-    guard enabled != selectionEnabled else { return }
-    selectionEnabled = enabled
-    let id = SelectionPreferences.shortcutName
-    if replace(id, enabled ? values[id] : nil) { unavailable.remove(id) }
-    else { unavailable.insert(id) }
+  private var active: [String: Shortcut] {
+    values.filter { !Self.retired.contains($0.key) }
   }
 
   func start() {
-    for (id, shortcut) in values where selectionEnabled || id != SelectionPreferences.shortcutName {
+    for (id, shortcut) in active {
       if !replace(id, shortcut) { unavailable.insert(id) }
     }
   }
 
   func assign(_ shortcut: Shortcut?, to id: String) {
+    guard !Self.retired.contains(id) else { return }
     cancel()
     lastFailure = nil
     if shortcut == values[id] {
       if unavailable.contains(id), replace(id, shortcut) { unavailable.remove(id) }
       return
     }
-    let suppressed = id == SelectionPreferences.shortcutName && !selectionEnabled
-    guard !values.contains(where: { $0.key != id && $0.value == shortcut }),
-      suppressed || replace(id, shortcut)
+    guard !active.contains(where: { $0.key != id && $0.value == shortcut }),
+      replace(id, shortcut)
     else {
       lastFailure = (id, Strings.conflict)
       return
@@ -196,7 +180,7 @@ final class Hotkeys {
       values = updated
       unavailable.remove(id)
     } catch {
-      if !suppressed && !replace(id, values[id]) {
+      if !replace(id, values[id]) {
         _ = replace(id, nil)
         unavailable.insert(id)
       } else {
@@ -220,6 +204,7 @@ final class Hotkeys {
   }
 
   func record(_ name: String) {
+    guard !Self.retired.contains(name) else { return }
     cancel()
     recording = name
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in

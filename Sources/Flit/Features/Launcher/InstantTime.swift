@@ -220,8 +220,8 @@ struct InstantTime {
     case "秒", "s": ms = n * 1000
     case "毫秒", "ms": ms = n
     default:
-      guard let stamp = SelectionTools.timestamp(text) else { return [] }
-      ms = stamp.ms
+      guard let stamp = InstantTimestamp.parse(text) else { return [] }
+      ms = stamp.milliseconds
     }
     guard (-11_676_096_000_000...253_402_300_799_999).contains(ms) else { return [] }
     return local(Date(timeIntervalSince1970: Double(ms) / 1000)) + timestamps(ms)
@@ -229,9 +229,9 @@ struct InstantTime {
 
   private func fromDate(_ text: String, millisecondsFirst: Bool = false) -> Rows {
     guard let year = Int(text.prefix(4)), year >= 1600,
-      let stamp = SelectionTools.timestamp(text, timeZone: zone)
+      let stamp = InstantTimestamp.parse(text, timeZone: zone)
     else { return [] }
-    return timestamps(stamp.ms, millisecondsFirst: millisecondsFirst)
+    return timestamps(stamp.milliseconds, millisecondsFirst: millisecondsFirst)
   }
 
   private func timestamps(_ ms: Int64, millisecondsFirst: Bool = false) -> Rows {

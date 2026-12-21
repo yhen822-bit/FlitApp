@@ -47,14 +47,12 @@ struct LinkIndex: Sendable {
 
   let items: [Quicklink]
   private(set) var rows: [ResultRow] = []
-  private(set) var selectionLinks: [(SelectionServicesWeb.Grant, String)] = []
   private(set) var entries: [String: Entry] = [:]
   private var codes: [String: Int] = [:]
 
   init(_ items: [Quicklink]) {
     self.items = items
     for item in items where !item.hidden {
-      if let grant = SelectionServicesWeb.Grant(item) { selectionLinks.append((grant, item.link)) }
       let code = item.codeKey
       var row = ResultRow(
         id: "link:" + item.id, title: item.name, subtitle: Strings.links,
@@ -76,8 +74,7 @@ struct LinkIndex: Sendable {
 final class Links {
   weak var catalog: AppCatalog?
   var aliases: Set<String> { catalog.map { Set($0.ranking.aliases.values) } ?? [] }
-  var selectionChanged: (() -> Void)?
-  private(set) var index = LinkIndex([]) { didSet { selectionChanged?() } }
+  private(set) var index = LinkIndex([])
   var items: [Quicklink] {
     get { index.items }
     // In-memory fixtures. Persistent changes always prepare the index off the main actor.

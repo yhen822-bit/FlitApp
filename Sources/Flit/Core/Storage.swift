@@ -157,10 +157,12 @@ struct Preferences {
     else { return nil }
     return UUID(uuidString: value)?.uuidString
   }()
+  // The package's test runner, as opposed to a smoke run or an inspection session.
+  static let unitTesting = ProcessInfo.processInfo.processName.hasSuffix("PackageTests")
+    || ProcessInfo.processInfo.processName == "swiftpm-testing-helper"
   static let testSuite: String? =
     CommandLine.arguments.contains("--smoke-test") || CommandLine.arguments.contains("--inspect-ui")
-      || ProcessInfo.processInfo.processName.hasSuffix("PackageTests")
-      || ProcessInfo.processInfo.processName == "swiftpm-testing-helper"
+    || unitTesting
     ? "Flit.Test." + (inspectionID ?? UUID().uuidString) : nil
   static var current: UserDefaults {
     guard let testSuite else { return .standard }

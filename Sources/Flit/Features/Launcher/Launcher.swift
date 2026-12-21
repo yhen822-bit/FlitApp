@@ -186,21 +186,16 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
   private var renaming: Clip? { didSet { results.renaming = renaming != nil } }
   private var confirming = false
-  // Menu and Carbon entry points share this handoff, including history.
-  private(set) var ownsInput = false
-  func beginInputSession() {
-    ownsInput = true
-    state.selection.cancel()
-  }
 
   func toggle() {
     guard panel.contentView === backdrop else { return }
     guard !state.shots.capturing else { return }
+    // A recognized result owns the keyboard until it closes.
+    state.shots.text.dismiss()
     if visible {
       hide()
       return
     }
-    beginInputSession()
     generation += 1
     let token = generation
     front.capture()
@@ -289,7 +284,6 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   }
 
   func hide() {
-    if ownsInput { state.selection.cancel() }
     side.clear()
     awakeQuery = nil
     if results.rows.contains(where: { $0.instantInput != nil }) { results.rows = [] }
@@ -306,7 +300,6 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     backdrop.layer?.removeAnimation(forKey: "show")
     backdrop.layer?.removeAnimation(forKey: "scale")
     if panel.contentView === backdrop { panel.orderOut(nil) }
-    ownsInput = false
   }
 
   private var restoreKey = false
@@ -724,12 +717,6 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   func handle(_ event: NSEvent) -> Bool {
     guard panel.contentView === backdrop else { return false }
     if (search.currentEditor() as? NSTextView)?.hasMarkedText() == true { return false }
-    // An explicit OCR result can sit above a restored launcher or history.
-    if state.selection.visible {
-      if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-        state.selection.toolbar.handleKey(event.keyCode) { return true }
-      state.selection.cancel()
-    }
     if let session = parameters { return handleParameter(event, session) }
     if results.history && historyKey(event) { return true }
     let command = event.modifierFlags.contains(.command)
@@ -820,6 +807,25 @@ extension Launcher {
     precondition(panel.isKeyWindow && visible && panel.frame == frame)
     precondition(search.stringValue == "窗口" && results.current?.id == selected)
     precondition(search.currentEditor() != nil)
+    // A recognized result takes the keyboard. Closing it returns the query to the
+    // launcher, and neither step reaches the clipboard.
+    let count = Board.current.changeCount
+    shots.readShot = { _ in .init(text: "PUBLIC") }
+    let read = shots.prepare(image, frame: rect, editing: true)
+    (read.contentView as? SelectionView)?.recognizeShot()
+    for _ in 0..<200 where !shots.text.visible { try await Task.sleep(for: .milliseconds(10)) }
+    let result = shots.text.panel
+    precondition(shots.text.text == "PUBLIC" && result.isKeyWindow && !read.isVisible)
+    precondition(visible && !panel.isKeyWindow && panel.frame == frame)
+    result.sendEvent(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: result.windowNumber,
+        context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 53)!)
+    precondition(!shots.text.visible && !result.isVisible && panel.isKeyWindow && visible)
+    precondition(search.stringValue == "窗口" && results.current?.id == selected)
+    precondition(Board.current.changeCount == count)
+    print("PASS: a recognized result holds the keyboard and returns it without a board write")
     shots.prepare(image, frame: rect)
     hide()
     shots.finish()

@@ -33,11 +33,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     item.button?.toolTip = "Flit"
     launcher.openSettings = { [weak self] in self?.settings() }
     if !CommandLine.arguments.contains("--smoke-test") { state.catalog.start() }
-    state.selection.attach(state, launcher: launcher)
     CarbonRegistry.shared.action = { [weak self] name in
       guard let self, !self.state.shots.capturing, !self.state.keys.consumeRecording(name) else { return }
-      if self.state.selection.route(name) { return }
-      self.state.selection.cancel()
       if name.hasPrefix("app:") {
         self.launcher.hide()
         self.state.catalog.toggleApplication(name)
@@ -54,7 +51,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if name == "launcher" { self.launcher.toggle() }
     }
     if !CommandLine.arguments.contains("--smoke-test"), Preferences.inspectionID == nil {
-      state.keys.installSelectionDefault()
       state.keys.start()
     }
     let menu = makeStatusMenu(button: item.button)
@@ -204,7 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     state.updates.canRestart = { [weak self] background in
       guard let self else { return false }
       guard !self.termination.requested && self.state.writes.isEmpty && !self.state.links.editing && !self.state.links.busy
-        && !self.state.shots.blocksRestart && !self.state.selection.visible && !self.launcher.visible && NSApp.modalWindow == nil
+        && !self.state.shots.blocksRestart && !self.launcher.visible && NSApp.modalWindow == nil
         && self.settingsWindow?.attachedSheet == nil && self.state.keys.recording == nil
         && self.launcher.windowActions.outstanding == 0
         && self.state.clipboard.pendingOperations == 0 else { return false }
@@ -247,7 +243,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
-    state.selection.stop()
     state.awake.run(.stop)
     if CommandLine.arguments.contains("--smoke-test") { print("PASS: menu quit") }
     if let suite = Preferences.testSuite {

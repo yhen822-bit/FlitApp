@@ -1107,3 +1107,8 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - swift build -j 4 退出 0。首次过滤仅匹配 4 项，改用 Swift Testing 的套件与方法路径后，swift test --skip-build --no-parallel 定向 11 项通过，退出 0。仅用注入的前台上下文、模拟数据与定时器，无真实 UI 或 AX 订阅。
 - bash scripts/build-app.sh、bash scripts/build-dmg.sh、codesign 深度严格验签、叶证书与上轮本地包逐字节比较、hdiutil verify、shasum -a 256 -c 均退出 0。arm64 镜像 SHA-256 为 4a6ea20ca26dc154ffa7a516f0ae6a9c24ba87a2abccb48bb216d5c7f2bf7963。
 - 桌面仍由另存补验占用。未启动候选、未操作原安装或共享偏好。待独占后完成只读挂载比对、签名包 Chrome 对照与资源测量、FLIT_TEST_TRASH=1 的 Debug 和 Release 串并四轮、双包冒烟、升级回滚与恢复核验。浏览器冷启动可能超过半秒，本轮尚无实机时延结论。
+
+## 0.5.16（52）
+
+- 移除划词及专用监听，旧绑定不再注册。保留启动器即时计算，截图文字识别改用独立只读面板。
+- Debug 与 Release 的串行、并行测试各通过 339 项。构建包和镜像各通过 18 项冒烟检查，升级回滚回环通过 16 项。使用隔离配置在文本编辑与 Chrome 对照验证划词移除及截图识别面板。

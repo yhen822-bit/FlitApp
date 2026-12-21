@@ -1,8 +1,11 @@
 import Foundation
 
 // Decimal arithmetic only. No identifiers, calls, assignment or runtime evaluation.
-struct SelectionToolsMath {
-  private typealias Failure = SelectionTools.Failure
+struct InstantArithmetic {
+  enum Failure: Error, Equatable {
+    case invalid, tooLong, tooDeep, arithmetic
+  }
+
   private let bytes: [UInt8]
   private var index = 0
   private var operations = 0

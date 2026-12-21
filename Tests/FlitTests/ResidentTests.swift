@@ -69,8 +69,8 @@ private func referenceTrim(_ input: [Clip], config: ClipConfig, now: Date) -> [C
   }
   print("synthetic ticks=600 accepted=\(accepted) baselineCalls=\(baselineCalls) secureCalls=\(calls)")
   #expect(calls == expectedCalls && calls < baselineCalls)
-  model.pauseForSelection(true)
-  #expect(!model.consumeChange(100, excluded: false, secure: false))
+  // Nothing pauses recording between ticks: the next ordinary copy is accepted once.
+  #expect(model.consumeChange(100, excluded: false, secure: false))
   #expect(!model.consumeChange(100, excluded: false, secure: false))
 }
 

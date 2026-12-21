@@ -8,7 +8,7 @@ enum InstantUnits {
     let text = input.trimmingCharacters(in: .whitespaces)
     guard let first = text.first, !text.contains(where: \.isNewline) else { return [] }
     if first == "#" || first == "r" || first == "R" {
-      guard let color = SelectionTools.parseColor(text) else { return [] }
+      guard let color = InstantColor.parse(text) else { return [] }
       let hex: Row = ("HEX", color.hex)
       let rgb: Row = ("RGB", color.rgb)
       return first == "#" ? [rgb, hex] : [hex, rgb]

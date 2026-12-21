@@ -82,8 +82,9 @@ import Testing
   let inside = try #require(pixels.colorAt(x: 220, y: 140)?.usingColorSpace(.deviceRGB))
   #expect(edge.redComponent > 0.7 && edge.greenComponent < 0.5)
   #expect(inside.greenComponent > 0.95)
-  let names = Strings.tools + [Strings.sampleColor, Strings.redactShot, Strings.ink, Strings.stroke, Strings.undoMark, Strings.redoMark,
-    Strings.selectAgain, Strings.pinShot, Strings.save, Strings.cancel, Strings.copy]
+  // Every editor offers local text recognition; it does not depend on another feature.
+  let names = [Strings.readShot] + Strings.tools + [Strings.sampleColor, Strings.redactShot, Strings.ink, Strings.stroke,
+    Strings.undoMark, Strings.redoMark, Strings.selectAgain, Strings.pinShot, Strings.save, Strings.cancel, Strings.copy]
   try await verifyHints(names)
   func click(_ label: String) async throws {
     let tag = try #require(anchors(view).first { $0.label == label })

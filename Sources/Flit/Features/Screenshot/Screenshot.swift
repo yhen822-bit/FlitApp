@@ -70,13 +70,9 @@ final class ScreenshotController: NSObject {
   weak var launcher: Launcher?
   weak var reviewing: SelectionView?
   var readShot: ShotOCR.Reader?
-  weak var selectionHost: SelectionHost? {
-    didSet {
-      for panel in panels { (panel.contentView as? SelectionView)?.updateOCRAvailability() }
-    }
-  }
+  let text = ShotTextController()
   var exports = 0
-  var blocksRestart: Bool { capturing || exports > 0 || !pins.panels.isEmpty }
+  var blocksRestart: Bool { capturing || exports > 0 || !pins.panels.isEmpty || text.visible }
   let pins: PinnedShots
   private var panels: [CapturePanel] = []
   private var previousPointer: NSCursor?
@@ -117,7 +113,7 @@ final class ScreenshotController: NSObject {
 
   private func beginCapture() {
     guard !capturing else { return }
-    selectionHost?.cancel()
+    text.dismiss()
     capturing = true
     pins.capturing = true
     launcher?.beginCapture()
@@ -128,6 +124,30 @@ final class ScreenshotController: NSObject {
   func completeExport() {
     let success = onExport
     finish()
+    success?()
+  }
+
+  // Ends the capture with a read-only result beside the region. The result keeps the
+  // launcher's input protected and owns the keyboard until it closes. The region and the
+  // visible frame come in screen coordinates, origin at the bottom-left, so the shared
+  // placement tries the side under the region first.
+  func completeExport(withText value: String, at anchor: CGRect) {
+    let success = onExport
+    onExport = nil
+    closePanels()
+    capturing = false
+    pins.capturing = false
+    let shown: Bool
+    if let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: anchor.midX, y: anchor.midY)) })
+      ?? NSScreen.screens.first(where: { $0.frame.intersects(anchor) }) ?? NSScreen.main
+    {
+      shown = text.show(value, at: anchor, visibleFrame: screen.visibleFrame) { [weak self] in
+        self?.launcher?.endCapture()
+      }
+    } else {
+      shown = false
+    }
+    if !shown { launcher?.endCapture() }
     success?()
   }
 
@@ -346,6 +366,7 @@ final class ScreenshotController: NSObject {
   @objc func finish() {
     onExport = nil
     closePanels()
+    text.dismiss()
     capturing = false
     pins.capturing = false
     launcher?.endCapture()

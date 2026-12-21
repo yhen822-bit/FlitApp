@@ -20,7 +20,7 @@ enum InstantMath {
       text = text.trimmingCharacters(in: .whitespaces)
     }
     guard let first = text.first, first.isNumber || "+-−(.本".contains(first) else { return [] }
-    text = SelectionToolsMath.normalize(text)
+    text = InstantArithmetic.normalize(text)
 
     let expression: String
     let label: String
@@ -34,7 +34,7 @@ enum InstantMath {
       expression = text
       label = Strings.calculation
     }
-    guard let value = try? SelectionToolsMath.evaluate(expression, forced: forced) else { return [] }
+    guard let value = try? InstantArithmetic.evaluate(expression, forced: forced) else { return [] }
     return [(label, value)]
   }
 }
