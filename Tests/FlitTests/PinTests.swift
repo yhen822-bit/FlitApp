@@ -177,6 +177,20 @@ extension ScreenshotBoardTests {
     try gesture(2, dx: 0)
     #expect(!first.isVisible && first.contentView == nil)
     #expect(pins.panels.count == 1 && second.isVisible)
+    // A click during pass-through must not close the remaining pin.
+    let point = CGPoint(x: 20, y: 20)
+    func doubleClickSecond() throws {
+      for clicks in 1...2 {
+        second.sendEvent(try mouse(second, .leftMouseDown, point, clicks: clicks))
+        second.sendEvent(try mouse(second, .leftMouseUp, point, clicks: clicks))
+      }
+    }
+    second.ignoresMouseEvents = true
+    try doubleClickSecond()
+    #expect(second.isVisible && pins.panels.count == 1)
+    pins.restoreAllInteractions()
+    try doubleClickSecond()
+    #expect(!second.isVisible && second.contentView == nil)
     second.close()
     #expect(!controller.blocksRestart)
     #expect(pins.panels.isEmpty && Board.current.changeCount == count)

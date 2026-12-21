@@ -83,6 +83,16 @@ final class PinPanel: NSPanel {
   override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
   override func sendEvent(_ event: NSEvent) {
     guard !ignoresMouseEvents, owner?.capturing != true else { return }
+    // A nonactivating panel can consume the first click before it reaches
+    // its sole content view. Keep the entire left-button gesture together.
+    if let view = contentView as? PinView {
+      switch event.type {
+      case .leftMouseDown: view.mouseDown(with: event); return
+      case .leftMouseDragged: view.mouseDragged(with: event); return
+      case .leftMouseUp: view.mouseUp(with: event); return
+      default: break
+      }
+    }
     super.sendEvent(event)
   }
   override func close() {
