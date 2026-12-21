@@ -83,7 +83,7 @@ import Testing
     service.activated()
     service.setMouseEnabled(false)
     service.setMouseEnabled(true)
-    service.forgetChrome(11)
+    service.forgetHost(11)
     service.activated()
     service.excludedBundleIDs = [chrome.bundleID]
     #expect(service.preparation == nil)
@@ -96,12 +96,38 @@ import Testing
     service.activated()
     #expect(service.preparation == nil)
     #expect(await source.requests == [11])
-    service.forgetChrome(11)
+    service.forgetHost(11)
     service.activated()
     await service.preparation?.task.value
     #expect(await source.requests == [11, 11])
     #expect(await source.reads == 0)
     #expect(await source.writes == 0)
+  }
+
+  @Test func orcaPreflightBindsHostAndNeverReadsSelection() async throws {
+    let source = SelectionFixture()
+    let bundle = "com.stablyai.orca"
+    let service = SelectionCaptureService(source: source, prepare: { source.prepare($0) }) {
+      SelectionContext(pid: 41, bundleID: bundle, primaryHeight: 900, pointer: .zero)
+    }
+    service.setMouseEnabled(true)
+    let first = try #require(service.preparation?.task)
+    service.excludedBundleIDs = [bundle]
+    await first.value
+    #expect(await source.requests.isEmpty)
+    service.excludedBundleIDs = []
+    service.activatedHost(41, bundleID: "com.google.Chrome")
+    await service.preparation?.task.value
+    #expect(await source.requests.isEmpty)
+    service.activated()
+    await service.preparation?.task.value
+    service.activated()
+    #expect(service.preparation == nil)
+    #expect(await source.requests == [41])
+    #expect(await source.reads == 0)
+    #expect(await source.writes == 0)
+    service.activatedHost(42, bundleID: "com.alibaba.DingTalkMac")
+    #expect(service.preparation == nil)
   }
 
   @Test func prepareAlreadyFrontmostAndRestartedChrome() async {
@@ -118,11 +144,11 @@ import Testing
     service.setMouseEnabled(true)
     #expect(service.preparation == nil)
     service.focusLost()
-    service.forgetChrome(41)
+    service.forgetHost(41)
     pid = 42
     service.activated()
     await service.preparation?.task.value
-    service.forgetChrome(42)
+    service.forgetHost(42)
     service.activated()
     await service.preparation?.task.value
     #expect(await source.requests == [41, 42, 42])
@@ -142,7 +168,7 @@ import Testing
     case "disabled": service.setMouseEnabled(false)
     case "excluded": service.excludedBundleIDs = ["com.google.Chrome"]
     case "deactivated": service.focusLost()
-    case "terminated": service.forgetChrome(pid)
+    case "terminated": service.forgetHost(pid)
     default: pid = 42
     }
     await task.value
@@ -185,16 +211,16 @@ import Testing
       current
     }
     service.setMouseEnabled(true)
-    service.activatedChrome(41)
+    service.activatedHost(41, bundleID: "com.google.Chrome")
     service.focusLost(previous: app.pid)
     let task = try #require(service.preparation?.task)
     try await Task.sleep(for: .milliseconds(5))
     #expect(await source.requests.isEmpty)
     switch reason {
-    case "switch": service.activatedChrome(nil)
+    case "switch": service.activatedHost(nil, bundleID: nil)
     case "disable": service.setMouseEnabled(false)
     case "exclude": service.excludedBundleIDs = ["com.google.Chrome"]
-    case "exit": service.forgetChrome(41)
+    case "exit": service.forgetHost(41)
     case "lost": service.focusLost(previous: 41)
     default: break
     }
@@ -254,7 +280,10 @@ import Testing
     #expect(await source.writes == 0)
   }
 
-  @Test(arguments: ["com.google.Chrome", "com.apple.Safari"])
+  @Test(arguments: [
+    "com.google.Chrome", "com.apple.Safari", "com.openai.codex", "com.alibaba.DingTalkMac",
+    "com.stablyai.orca", "com.google.antigravity", "dev.zcode.app",
+  ])
   func unverifiedBrowserSelectionRemainsReadOnly(_ bundle: String) async throws {
     let source = SelectionFixture()
     await source.set()
@@ -271,6 +300,40 @@ import Testing
     #expect(!selection.isEditable)
     #expect(await service.replace(selection, with: "ABC") == false)
     #expect(await source.writes == 0)
+  }
+
+  @Test func groupWithoutSelectionOnlyExplainsExplicitRequests() {
+    for length in [nil, 0] as [Int?] {
+      for role in ["AXGroup", "AXWebArea"] {
+        #expect(SelectionAXSource.explainUnavailable(
+          role: role, length: length, explainEmptyGroup: true))
+      }
+      #expect(!SelectionAXSource.explainUnavailable(
+        role: "AXGroup", length: length, explainEmptyGroup: false))
+      for role in ["AXTextField", "AXTextArea", "AXSecureTextField", "AXStaticText"] {
+        #expect(!SelectionAXSource.explainUnavailable(
+          role: role, length: length, explainEmptyGroup: true))
+      }
+    }
+    for length in [-1, 1, 4097] {
+      #expect(!SelectionAXSource.explainUnavailable(
+        role: "AXGroup", length: length, explainEmptyGroup: true))
+    }
+  }
+
+  @Test func embeddedUnsupportedRequiresExplicitCompatibility() async throws {
+    let source = SelectionFixture()
+    await source.set(text: "", editable: false, unsupported: true)
+    let service = SelectionCaptureService(source: source) {
+      SelectionContext(pid: 10, bundleID: "com.openai.codex", primaryHeight: 900, pointer: .zero)
+    }
+    #expect(await service.capture() == nil)
+    #expect(service.unavailable?.supportsManualCopy == true)
+    let manual = try #require(await service.capture(allowManualCopy: true))
+    #expect(manual.needsManualCopy && !manual.isEditable)
+    #expect(service.unavailable == nil)
+    service.focusLost()
+    #expect(await service.valid(manual) == false)
   }
 
   @Test func safariToolbarRequiresPositiveAncestryAtWrite() async throws {

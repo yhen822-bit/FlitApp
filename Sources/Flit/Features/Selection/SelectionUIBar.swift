@@ -5,6 +5,7 @@ struct SelectionUIBar: View {
   var request: SelectionServicesTranslation?
   var receive: @MainActor (UUID, Result<String, SelectionServicesError>) -> Void = { _, _ in }
   let perform: (SelectionUICommand) -> Void
+  @Environment(\.isEnabled) private var enabled
   @State private var hovered: SelectionUICommand?
 
   var body: some View {
@@ -16,6 +17,7 @@ struct SelectionUIBar: View {
             Text("处理中").font(.callout)
           }.frame(width: state.inlineWidth).lineLimit(1)
         } else if let text = state.text {
+          let hint = SelectionHint(.expand, state: state, enabled: enabled)
           Button {
             perform(.expand)
           } label: {
@@ -30,7 +32,11 @@ struct SelectionUIBar: View {
               Text(verbatim: text).lineLimit(1).truncationMode(.tail)
                 .foregroundStyle(isError ? Color.red : Color.primary)
             }.padding(.horizontal, 6).frame(width: state.inlineWidth, alignment: .leading)
-          }.buttonStyle(.plain).help(state.label(.expand).0)
+          }.buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: hint.title))
+            .accessibilityValue(Text(verbatim: text))
+            .accessibilityHint(Text(verbatim: hint.spokenHelp))
+            .background(SelectionHoverTarget(hint: hint, index: state.index))
         }
         ForEach(state.row.indices, id: \.self) { i in
           button(
@@ -74,14 +80,14 @@ struct SelectionUIBar: View {
   }
 
   private func button(_ item: SelectionUICommand, selected: Bool, menu: Bool) -> some View {
-    let (title, symbol) = state.label(item)
+    let hint = SelectionHint(item, state: state, enabled: enabled)
     return Button {
       perform(item)
     } label: {
       HStack(spacing: 7) {
-        Image(systemName: symbol).font(.system(size: 14, weight: .medium)).frame(width: 20)
+        Image(systemName: hint.symbol).font(.system(size: 14, weight: .medium)).frame(width: 20)
         if menu {
-          Text(title).lineLimit(1)
+          Text(verbatim: hint.title).lineLimit(1)
           Spacer(minLength: 0)
         }
       }
@@ -95,9 +101,144 @@ struct SelectionUIBar: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain).frame(width: menu ? nil : 32, height: 30)
-    .accessibilityLabel(title).help(title)
+    .accessibilityLabel(Text(verbatim: hint.title))
+    .accessibilityHint(Text(verbatim: hint.spokenHelp))
+    .accessibilityAddTraits(hint.selected ? .isSelected : [])
+    .background(SelectionHoverTarget(hint: hint, index: state.index))
     .onHover { inside in
       if inside { hovered = item } else if hovered == item { hovered = nil }
     }
+  }
+}
+
+struct SelectionHint: Equatable {
+  let title: String
+  let symbol: String
+  let selected: Bool
+  let help: String
+  let spokenHelp: String
+
+  init(_ item: SelectionUICommand, state: SelectionUIState, enabled: Bool = true) {
+    let label = state.label(item)
+    title = item == .more && state.menu ? "收起更多操作" : label.0
+    symbol = label.1
+    let position = state.current.firstIndex(of: item)
+    selected = position == state.index
+    if !enabled {
+      help = state.result == .loading ? "正在处理，请稍候" : "当前操作已停用"
+      spokenHelp = help
+    } else if position == nil {
+      // Return targets the menu while it is open, even when hovering the top row.
+      help = "点击执行"
+      spokenHelp = help
+    } else if selected {
+      help = "↩ 执行"
+      spokenHelp = "按回车键执行"
+    } else {
+      help = state.menu ? "↑↓ 选择后按 ↩" : "←→ 选择后按 ↩"
+      spokenHelp = state.menu ? "用上下方向键选择，按回车键执行" : "用左右方向键选择，按回车键执行"
+    }
+  }
+}
+
+private struct SelectionHoverTarget: NSViewRepresentable {
+  let hint: SelectionHint
+  let index: Int
+
+  func makeNSView(context: Context) -> SelectionTrackingView { SelectionTrackingView() }
+
+  func updateNSView(_ view: SelectionTrackingView, context: Context) {
+    if view.hint != hint || view.index != index {
+      view.hide()
+      view.hint = hint
+      view.index = index
+    }
+  }
+
+  static func dismantleNSView(_ view: SelectionTrackingView, coordinator: ()) {
+    view.hide()
+  }
+}
+
+final class SelectionTrackingView: NSView {
+  var hint: SelectionHint?
+  var index = 0
+  private var pending: Task<Void, Never>?
+  private var tip: SelectionUIPanel?
+
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    // The source application remains active throughout the selection session.
+    addTrackingArea(
+      NSTrackingArea(
+        rect: .zero, options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect], owner: self))
+  }
+
+  required init?(coder: NSCoder) { return nil }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func mouseEntered(with event: NSEvent) {
+    hide()
+    pending = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+      self?.show()
+    }
+  }
+
+  override func mouseExited(with event: NSEvent) { hide() }
+
+  override func viewWillMove(toWindow newWindow: NSWindow?) {
+    hide()
+    super.viewWillMove(toWindow: newWindow)
+  }
+
+  func hide() {
+    pending?.cancel()
+    pending = nil
+    if let tip {
+      tip.parent?.removeChildWindow(tip)
+      tip.orderOut(nil)
+    }
+    tip = nil
+  }
+
+  private func show() {
+    guard let hint, let window, window.isVisible, let screen = window.screen,
+      visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+    else { return }
+    let panel = Self.makePanel(hint, appearance: effectiveAppearance)
+    let target = window.convertToScreen(convert(visibleRect, to: nil))
+    let bounds = screen.visibleFrame
+    let size = panel.frame.size
+    let x = min(max(bounds.minX, target.midX - size.width / 2), bounds.maxX - size.width)
+    let above = window.frame.maxY + 6
+    let y = above + size.height <= bounds.maxY ? above : window.frame.minY - size.height - 6
+    panel.setFrameOrigin(NSPoint(x: x, y: max(bounds.minY, y)))
+    tip = panel
+    window.addChildWindow(panel, ordered: .above)
+    panel.orderFrontRegardless()
+  }
+
+  static func makePanel(_ hint: SelectionHint, appearance: NSAppearance) -> SelectionUIPanel {
+    let label = NSHostingView(rootView:
+      HStack(spacing: 10) {
+        Text(verbatim: hint.title).fontWeight(.medium).truncationMode(.middle)
+        Text(verbatim: hint.help).foregroundStyle(.secondary).fixedSize()
+      }
+      .font(.callout).lineLimit(1).padding(.horizontal, 10).padding(.vertical, 6)
+      .frame(maxWidth: 360)
+      .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 7))
+      .accessibilityHidden(true))
+    label.appearance = appearance
+    let panel = SelectionUIPanel(contentRect: CGRect(origin: .zero, size: label.fittingSize),
+      styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    panel.ignoresMouseEvents = true
+    panel.hidesOnDeactivate = false
+    panel.level = .popUpMenu
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.hasShadow = true
+    panel.contentView = label
+    return panel
   }
 }

@@ -164,7 +164,8 @@ struct SelectionMouseGesture {
       }
       guard !Task.isCancelled, service.generation == generation, self?.canWake() == true else { return }
       if let keys, keys != self?.keyDownCount() { return }
-      let snapshot = await service.capture(allowManualCopy: trigger != .mouse && self?.compatibility == true)
+      let snapshot = await service.capture(
+        allowManualCopy: trigger != .mouse && self?.compatibility == true, explicit: trigger != .mouse)
       guard !Task.isCancelled, self?.canWake() == true else { return }
       if let keys, keys != self?.keyDownCount() {
         service.invalidate()

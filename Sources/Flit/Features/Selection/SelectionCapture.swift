@@ -87,15 +87,21 @@ enum SelectionAttempt: Sendable {
   var onInvalidated: (() -> Void)?
   var excludedBundleIDs: Set<String> = [] {
     didSet {
-      if excludedBundleIDs.contains(Self.chromeID) { cancelPreparation() }
+      if let preparation, excludedBundleIDs.contains(preparation.bundleID) { cancelPreparation() }
       invalidate()
     }
   }
   private static let chromeID = "com.google.Chrome"
+  // Orca can require a second gesture if accessibility is first requested after mouse-up.
+  private static let preflightHosts: Set<String> = [chromeID, "com.stablyai.orca"]
+  private static let embeddedHosts: Set<String> = [
+    "com.openai.codex", "com.alibaba.dingtalkmac", "com.stablyai.orca",
+    "com.google.antigravity", "dev.zcode.app",
+  ]
   private var mouseEnabled = false
   private var prepared = Set<pid_t>()
   private var awaitingForeground = false
-  private(set) var preparation: (pid: pid_t, task: Task<Void, Never>)?
+  private(set) var preparation: (pid: pid_t, bundleID: String, task: Task<Void, Never>)?
   private let prepare: (@AXWorker @Sendable (pid_t) async -> Bool)?
   var maximumLength = 4096 { didSet { invalidate() } }
   private let source: any SelectionSource
@@ -107,10 +113,10 @@ enum SelectionAttempt: Sendable {
   private var expiration: Task<Void, Never>?
   private var writing: Task<Bool, Never>?
   private var reading: Task<SelectionAttempt, Never>?
-  private(set) var unavailableAnchor: CGRect?
+  private(set) var unavailable: (anchor: CGRect, supportsManualCopy: Bool)?
 
   convenience init() {
-    self.init(source: SelectionAXSource(), prepare: { await SelectionAXSource().prepareChrome(pid: $0) }) {
+    self.init(source: SelectionAXSource(), prepare: { await SelectionAXSource().prepareAccessibility(pid: $0) }) {
       guard AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
         let app = NSWorkspace.shared.frontmostApplication, app != .current, !app.isTerminated,
         let bundle = app.bundleIdentifier, let primary = NSScreen.screens.first
@@ -146,11 +152,11 @@ enum SelectionAttempt: Sendable {
 
   @objc private func terminated(_ notification: Notification) {
     guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-      app.bundleIdentifier == Self.chromeID else { return }
-    forgetChrome(app.processIdentifier)
+      let bundle = app.bundleIdentifier, Self.preflightHosts.contains(bundle) else { return }
+    forgetHost(app.processIdentifier)
   }
 
-  func forgetChrome(_ pid: pid_t) {
+  func forgetHost(_ pid: pid_t) {
     prepared.remove(pid)
     if preparation?.pid == pid { cancelPreparation() }
   }
@@ -168,17 +174,18 @@ enum SelectionAttempt: Sendable {
 
   @objc private func didActivate(_ notification: Notification) {
     let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-    activatedChrome(app?.bundleIdentifier == Self.chromeID ? app?.processIdentifier : nil)
+    activatedHost(app?.processIdentifier, bundleID: app?.bundleIdentifier)
   }
 
   func activated() {
-    guard mouseEnabled, let app = allowed(), app.bundleID == Self.chromeID else { return }
-    activatedChrome(app.pid)
+    let app = allowed()
+    activatedHost(app?.pid, bundleID: app?.bundleID)
   }
 
-  func activatedChrome(_ pid: pid_t?) {
-    if preparation?.pid != pid { cancelPreparation() }
-    guard mouseEnabled, let prepare, let pid, !excludedBundleIDs.contains(Self.chromeID),
+  func activatedHost(_ pid: pid_t?, bundleID: String?) {
+    if preparation?.pid != pid || preparation?.bundleID != bundleID { cancelPreparation() }
+    guard mouseEnabled, let prepare, let pid, let bundleID, Self.preflightHosts.contains(bundleID),
+      !excludedBundleIDs.contains(bundleID),
       !prepared.contains(pid), preparation == nil else { return }
     // Workspace notifications can lead frontmostApplication. Recheck only
     // local eligibility until the announced PID matches, without any AX calls.
@@ -196,7 +203,7 @@ enum SelectionAttempt: Sendable {
         }
         guard !Task.isCancelled, self?.mouseEnabled == true else { return }
         guard let current = self?.allowed(), current.pid == pid,
-          current.bundleID == Self.chromeID else {
+          current.bundleID == bundleID else {
           if self?.awaitingForeground == true { continue }
           return
         }
@@ -206,7 +213,7 @@ enum SelectionAttempt: Sendable {
         return
       }
     }
-    preparation = (pid, task)
+    preparation = (pid, bundleID, task)
   }
 
   init(
@@ -221,7 +228,7 @@ enum SelectionAttempt: Sendable {
   }
 
   func invalidate() {
-    unavailableAnchor = nil
+    unavailable = nil
     if let focus {
       focus.cancel()
       self.focus = nil
@@ -259,20 +266,28 @@ enum SelectionAttempt: Sendable {
     return true
   }
 
-  func capture(allowManualCopy: Bool = false) async -> SelectionSnapshot? {
+  func capture(allowManualCopy: Bool = false, explicit: Bool = false) async -> SelectionSnapshot? {
     guard !Task.isCancelled else { return nil }
     invalidate()
     guard let app = allowed(), maximumLength > 0 else { return nil }
     let id = generation
     let limit = maximumLength
     let chrome = app.bundleID == Self.chromeID
+    let embedded = Self.embeddedHosts.contains(app.bundleID.lowercased())
     let safari = app.bundleID == "com.apple.Safari"
     let task = Task { @AXWorker [source] () -> SelectionAttempt in
       guard !Task.isCancelled else { return .empty }
-      if let ax = source as? SelectionAXSource, chrome || safari {
-        return await ax.browserSelection(pid: app.pid, chrome: chrome, limit: limit)
+      if let ax = source as? SelectionAXSource, chrome || safari || embedded {
+        return await ax.browserSelection(
+          pid: app.pid, requestFocus: chrome || embedded,
+          explainEmptyGroup: explicit && embedded, limit: limit)
       }
-      guard let value = source.read(pid: app.pid, limit: limit, geometry: true) else { return .empty }
+      guard let value = source.read(pid: app.pid, limit: limit, geometry: true) else {
+        if explicit, let ax = source as? SelectionAXSource, ax.missingWebRange(pid: app.pid) {
+          return .unavailable
+        }
+        return .empty
+      }
       return .selection(value)
     }
     reading = task
@@ -285,13 +300,18 @@ enum SelectionAttempt: Sendable {
     reading = nil
     guard !Task.isCancelled, let now = allowed(), now.pid == app.pid, now.bundleID == app.bundleID
     else { return nil }
-    if case .unavailable = result { unavailableAnchor = now.anchor(nil) }
-    guard case .selection(let value) = result, value.pid == app.pid,
+    if case .unavailable = result { unavailable = (now.anchor(nil), false) }
+    guard case .selection(let value) = result, value.pid == app.pid else { return nil }
+    if embedded && value.unsupported && !allowManualCopy {
+      unavailable = (now.anchor(nil), true)
+      return nil
+    }
+    guard
       value.unsupported ? allowManualCopy : value.range.length > 0, value.range.length <= limit,
       value.text.utf16.count <= limit,
       value.unsupported || !value.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     else { return nil }
-    var editable = !chrome && value.editable && !value.unsupported
+    var editable = !chrome && !embedded && value.editable && !value.unsupported
     if safari && editable {
       editable = await source.isNativeSafariField(value)
       guard generation == id, !Task.isCancelled, allowed()?.pid == app.pid else { return nil }

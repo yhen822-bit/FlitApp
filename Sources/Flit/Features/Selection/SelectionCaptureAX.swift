@@ -24,7 +24,7 @@ struct SelectionAXSource: SelectionSource {
     return result
   }
 
-  // Chrome advertises this optional attribute on its application element. A cold
+  // Chromium hosts can advertise this optional attribute on its application element. A cold
   // renderer may publish focus about two seconds after the request, even when
   // the setter reports notImplemented. Only the subsequent AX reads count.
   private func requestAccessibility(_ app: AXUIElement) {
@@ -42,7 +42,7 @@ struct SelectionAXSource: SelectionSource {
   }
 
   // Application attributes only. Never ask for a window, control or text here.
-  func prepareChrome(pid: pid_t) async -> Bool {
+  func prepareAccessibility(pid: pid_t) async -> Bool {
     guard !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return false }
     let app = AXUIElementCreateApplication(pid)
     guard AXUIElementSetMessagingTimeout(app, 0.15) == .success else { return false }
@@ -66,7 +66,19 @@ struct SelectionAXSource: SelectionSource {
     2000, 2100, 2200, 2400, 2600, 2800,
   ]
 
-  func browserSelection(pid: pid_t, chrome: Bool, limit: Int) async -> SelectionAttempt {
+  // A Chromium host may keep focus on a non-editable group without a text range.
+  // This only permits an explanation. Never search descendants for a selection.
+  nonisolated static func explainUnavailable(
+    role: String, length: Int?, explainEmptyGroup: Bool
+  ) -> Bool {
+    if role == "AXWebArea" && length == nil { return true }
+    return explainEmptyGroup && (role == kAXGroupRole || role == "AXWebArea")
+      && (length == nil || length == 0)
+  }
+
+  func browserSelection(
+    pid: pid_t, requestFocus: Bool, explainEmptyGroup: Bool, limit: Int
+  ) async -> SelectionAttempt {
     let app = AXUIElementCreateApplication(pid)
     guard AXUIElementSetMessagingTimeout(app, 0.15) == .success,
       !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
@@ -75,7 +87,7 @@ struct SelectionAXSource: SelectionSource {
     else { return .empty }
 
     let start = ContinuousClock.now
-    let offsets = chrome ? Self.chromeFocusOffsets : [0, 150]
+    let offsets = requestFocus ? Self.chromeFocusOffsets : [0, 150]
     var wake: ChromeFocusWake?
     defer { wake?.stop() }
     var index = 0
@@ -85,7 +97,7 @@ struct SelectionAXSource: SelectionSource {
       if offset > 0 {
         let target = start.advanced(by: .milliseconds(offset))
         // Skip missed slots instead of bursting after a slow AX response.
-        if chrome && target < .now { continue }
+        if requestFocus && target < .now { continue }
         do {
           if let wake {
             // An early notification may be unrelated. Keep the scheduled probe.
@@ -103,7 +115,7 @@ struct SelectionAXSource: SelectionSource {
       var raw: CFTypeRef?
       let status = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &raw)
       if status == .noValue {
-        if chrome && offset == 0 {
+        if requestFocus && offset == 0 {
           requestAccessibility(app)
           guard !Task.isCancelled, AXIsProcessTrusted(), !IsSecureEventInputEnabled(),
             attribute(app, kAXFrontmostAttribute) as? Bool == true else { return .empty }
@@ -120,13 +132,33 @@ struct SelectionAXSource: SelectionSource {
         return .selection(value)
       }
       // Never infer a text selection from the page contents or a different element.
-      guard attribute(control, kAXRoleAttribute) as? String == "AXWebArea",
-        attribute(control, kAXSelectedTextRangeAttribute) == nil,
+      guard let role = attribute(control, kAXRoleAttribute) as? String,
+        role == "AXWebArea" || (explainEmptyGroup && role == kAXGroupRole)
+      else { return .empty }
+      var length: Int?
+      if let raw = attribute(control, kAXSelectedTextRangeAttribute) {
+        var range = CFRange()
+        guard CFGetTypeID(raw) == AXValueGetTypeID(),
+          AXValueGetValue(raw as! AXValue, .cfRange, &range) else { return .empty }
+        length = range.length
+      }
+      guard Self.explainUnavailable(role: role, length: length, explainEmptyGroup: explainEmptyGroup),
         let (last, target) = focused(pid), CFEqual(last, window), CFEqual(control, target)
       else { return .empty }
       return .unavailable
     }
     return .unavailable
+  }
+
+  // A native host can also embed WebKit. Check only focus metadata for an
+  // explicit invocation after capture fails, never page contents or siblings.
+  func missingWebRange(pid: pid_t) -> Bool {
+    guard let (window, control) = focused(pid),
+      attribute(control, kAXRoleAttribute) as? String == "AXWebArea",
+      attribute(control, kAXSelectedTextRangeAttribute) == nil,
+      let (last, target) = focused(pid)
+    else { return false }
+    return CFEqual(last, window) && CFEqual(control, target)
   }
 
   private func focused(_ pid: pid_t) -> (AXUIElement, AXUIElement)? {

@@ -47,8 +47,11 @@ struct ManualCopySession {
     guard let self else { return }
     if let snapshot {
       self.present(snapshot)
-    } else if trigger != .mouse, let anchor = self.capture.unavailableAnchor {
-      self.show(anchor, [], .error("浏览器未提供可读取的选区。请重新选词后再试，或用截图识别文字。"))
+    } else if trigger != .mouse, let failure = self.capture.unavailable {
+      let message = failure.supportsManualCopy
+        ? "此静态文本不支持读取选区。可在划词设置中开启兼容模式后重新唤醒，或用截图识别。"
+        : "当前应用未提供可验证的选区。请重新选词或用截图识别。"
+      self.show(failure.anchor, [], .error(message))
     }
   }
 

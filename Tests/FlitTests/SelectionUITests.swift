@@ -105,3 +105,72 @@ private let fixtures = [
     }
   }
 }
+
+extension SelectionUITests {
+  @MainActor @Test func inactiveHoverTargets() {
+    let state = SelectionUIState(actions: fixtures, available: CGSize(width: 480, height: 350))
+    let host = NSHostingView(rootView: SelectionUIBar(state: state) { _ in Issue.record("Unexpected action") })
+    let window = SelectionUIPanel(contentRect: CGRect(origin: .zero, size: state.size),
+                                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    window.contentView = host
+    window.displayIfNeeded()
+    host.layoutSubtreeIfNeeded()
+    func targets(_ view: NSView) -> [NSView] {
+      if view is SelectionTrackingView { return [view] }
+      return view.subviews.flatMap(targets)
+    }
+    let views = targets(host)
+    #expect(views.count == fixtures.count)
+    for view in views {
+      #expect(view.bounds.width == 32 && view.bounds.height == 30)
+      #expect(view.hitTest(CGPoint(x: view.frame.midX, y: view.frame.midY)) == nil)
+      #expect(view.trackingAreas.contains { $0.options.contains([.activeAlways, .mouseEnteredAndExited]) })
+    }
+    #expect(!window.isVisible)
+  }
+
+  @Test func actionHintsFollowKeyboardTarget() {
+    let link = SelectionUIButton(id: "link.demo", title: "发送到 词典 · example.org", symbol: "link")
+    var state = SelectionUIState(actions: [link] + fixtures, result: .value("test", canReplace: true),
+                                 available: CGSize(width: 480, height: 350))
+    #expect(SelectionHint(.expand, state: state).help == "↩ 执行")
+    #expect(SelectionHint(.expand, state: state).spokenHelp == "按回车键执行")
+    #expect(SelectionHint(.copy, state: state).help == "←→ 选择后按 ↩")
+    #expect(SelectionHint(.replace, state: state).title == "替换选中文字")
+    #expect(SelectionHint(.action(link.id), state: state).title == link.title)
+    #expect(SelectionHint(.more, state: state).title == "更多操作")
+    state.menu = true
+    #expect(SelectionHint(.more, state: state).title == "收起更多操作")
+    #expect(SelectionHint(.more, state: state).help == "点击执行")
+    #expect(SelectionHint(.copy, state: state).help == "点击执行")
+    #expect(SelectionHint(state.overflow[0], state: state).help == "↩ 执行")
+    #expect(SelectionHint(state.overflow[1], state: state).help == "↑↓ 选择后按 ↩")
+    state.menu = false
+    state.expanded = true
+    #expect(SelectionHint(.expand, state: state).title == "收起结果")
+    state.result = .loading
+    #expect(SelectionHint(.action(link.id), state: state, enabled: false).help == "正在处理，请稍候")
+  }
+
+  @MainActor @Test func passiveHintPanel() throws {
+    let state = SelectionUIState(actions: fixtures, available: CGSize(width: 480, height: 350))
+    for name in [NSAppearance.Name.aqua, .darkAqua] {
+      let appearance = try #require(NSAppearance(named: name))
+      let panel = SelectionTrackingView.makePanel(SelectionHint(state.row[1], state: state), appearance: appearance)
+      #expect(panel.ignoresMouseEvents && !panel.canBecomeKey && !panel.canBecomeMain)
+      #expect(panel.styleMask.contains(.nonactivatingPanel) && !panel.isVisible)
+      #expect(panel.contentView?.effectiveAppearance.name == name)
+      #expect(panel.frame.width > 80 && panel.frame.width <= 360 && panel.frame.height > 16)
+      if let path = ProcessInfo.processInfo.environment["FLIT_SELECTION_PREVIEWS"] {
+        let directory = URL(fileURLWithPath: path)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let view = try #require(panel.contentView)
+        view.layoutSubtreeIfNeeded()
+        let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let data = try #require(bitmap.representation(using: .png, properties: [:]))
+        try data.write(to: directory.appendingPathComponent(name == .aqua ? "hint-light.png" : "hint-dark.png"))
+      }
+    }
+  }
+}
