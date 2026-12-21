@@ -92,6 +92,61 @@ struct SelectionIntegrationTests {
     #expect(host.route("selection.key." + String(kVK_Return)))
     try await waitFor { !host.visible }
     #expect(board.changeCount > beforeTranslation && board.string(forType: .string) == sentence)
+    // One known English word, as a double-click selects it, leads with the same
+    // cell. Return still copies the original, and the request translates from
+    // English rather than from whatever language the recognizer would guess.
+    await source.set(text: "performance")
+    let beforeWord = board.changeCount
+    _ = host.route(shortcut)
+    try await waitFor { host.visible }
+    let word = try #require(host.toolbar.state)
+    #expect(word.result == .hint("英语 → 简体中文", .action("translate")))
+    #expect(names(word.row) == ["original", "translate", "more"] && word.index == 0)
+    #expect(host.route("selection.key." + String(kVK_Return)))
+    try await waitFor { !host.visible }
+    #expect(board.changeCount == beforeWord + 1 && board.string(forType: .string) == "performance")
+    // Without language packs the panel's translation host answers at once and
+    // clears the request, so catch it as the answer arrives rather than by polling.
+    var requested: SelectionServicesTranslation?
+    let receive = host.toolbar.receive
+    host.toolbar.receive = { id, result in
+      requested = host.toolbar.request
+      receive(id, result)
+    }
+    _ = host.route(shortcut)
+    try await waitFor { host.visible }
+    #expect(host.route("selection.key." + String(kVK_RightArrow)))
+    #expect(host.route("selection.key." + String(kVK_Return)))
+    try await waitFor { requested != nil || host.toolbar.request != nil }
+    let translation = try #require(requested ?? host.toolbar.request)
+    #expect(translation.source == Locale.Language(identifier: "en"))
+    #expect(translation.target == Locale.Language(identifier: "zh-Hans"))
+    #expect(board.changeCount == beforeWord + 1)
+    host.cancel()
+    host.toolbar.receive = receive
+    // English is not foreign to an English target, and a hidden translation cell
+    // is not offered; the word then keeps the generic row.
+    host.preferences.targetLanguage = "en"
+    _ = host.route(shortcut)
+    try await waitFor { host.visible }
+    let native = try #require(host.toolbar.state)
+    #expect(native.result == .idle && names(native.row) == ["original", "more"])
+    host.preferences.targetLanguage = "zh-Hans"
+    host.preferences.hidden = ["translate"]
+    _ = host.route(shortcut)
+    try await waitFor { host.visible }
+    let unoffered = try #require(host.toolbar.state)
+    #expect(unoffered.result == .idle && names(unoffered.row) == ["original", "more"])
+    #expect(!unoffered.controls.contains { $0.actionID == "translate" })
+    host.preferences.hidden = []
+    // A word the system list does not know gets no language and no cell.
+    await source.set(text: "perfomance")
+    _ = host.route(shortcut)
+    try await waitFor { host.visible }
+    let unknown = try #require(host.toolbar.state)
+    #expect(unknown.result == .idle && names(unknown.row) == ["original", "more"])
+    #expect(unknown.overflow.contains { $0.id == "translate" })
+    #expect(host.route(escape))
     // Conversions that would return the same text are not offered at all.
     await source.set(text: "HELLO WORLD")
     _ = host.route(shortcut)

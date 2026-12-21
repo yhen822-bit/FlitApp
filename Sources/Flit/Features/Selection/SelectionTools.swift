@@ -94,7 +94,8 @@ enum SelectionTools {
     /// shown while that action is offered, so hiding the action hides the result.
     let resultAction: Action?
     let swatch: Color?
-    /// Dominant language of prose, when one was determined.
+    /// Dominant language of prose, or the language of one known English word,
+    /// when one was determined.
     let language: String?
     /// Text actions that succeed on this input and produce something different.
     let applicable: Set<Action>
@@ -250,12 +251,12 @@ enum SelectionTools {
       && value.utf8.allSatisfy { $0 < 128 }
     // Multi-line text gets practical cleanups; case and naming conversions stay in More.
     let lines = value.contains("\n") ? [Action.mergeLines, .cleanWhitespace].filter { findings.applicable.contains($0) } : []
-    return result(english ? .english : .text, lines, nil, nil, proseLanguage(value))
+    return result(english ? .english : .text, lines, nil, nil, proseLanguage(value) ?? wordLanguage(value))
   }
 
-  /// Language is reported only for text that reads as prose. Short or code-like
-  /// fragments make the recognizer guess, and a wrong guess would lead with a
-  /// translation nobody asked for.
+  /// Language is reported only for text that reads as prose, or for one word the
+  /// system's word list knows. Short or code-like fragments make the recognizer
+  /// guess, and a wrong guess would lead with a translation nobody asked for.
   private static func proseLanguage(_ value: String) -> String? {
     let code: Set<Character> = ["{", "}", "[", "]", "(", ")", "=", ";", "<", ">", "_", "\\", "|", "@", "#", "$", "*", "~", "`"]
     let letters = value.unicodeScalars.filter { $0.properties.isAlphabetic }.count
@@ -263,6 +264,18 @@ enum SelectionTools {
     let words = value.split { $0.isWhitespace || $0.isNewline }.filter { $0.contains(where: \.isLetter) }.count
     guard words >= 2 || value.unicodeScalars.contains(where: { $0.value > 0x2E7F }) else { return nil }
     return NLLanguageRecognizer.dominantLanguage(for: value)?.rawValue
+  }
+
+  /// One English word, as a double-click selects it. The word list decides;
+  /// asked about a single word, the recognizer guesses between languages. Short
+  /// words belong to several languages, and capital letters inside the word mark
+  /// an abbreviation or an identifier rather than a word from a sentence.
+  private static func wordLanguage(_ value: String) -> String? {
+    guard value.count >= 5, value.allSatisfy({ $0.isASCII && $0.isLetter }),
+      !value.dropFirst().contains(where: \.isUppercase),
+      SelectionWordList.english.contains(value.lowercased())
+    else { return nil }
+    return "en"
   }
 
   /// Decoded text is offered when it reads as ordinary letters: printable ASCII

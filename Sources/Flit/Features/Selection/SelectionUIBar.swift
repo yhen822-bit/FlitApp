@@ -54,7 +54,7 @@ struct SelectionUIBar: View {
     .background {
       if let request { SelectionServicesTranslationHost(request: request, receive: receive) }
     }
-    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).flitGlass(radius: 12)
+    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous)).flitGlass(radius: 12, anchored: true)
   }
 
   private var isError: Bool {

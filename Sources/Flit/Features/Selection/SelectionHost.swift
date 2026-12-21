@@ -31,6 +31,8 @@ struct ManualCopySession {
   private var expiry: Task<Void, Never>?
   private var original: SelectionSnapshot?
   private var input = ""
+  /// The language shown with the translation cell; the request translates from it.
+  private var language: String?
   private var manualCopy: ManualCopySession?
   private var offered = Set<String>()
   private var version = UUID()
@@ -233,6 +235,7 @@ struct ManualCopySession {
     }
     original = nil
     input = ""
+    language = nil
     offered = []
     if visible {
       toolbar.dismiss()
@@ -272,12 +275,14 @@ struct ManualCopySession {
       return
     }
     input = text
+    language = nil
     let token = version
     work = Task { [weak self] in
       guard let info = try? await SelectionTools.analyze(text), !Task.isCancelled,
         let self, self.version == token
       else { return }
       let offered = self.session(info, readOnly: readOnly)
+      self.language = info.language
       // A customized order ranks the contextual actions; otherwise relevance does.
       var recommended = info.recommendations.map(\.id).filter { id in offered.contains { $0.id == id } }
       if !self.preferences.order.isEmpty {
@@ -447,11 +452,14 @@ struct ManualCopySession {
     }
     toolbar.update(.loading, session: session)
     if id == "translate" {
-      guard let language = NLLanguageRecognizer.dominantLanguage(for: input) else {
+      // A known English word is translated as English: the recognizer would
+      // take words such as "cache" or "thread" for another language.
+      guard let language = language ?? NLLanguageRecognizer.dominantLanguage(for: input)?.rawValue
+      else {
         throw SelectionServicesError.unsupported
       }
       toolbar.request = SelectionServicesTranslation(
-        text: input, source: .init(identifier: language.rawValue),
+        text: input, source: .init(identifier: language),
         target: .init(identifier: preferences.targetLanguage))
       return
     }

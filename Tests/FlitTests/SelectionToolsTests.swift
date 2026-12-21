@@ -116,6 +116,49 @@ struct SelectionToolsTests {
     #expect(japanese.language == "ja")
   }
 
+  @Test func singleEnglishWordsLeadWithTheirOwnLanguage() async throws {
+    // One word from the system's word list is English by definition. Asked about
+    // a single word, the recognizer calls "cache" French and "thread" Indonesian.
+    for word in ["performance", "Performance", "translation", "cache", "queue", "thread", "socket", "hello"] {
+      let analysis = try await Tools.analyze(word)
+      #expect(analysis.language == "en", "language for \(word)")
+      #expect(analysis.inlineResult == nil && analysis.recommendations.isEmpty, "result for \(word)")
+    }
+    // No guess: short, misspelled, foreign, abbreviated or identifier-like tokens,
+    // names and anything with digits or punctuation stay without a language.
+    for word in [
+      "test", "Item", "User", "OK", "perfomance", "verwandtschaft", "beaucoup", "consiglio",
+      "PERFORMANCE", "helloWorld", "useState", "ffaa00", "cafebabe", "don't", "well-known",
+      "Monday", "Casey", "café", "你好", "performance.now", "0xABCDEF",
+    ] {
+      let analysis = try await Tools.analyze(word)
+      #expect(analysis.language == nil, "language for \(word)")
+    }
+  }
+
+  @Test func wordListReadsOnlyLowercaseHeadwords() throws {
+    let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let path = root.appending(path: "words").path
+    #expect(!SelectionWordList(path: path + ".missing").contains("apple"))
+    // Neighbors may be listed out of order, as the system list has "plies" before "pliers".
+    try Data("Apple\nCasey\napple\n\nbanana\nplier\nplies\npliers\napple-1\n".utf8).write(
+      to: URL(fileURLWithPath: path))
+    let list = SelectionWordList(path: path)
+    #expect(list.contains("apple") && list.contains("banana") && list.contains("pliers"))
+    for word in ["Apple", "Casey", "", "apple-1", "apples", "appl", "pear"] {
+      #expect(!list.contains(word), "\(word)")
+    }
+    // The system list decides for real words; names are only capitalized entries.
+    for word in ["performance", "cache", "translation", "asynchronous", "pliers"] {
+      #expect(SelectionWordList.english.contains(word), "\(word)")
+    }
+    for word in ["monday", "casey", "perfomance", "helloworld"] {
+      #expect(!SelectionWordList.english.contains(word), "\(word)")
+    }
+  }
+
   @Test func bareNumbersAreTimestampsOnlyInsideAWindow() {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     #expect(Tools.recent("1700000000", now: now) != nil)

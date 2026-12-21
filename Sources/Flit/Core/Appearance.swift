@@ -28,13 +28,20 @@ enum PanelMetrics {
 }
 
 extension View {
-  func flitGlass(radius: CGFloat) -> some View {
-    modifier(FloatingSurface(radius: radius))
+  /// Floating glass. A bar that floats over other applications' windows passes
+  /// `anchored`: its content keeps the appearance's colors, while plain glass
+  /// takes its brightness from the window behind, so light icons would sit on a
+  /// lightened bar over a bright window in dark mode (and the reverse in light mode).
+  func flitGlass(radius: CGFloat, anchored: Bool = false) -> some View {
+    modifier(FloatingSurface(radius: radius, anchored: anchored))
   }
 }
 
 private struct FloatingSurface: ViewModifier {
   let radius: CGFloat
+  let anchored: Bool
+  /// Share of the appearance's window color laid over anchored glass.
+  private static let anchorOpacity = 0.85
   @Environment(\.accessibilityReduceTransparency) private var opaque
   @Environment(\.colorSchemeContrast) private var contrast
 
@@ -44,7 +51,11 @@ private struct FloatingSurface: ViewModifier {
       content.background(Color(nsColor: .controlBackgroundColor), in: shape)
         .overlay(shape.strokeBorder(.primary.opacity(contrast == .increased ? 0.7 : 0.16)))
     } else if #available(macOS 26, *) {
-      content.background { Color.clear.glassEffect(.regular, in: shape).allowsHitTesting(false) }
+      // Glass follows the brightness of the window behind. The overlay keeps an
+      // anchored bar dark in dark mode and light in light mode, whatever is behind.
+      content.background(
+        anchored ? Color(nsColor: .windowBackgroundColor).opacity(Self.anchorOpacity) : Color.clear, in: shape
+      ).background { Color.clear.glassEffect(.regular, in: shape).allowsHitTesting(false) }
     } else {
       content.background(.regularMaterial, in: shape)
         .overlay(shape.strokeBorder(.primary.opacity(0.09)))
