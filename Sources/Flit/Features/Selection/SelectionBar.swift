@@ -116,6 +116,11 @@ final class SelectionBarController: NSObject {
   /// get one reading when a gesture begins, to compare with.
   private var placedHosts: Set<pid_t> = []
   private var baseline: (pid: pid_t, reading: Task<SelectionReading, Never>)?
+  /// The source reported a change of its selection since the first press of the
+  /// gesture in progress, and the observer that reports it.
+  private var changed = false
+  private var pressWatch: Task<Void, Never>?
+  private var pressWatchID: UInt?
   /// The current gesture already asked its host to publish its tree.
   private var requested = false
   private var anchor = CGRect.zero
@@ -269,6 +274,7 @@ final class SelectionBarController: NSObject {
     _ pid: pid_t, release: SelectionGesture.Release, point: CGPoint,
     source: any SelectionReadingSource, limit: Int, token: UUID, keys: UInt32
   ) async {
+    defer { endPressWatch() }
     let start = ContinuousClock.now
     for offset in Self.gestureOffsets {
       if offset > 0 {
@@ -292,9 +298,13 @@ final class SelectionBarController: NSObject {
         // The selection is still committing, or the range moved between two reads.
         continue
       case .pending:
-        // A cold host is asked now and read again for a bounded moment, so that
-        // the gesture needs no repeat. Only a selection with geometry around the
-        // gesture appears, and only while nothing else happened.
+        // A host that answered the same way at the first press is cold: it was
+        // asked during the gesture and is read again for a bounded moment, so
+        // that the gesture needs no repeat. Only a selection with geometry
+        // around the gesture appears, and only while nothing else happened.
+        // A host that answered before is busy for a moment; the next reading
+        // is tried as before.
+        guard case .some(.pending) = await baseline?.reading.value.state else { continue }
         let reach = release == .drag ? Self.reach : Self.clickReach
         guard await source.warm(pid: pid),
           let settled = await source.settle(
@@ -316,7 +326,10 @@ final class SelectionBarController: NSObject {
 
   /// A drag ends inside its selection and a click inside the word it selected. A
   /// control that gives no geometry must show a selection other than the one it
-  /// had when the gesture began. Nil keeps waiting for the selection to commit.
+  /// had when the gesture began, or one that the source reported as changed
+  /// since the first press: the reading taken at the press may come back after
+  /// the gesture has made its selection, and then says nothing about before.
+  /// Nil keeps waiting for the selection to commit.
   private func placement(
     _ reading: SelectionReading, pid: pid_t, release: SelectionGesture.Release, point: CGPoint
   ) async -> SelectionReading? {
@@ -325,6 +338,11 @@ final class SelectionBarController: NSObject {
       guard flip(bounds).insetBy(dx: -reach, dy: -reach).contains(point) else { return nil }
       placedHosts.insert(pid)
       return reading
+    }
+    guard !changed else {
+      var placed = reading
+      placed.anchor = flip(CGRect(origin: point, size: CGSize(width: 1, height: 1)))
+      return placed
     }
     guard let baseline, baseline.pid == pid else { return nil }
     let before = await baseline.reading.value
@@ -450,6 +468,7 @@ final class SelectionBarController: NSObject {
     watchTask?.cancel()
     watchTask = nil
     unwatch()
+    endPressWatch()
     monitors.forEach { NSEvent.removeMonitor($0) }
     monitors = []
     if let monitor = escapeMonitor {
@@ -469,6 +488,38 @@ final class SelectionBarController: NSObject {
   private func unwatch() {
     guard let id = watchID else { return }
     watchID = nil
+    Task { [weak self] in await self?.reader()?.unwatch(id) }
+  }
+
+  // From the first press of a gesture, the source's own report of a change of
+  // its selection. A drag or a second click changes it, a drag over nothing
+  // leaves it empty; either way the reading after the release decides.
+  private func watchPress(_ pid: pid_t) {
+    changed = false
+    endPressWatch()
+    pressWatch = Task { [weak self] in
+      guard let self, let source = await self.reader() else { return }
+      // A busy host may not answer at once; the gesture is still under way.
+      var id: UInt?
+      for attempt in 0..<3 where id == nil {
+        if attempt > 0 {
+          do { try await Task.sleep(for: .milliseconds(30)) } catch { return }
+        }
+        id = await source.press(pid: pid) { [weak self] in
+          Task { @MainActor [weak self] in self?.changed = true }
+        }
+      }
+      guard let id else { return }
+      guard !Task.isCancelled else { await source.unwatch(id); return }
+      self.pressWatchID = id
+    }
+  }
+
+  private func endPressWatch() {
+    pressWatch?.cancel()
+    pressWatch = nil
+    guard let id = pressWatchID else { return }
+    pressWatchID = nil
     Task { [weak self] in await self?.reader()?.unwatch(id) }
   }
 
@@ -538,6 +589,7 @@ final class SelectionBarController: NSObject {
         baseline = (target.pid, Task { [weak self] in
           await self?.reader()?.read(pid: target.pid, limit: limit) ?? SelectionReading(.gone)
         })
+        watchPress(target.pid)
       }
       if event.clickCount == 2 { askColdHost() }
     case .leftMouseDragged:
@@ -567,7 +619,7 @@ final class SelectionBarController: NSObject {
     requested = true
     Task { [weak self] in
       guard let self, case .pending = await self.baseline?.reading.value.state else { return }
-      await self.reader()?.warm(pid: target.pid)
+      _ = await self.reader()?.warm(pid: target.pid)
     }
   }
 

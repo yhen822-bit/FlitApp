@@ -75,6 +75,11 @@ struct SelectionReading: Equatable, Sendable {
   func forget(pid: pid_t)
   /// Calls `change` whenever the application changes its focus, window or selection.
   func watch(pid: pid_t, change: @escaping @Sendable () -> Void) -> UInt?
+  /// Calls `change` whenever the focused control changes its selection, from now
+  /// on and without reading it: for a gesture that has just begun. A reading
+  /// taken at the same moment may come back after the gesture changed the
+  /// selection; the notification cannot.
+  func press(pid: pid_t, change: @escaping @Sendable () -> Void) -> UInt?
   func unwatch(_ id: UInt)
 }
 
@@ -195,9 +200,13 @@ struct SelectionReading: Equatable, Sendable {
     guard trusted() else { return SelectionReading(.noPermission) }
     guard !secureInput(), !Task.isCancelled else { return SelectionReading(.refused) }
     guard let app = application(pid) else { return SelectionReading(.gone) }
-    guard let window = element(copy(app, kAXFocusedWindowAttribute).1, pid) else {
-      return SelectionReading(.unsupported)
+    let (windowStatus, windowValue) = copy(app, kAXFocusedWindowAttribute)
+    // A host that is busy may not answer within the timeout. That passes, and
+    // the next reading is tried like one of a host that has not published yet.
+    if windowStatus == .cannotComplete || windowStatus == .failure {
+      return SelectionReading(.pending)
     }
+    guard let window = element(windowValue, pid) else { return SelectionReading(.unsupported) }
     let (status, raw) = copy(app, kAXFocusedUIElementAttribute)
     guard status == .success else {
       // A Chromium host answers without a value until accessibility is on.
@@ -385,19 +394,43 @@ struct SelectionReading: Equatable, Sendable {
   }
 
   func watch(pid: pid_t, change: @escaping @Sendable () -> Void) -> UInt? {
-    guard let app = application(pid), let last = last[pid], !Task.isCancelled else { return nil }
+    guard let app = application(pid), let last = last[pid] else { return nil }
+    return observe(
+      pid, app: app, control: last.control, names: [
+        kAXFocusedWindowChangedNotification, kAXFocusedUIElementChangedNotification,
+        kAXSelectedTextChangedNotification, kAXUIElementDestroyedNotification,
+      ], change: change)
+  }
+
+  /// Focus notifications are left out on purpose: a focus change says nothing
+  /// about the selection, which may be an old one.
+  func press(pid: pid_t, change: @escaping @Sendable () -> Void) -> UInt? {
+    guard let app = application(pid),
+      let control = element(copy(app, kAXFocusedUIElementAttribute).1, pid)
+    else { return nil }
+    return observe(pid, app: app, control: control, names: [kAXSelectedTextChangedNotification], change: change)
+  }
+
+  // One observer for an application and its focused control. The application
+  // receives its own notifications, the control the rest.
+  private func observe(
+    _ pid: pid_t, app: AXUIElement, control: AXUIElement, names: [String], change: @escaping @Sendable () -> Void
+  ) -> UInt? {
+    guard !Task.isCancelled else { return nil }
     var created: AXObserver?
-    guard AXObserverCreate(pid, selectionChanged, &created) == .success, let created, !Task.isCancelled
+    guard AXObserverCreate(pid, selectionChanged, &created) == .success, let created,
+      !Task.isCancelled
     else { return nil }
     Self.next += 1
     let id = Self.next
     // Accessibility keeps the number as opaque context and never dereferences it.
     let context = UnsafeMutableRawPointer(bitPattern: id)
     var count = 0
-    for name in [kAXFocusedWindowChangedNotification, kAXFocusedUIElementChangedNotification]
-    where AXObserverAddNotification(created, app, name as CFString, context) == .success { count += 1 }
-    for name in [kAXSelectedTextChangedNotification, kAXUIElementDestroyedNotification]
-    where AXObserverAddNotification(created, last.control, name as CFString, context) == .success { count += 1 }
+    for name in names {
+      let target = name == kAXFocusedWindowChangedNotification || name == kAXFocusedUIElementChangedNotification
+        ? app : control
+      if AXObserverAddNotification(created, target, name as CFString, context) == .success { count += 1 }
+    }
     guard count > 0, !Task.isCancelled else { return nil }
     Self.callbacks[id] = change
     watches[id] = created

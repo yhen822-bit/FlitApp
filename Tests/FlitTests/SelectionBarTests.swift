@@ -11,7 +11,9 @@ private struct Fixture: Error {}
   private var script: [SelectionReading] = []
   private var reads = 0
   private var warmed: [pid_t] = []
-  private var listener: (@Sendable () -> Void)?
+  private var listeners: [UInt: @Sendable () -> Void] = [:]
+  private var presses: [pid_t] = []
+  private var nextWatch: UInt = 0
 
   func read(pid: pid_t, limit: Int) -> SelectionReading {
     reads += 1
@@ -26,11 +28,17 @@ private struct Fixture: Error {}
   func forget(pid: pid_t) {}
 
   func watch(pid: pid_t, change: @escaping @Sendable () -> Void) -> UInt? {
-    listener = change
-    return 7
+    nextWatch += 1
+    listeners[nextWatch] = change
+    return nextWatch
   }
 
-  func unwatch(_ id: UInt) {}
+  func press(pid: pid_t, change: @escaping @Sendable () -> Void) -> UInt? {
+    presses.append(pid)
+    return watch(pid: pid, change: change)
+  }
+
+  func unwatch(_ id: UInt) { listeners[id] = nil }
 
   // What the wait after a request ends with; the real reader asks `valid` before
   // every reading and returns nil as soon as it is refused.
@@ -56,8 +64,9 @@ private struct Fixture: Error {}
   func push(_ readings: [SelectionReading]) { script.append(contentsOf: readings) }
   var count: Int { get async { reads } }
   var warmCount: [pid_t] { get async { warmed } }
-  // The source application changed its focus or selection.
-  func change() { listener?() }
+  var pressCount: [pid_t] { get async { presses } }
+  // The source application changed its focus or selection: every watch hears it.
+  func change() { for listener in listeners.values { listener() } }
 }
 
 private let editor = (pid: pid_t(4242), "com.apple.TextEdit")
@@ -108,6 +117,19 @@ private let editor = (pid: pid_t(4242), "com.apple.TextEdit")
   return try #require(NSEvent.mouseEvent(
     with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
     eventNumber: 1, clickCount: clicks, pressure: 1))
+}
+
+// A gesture of another application as the monitor delivers it: the first press
+// that reads the baseline, then a drag or a second click.
+@MainActor private func gesture(_ release: SelectionGesture.Release, at point: CGPoint, on controller: SelectionBarController) throws {
+  if release == .drag {
+    try drag(from: point, to: CGPoint(x: point.x + 40, y: point.y), on: controller)
+  } else {
+    controller.handle(try mouse(.leftMouseDown, point))
+    controller.handle(try mouse(.leftMouseUp, point))
+    controller.handle(try mouse(.leftMouseDown, point, clicks: 2))
+    controller.handle(try mouse(.leftMouseUp, point, clicks: 2))
+  }
 }
 
 // A drag of another application from one point to another, ending in a release.
@@ -428,6 +450,38 @@ func selectionGestureWithoutGeometryNeedsAChangedSelection(_ release: SelectionG
   controller.dismiss()
 }
 
+// The reading taken at the first press may come back after the gesture has made
+// its selection and then reads as the selection from before. What the source
+// reports during the gesture is the proof then; without it nothing is shown.
+@Test(arguments: [SelectionGesture.Release.drag, .double]) @MainActor
+func selectionGestureWithoutGeometryAcceptsAReportedChange(_ release: SelectionGesture.Release) async throws {
+  let point = CGPoint(x: 500, y: 400)
+  let area = CGRect(x: 0, y: 0, width: 1900, height: 900)
+  let same = SelectionReading(.selection("page text"), anchor: area, location: 4, length: 9)
+  for reported in [true, false] {
+    let source = ScriptedReader()
+    await source.push(Array(repeating: same, count: 12))
+    let controller = bar(source)
+    controller.handle(try mouse(.leftMouseDown, point))
+    while await source.pressCount.isEmpty { await Task.yield() }
+    if reported { await source.change() }
+    if release == .drag {
+      // The drag continues from the press above.
+      controller.handle(try mouse(.leftMouseDragged, CGPoint(x: point.x + 5, y: point.y)))
+      controller.handle(try mouse(.leftMouseDragged, CGPoint(x: point.x + 40, y: point.y)))
+      controller.handle(try mouse(.leftMouseUp, CGPoint(x: point.x + 40, y: point.y)))
+    } else {
+      controller.handle(try mouse(.leftMouseUp, point))
+      controller.handle(try mouse(.leftMouseDown, point, clicks: 2))
+      controller.handle(try mouse(.leftMouseUp, point, clicks: 2))
+    }
+    await settled(controller)
+    #expect(controller.text == (reported ? "page text" : nil))
+    #expect(await source.pressCount == [editor.0])
+    controller.dismiss()
+  }
+}
+
 // Without a reading from the first press, a selection without geometry is not
 // shown: it could be the one that was already there.
 @Test @MainActor func selectionWithoutGeometryAndWithoutBaselineStaysHidden() async throws {
@@ -468,18 +522,19 @@ func selectionColdGestureSettlesWithoutARepeat(_ release: SelectionGesture.Relea
   let point = CGPoint(x: 500, y: 400)
   let control = CGRect(x: 0, y: 0, width: 1900, height: 900)
   // Accessibility coordinates: the release point is 680 from the top.
-  await source.push([SelectionReading(.pending, anchor: control)])
+  await source.push([SelectionReading(.pending, anchor: control), SelectionReading(.pending, anchor: control)])
   await source.pushSettle(
     SelectionReading(.selection("FlitProbe alpha"), bounds: CGRect(x: 450, y: 665, width: 110, height: 20), anchor: control))
   let controller = bar(source)
-  controller.wake(.gesture(release, point))
+  try gesture(release, at: point, on: controller)
   await settled(controller)
   #expect(controller.content == .bar(SelectionBarModel.make(text: "FlitProbe alpha")))
   #expect(controller.text == "FlitProbe alpha")
   // Above the selection, centered on it: the selection's top edge is 415 from below.
   #expect(abs(controller.panel.frame.midX - 505) <= 40 && abs(controller.panel.frame.minY - 423) < 1)
   let warmed = await source.warmCount, settles = await source.settleCount
-  #expect(warmed == [editor.0] && settles == 1)
+  // Asked once while the gesture went on and once at its release.
+  #expect(warmed == [editor.0, editor.0] && settles == 1)
   controller.dismiss()
 }
 
@@ -529,10 +584,10 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
   ]
   for reading in cases {
     let source = ScriptedReader()
-    await source.push([SelectionReading(.pending, anchor: control)])
+    await source.push([SelectionReading(.pending, anchor: control), SelectionReading(.pending, anchor: control)])
     await source.pushSettle(reading)
     let controller = bar(source)
-    controller.wake(.gesture(.drag, point))
+    try gesture(.drag, at: point, on: controller)
     await settled(controller)
     #expect(controller.content == nil)
     controller.dismiss()
@@ -548,10 +603,10 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
     .selection("FlitProbe alpha"), bounds: CGRect(x: 450, y: 665, width: 110, height: 20), anchor: control)
   for cancel in 0..<4 {
     let source = ScriptedReader()
-    await source.push([SelectionReading(.pending, anchor: control)])
+    await source.push([SelectionReading(.pending, anchor: control), SelectionReading(.pending, anchor: control)])
     await source.pushSettle(proof)
     let controller = bar(source)
-    controller.wake(.gesture(.drag, point))
+    try gesture(.drag, at: point, on: controller)
     // The scripted wait asks twice; the input lands once it has begun. Late
     // input ends the bar the same way.
     Task { @MainActor in
@@ -600,13 +655,46 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
   controller.dismiss()
 
   let cold = ScriptedReader()
-  await cold.push([SelectionReading(.pending)])
+  await cold.push([SelectionReading(.pending), SelectionReading(.pending)])
   let second = bar(cold)
-  second.wake(.gesture(.double, point))
+  try gesture(.double, at: point, on: second)
   await settled(second)
   let warmed = await cold.warmCount
-  #expect(second.content == nil && warmed == [editor.0])
+  #expect(second.content == nil && warmed == [editor.0, editor.0])
   second.dismiss()
+}
+
+// A host that answered at the first press and then fails to answer in time is
+// not cold: nothing is asked for it, and the reading goes on.
+@Test(arguments: [SelectionGesture.Release.drag, .double]) @MainActor
+func selectionGestureReadsOnWhenAWarmHostHesitates(_ release: SelectionGesture.Release) async throws {
+  let point = CGPoint(x: 400, y: 870)
+  let control = CGRect(x: 380, y: 200, width: 120, height: 20)
+  let source = ScriptedReader()
+  await source.push([
+    SelectionReading(.empty, anchor: control),
+    SelectionReading(.pending, anchor: control),
+    SelectionReading(.selection("settled"), bounds: CGRect(x: 390, y: 202, width: 60, height: 16), anchor: control),
+  ])
+  let controller = bar(source)
+  // The reading of the first press is in before the gesture goes on, so that
+  // the readings that follow are the gesture's own.
+  controller.handle(try mouse(.leftMouseDown, point))
+  while await source.count == 0 { await Task.yield() }
+  if release == .drag {
+    controller.handle(try mouse(.leftMouseDragged, CGPoint(x: point.x + 5, y: point.y)))
+    controller.handle(try mouse(.leftMouseDragged, CGPoint(x: point.x + 40, y: point.y)))
+    controller.handle(try mouse(.leftMouseUp, CGPoint(x: point.x + 40, y: point.y)))
+  } else {
+    controller.handle(try mouse(.leftMouseUp, point))
+    controller.handle(try mouse(.leftMouseDown, point, clicks: 2))
+    controller.handle(try mouse(.leftMouseUp, point, clicks: 2))
+  }
+  await settled(controller)
+  #expect(controller.text == "settled")
+  let warmed = await source.warmCount, settles = await source.settleCount
+  #expect(warmed.isEmpty && settles == 0)
+  controller.dismiss()
 }
 
 // Nothing reaches the pasteboard until a cell is tapped; then exactly one text does.
