@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import os
 import Testing
 
 @testable import Flit
@@ -10,15 +11,21 @@ private struct Fixture: Error {}
 @AXWorker final class ScriptedReader: SelectionReadingSource {
   private var script: [SelectionReading] = []
   private var reads = 0
+  // A first reading that takes its time, as a busy host's does.
+  private var slow = false
   private var warmed: [pid_t] = []
-  private var listeners: [UInt: @Sendable () -> Void] = [:]
-  private var presses: [pid_t] = []
+  // Reachable from the test while a reading keeps this actor busy.
+  private let watches = OSAllocatedUnfairLock<(listeners: [UInt: @Sendable () -> Void], presses: [pid_t])>(
+    initialState: ([:], []))
   private var nextWatch: UInt = 0
 
   func read(pid: pid_t, limit: Int) -> SelectionReading {
     reads += 1
+    if slow { slow = false; Thread.sleep(forTimeInterval: 0.08) }
     return script.isEmpty ? SelectionReading(.empty) : script.removeFirst()
   }
+
+  func hesitate() { slow = true }
 
   func warm(pid: pid_t) -> Bool {
     warmed.append(pid)
@@ -29,16 +36,19 @@ private struct Fixture: Error {}
 
   func watch(pid: pid_t, change: @escaping @Sendable () -> Void) -> UInt? {
     nextWatch += 1
-    listeners[nextWatch] = change
-    return nextWatch
+    let id = nextWatch
+    watches.withLock { $0.listeners[id] = change }
+    return id
   }
 
   func press(pid: pid_t, change: @escaping @Sendable () -> Void) -> UInt? {
-    presses.append(pid)
-    return watch(pid: pid, change: change)
+    nextWatch += 1
+    let id = nextWatch
+    watches.withLock { $0.presses.append(pid); $0.listeners[id] = change }
+    return id
   }
 
-  func unwatch(_ id: UInt) { listeners[id] = nil }
+  func unwatch(_ id: UInt) { watches.withLock { $0.listeners[id] = nil } }
 
   // What the wait after a request ends with; the real reader asks `valid` before
   // every reading and returns nil as soon as it is refused.
@@ -64,9 +74,11 @@ private struct Fixture: Error {}
   func push(_ readings: [SelectionReading]) { script.append(contentsOf: readings) }
   var count: Int { get async { reads } }
   var warmCount: [pid_t] { get async { warmed } }
-  var pressCount: [pid_t] { get async { presses } }
+  nonisolated var pressCount: [pid_t] { watches.withLock { $0.presses } }
+  /// Whether a press observer is in place yet.
+  nonisolated var observed: Bool { watches.withLock { !$0.presses.isEmpty } }
   // The source application changed its focus or selection: every watch hears it.
-  func change() { for listener in listeners.values { listener() } }
+  nonisolated func change() { for listener in watches.withLock({ $0.listeners.values }) { listener() } }
 }
 
 private let editor = (pid: pid_t(4242), "com.apple.TextEdit")
@@ -145,6 +157,11 @@ private let editor = (pid: pid_t(4242), "com.apple.TextEdit")
 @MainActor private func settled(_ controller: SelectionBarController) async {
   await controller.work?.value
   for _ in 0..<20 { await Task.yield() }
+}
+
+/// Waits until the press observer of the latest press is in place.
+@MainActor private func observed(_ source: ScriptedReader, after count: Int) async {
+  while source.pressCount.count <= count { await Task.yield() }
 }
 
 // Gives a change that arrives on its own task a bounded time to land.
@@ -462,9 +479,10 @@ func selectionGestureWithoutGeometryAcceptsAReportedChange(_ release: SelectionG
     let source = ScriptedReader()
     await source.push(Array(repeating: same, count: 12))
     let controller = bar(source)
+    let presses = source.pressCount.count
     controller.handle(try mouse(.leftMouseDown, point))
-    while await source.pressCount.isEmpty { await Task.yield() }
-    if reported { await source.change() }
+    await observed(source, after: presses)
+    if reported { source.change() }
     if release == .drag {
       // The drag continues from the press above.
       controller.handle(try mouse(.leftMouseDragged, CGPoint(x: point.x + 5, y: point.y)))
@@ -477,7 +495,7 @@ func selectionGestureWithoutGeometryAcceptsAReportedChange(_ release: SelectionG
     }
     await settled(controller)
     #expect(controller.text == (reported ? "page text" : nil))
-    #expect(await source.pressCount == [editor.0])
+    #expect(source.pressCount == [editor.0])
     controller.dismiss()
   }
 }
@@ -640,6 +658,119 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
   #expect(list.origin == bar.origin && list.maxY > bar.maxY)
 }
 
+// A selection the host reports without proving it whole is not offered: the
+// hotkey says so and offers the paste path, a drag shows nothing, and only a
+// double-click, which selects a word of the host's own choosing, counts.
+@Test @MainActor func selectionNotProvenWholeIsNotOffered() async throws {
+  let point = CGPoint(x: 500, y: 400)
+  let area = CGRect(x: 0, y: 0, width: 1900, height: 900)
+  let whole = SelectionReading(.unverified("Para onePara two"), anchor: area, location: 4, length: 13)
+  let source = ScriptedReader()
+  await source.push([whole])
+  let controller = bar(source)
+  controller.wake(.hotkey)
+  await settled(controller)
+  #expect(controller.content == .hint(.unverified) && controller.text == nil)
+  controller.dismiss()
+
+  await source.push([whole, whole, whole])
+  try drag(from: point, to: CGPoint(x: point.x + 40, y: point.y), on: controller)
+  await settled(controller)
+  #expect(controller.content == nil)
+
+  // The second click makes a new selection of the same word: reported.
+  await source.push([whole, whole, whole])
+  let presses = source.pressCount.count
+  controller.handle(try mouse(.leftMouseDown, point))
+  await observed(source, after: presses)
+  controller.handle(try mouse(.leftMouseUp, point))
+  controller.handle(try mouse(.leftMouseDown, point, clicks: 2))
+  source.change()
+  controller.handle(try mouse(.leftMouseUp, point, clicks: 2))
+  await settled(controller)
+  #expect(controller.content == .bar(SelectionBarModel.make(text: "Para onePara two")))
+  controller.dismiss()
+
+  // Without a report, the same reading is the selection from before.
+  await source.push([whole, whole, whole])
+  let again = source.pressCount.count
+  controller.handle(try mouse(.leftMouseDown, point))
+  await observed(source, after: again)
+  while await source.count == 0 { await Task.yield() }
+  controller.handle(try mouse(.leftMouseUp, point))
+  controller.handle(try mouse(.leftMouseDown, point, clicks: 2))
+  controller.handle(try mouse(.leftMouseUp, point, clicks: 2))
+  await settled(controller)
+  #expect(controller.content == nil)
+  controller.dismiss()
+
+  // A reading that is not proven whole counts as the same selection as one that is.
+  let proven = SelectionReading(.selection("Para onePara two"), anchor: area, location: 4, length: 13)
+  #expect(whole.shows(proven) && proven.shows(whole) && !whole.shows(SelectionReading(.empty)))
+}
+
+// A drag that begins on the selection already there and leaves it as it was
+// moved it; nothing is shown. A drag from the edge of it, a drag that changes
+// it, and a drag whose reading of the first press came in late still show.
+@Test @MainActor func selectionDraggedInPlaceShowsNothing() async throws {
+  // In top-left coordinates the selection spans y 218–242, that is 838–862 from below.
+  let old = CGRect(x: 400, y: 218, width: 160, height: 24)
+  let point = CGPoint(x: 460, y: 850)
+  let area = CGRect(x: 0, y: 0, width: 1900, height: 900)
+  let same = SelectionReading(.selection("kept"), bounds: old, anchor: area, location: 3, length: 4)
+  // A drag from inside the old selection that selects something else: shown.
+  let moved = SelectionReading(.selection("other"), bounds: old, anchor: area, location: 10, length: 5)
+  for press in [point, CGPoint(x: 401, y: 850)] {
+    let source = ScriptedReader()
+    await source.push([same, moved, moved, moved, moved])
+    let controller = bar(source)
+    let presses = source.pressCount.count
+    controller.handle(try mouse(.leftMouseDown, press))
+    await observed(source, after: presses)
+    controller.handle(try mouse(.leftMouseDragged, CGPoint(x: press.x + 5, y: press.y)))
+    controller.handle(try mouse(.leftMouseDragged, CGPoint(x: press.x + 30, y: press.y)))
+    controller.handle(try mouse(.leftMouseUp, CGPoint(x: press.x + 30, y: press.y)))
+    await settled(controller)
+    #expect(controller.text == "other", "\(press)")
+    controller.dismiss()
+  }
+  // Same reading after the drag: shown only from the edge, elsewhere or late.
+  // The drag that starts elsewhere selects at its own place, around y 790.
+  let near = SelectionReading(.selection("kept"), bounds: CGRect(x: 440, y: 268, width: 160, height: 24), anchor: area, location: 3, length: 4)
+  for (press, expected, hesitate, reading) in [
+    (point, false, false, same), (CGPoint(x: 401, y: 850), true, false, same),
+    (CGPoint(x: 460, y: 790), true, false, near), (point, true, true, same),
+  ] {
+    let source = ScriptedReader()
+    if hesitate { await source.hesitate() }
+    await source.push([same, reading, reading, reading, reading, reading])
+    let controller = bar(source)
+    let presses = source.pressCount.count
+    controller.handle(try mouse(.leftMouseDown, press))
+    await observed(source, after: presses)
+    if hesitate { source.change() }
+    controller.handle(try mouse(.leftMouseDragged, CGPoint(x: press.x + 5, y: press.y)))
+    controller.handle(try mouse(.leftMouseDragged, CGPoint(x: press.x + 30, y: press.y)))
+    controller.handle(try mouse(.leftMouseUp, CGPoint(x: press.x + 30, y: press.y)))
+    await settled(controller)
+    #expect((controller.content != nil) == expected, "\(press) hesitate=\(hesitate)")
+    controller.dismiss()
+  }
+}
+
+// A node's own text inside the range it reports, counted as the host does.
+@Test func selectionReaderTakesTheNodesOwnPart() {
+  let text = "Para two 中文段落一：文字选区跨越节点😀🎉 与表情符号🧪结尾。"
+  #expect(SelectionAXReader.part(of: text, range: CFRange(location: 0, length: 38)) == text)
+  #expect(SelectionAXReader.part(of: text, range: CFRange(location: 28, length: 3)) == "与表情")
+  // 😀 is two units.
+  #expect(SelectionAXReader.part(of: text, range: CFRange(location: 23, length: 2)) == "😀")
+  #expect(SelectionAXReader.part(of: text, range: CFRange(location: 21, length: 2)) == "节点")
+  #expect(SelectionAXReader.part(of: text, range: CFRange(location: 0, length: 39)) == nil)
+  #expect(SelectionAXReader.part(of: text, range: CFRange(location: 38, length: 1)) == nil)
+  #expect(SelectionAXReader.part(of: text, range: CFRange(location: -1, length: 2)) == nil)
+}
+
 // A drag that ends outside what the control reports is the previous selection.
 // A cold Chromium host is asked once and nothing appears late.
 @Test @MainActor func selectionGestureIgnoresStaleAndColdReads() async throws {
@@ -742,7 +873,7 @@ func selectionGestureReadsOnWhenAWarmHostHesitates(_ release: SelectionGesture.R
     #expect(controller.isActive)
     switch end {
     case 0: controller.handle(try click(1))
-    case 1: await source.change()
+    case 1: source.change()
     default:
       controller.candidate = { (pid: 99, "com.apple.other") }
       controller.handle(try click(1))

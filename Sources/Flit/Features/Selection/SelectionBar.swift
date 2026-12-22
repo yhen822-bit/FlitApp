@@ -4,13 +4,14 @@ import SwiftUI
 
 /// Why the bar shows a message instead of actions.
 enum SelectionHint: Equatable, Sendable {
-  case nothing, permission, unsupported, reading
+  case nothing, permission, unsupported, unverified, reading
 
   var symbol: String {
     switch self {
     case .nothing: "text.cursor"
     case .permission: "hand.raised"
     case .unsupported: "questionmark.circle"
+    case .unverified: "text.badge.xmark"
     case .reading: "clock"
     }
   }
@@ -20,6 +21,7 @@ enum SelectionHint: Equatable, Sendable {
     case .nothing: Strings.selectionNothing
     case .permission: Strings.selectionPermission
     case .unsupported: Strings.selectionUnsupported
+    case .unverified: Strings.selectionUnverified
     case .reading: Strings.selectionReading
     }
   }
@@ -123,6 +125,12 @@ final class SelectionBarController: NSObject {
   private var pressWatchID: UInt?
   /// The current gesture already asked its host to publish its tree.
   private var requested = false
+  /// Where the first press of the current gesture landed, and how many changes
+  /// the source reported since. A reading of the first press that came in before
+  /// any report is the selection from before the gesture.
+  private var pressPoint: CGPoint?
+  private var reports = 0
+  private var baselineClean = false
   private var anchor = CGRect.zero
   private var bounds: CGRect?
   private(set) var content: Content?
@@ -254,6 +262,10 @@ final class SelectionBarController: NSObject {
       case .unsupported:
         present(.hint(.unsupported), text: nil, reading: reading, gesture: false)
         return
+      case .unverified:
+        // Not proven whole: nothing is offered but the explicit paste path.
+        present(.hint(.unverified), text: nil, reading: reading, gesture: false)
+        return
       case .refused, .gone:
         return
       case .pending:
@@ -286,8 +298,16 @@ final class SelectionBarController: NSObject {
       let reading = await source.read(pid: pid, limit: limit)
       guard waiting(token, pid: pid, keys: keys) else { return }
       switch reading.state {
-      case .selection:
-        guard let placed = await placement(reading, pid: pid, release: release, point: point) else {
+      case .selection, .unverified:
+        // A double-click selects a word of the host's own choosing, which stays
+        // within one block; any other selection is not offered unproven.
+        if case .unverified = reading.state, release != .double { return }
+        // A drag that began on the selection already there and left it as it was
+        // moved it; nothing is shown for it.
+        if release == .drag, await draggedExisting(reading, pid: pid) { return }
+        var whole = reading
+        if let text = reading.text { whole.state = .selection(text) }
+        guard let placed = await placement(whole, pid: pid, release: release, point: point) else {
           continue
         }
         present(
@@ -355,6 +375,19 @@ final class SelectionBarController: NSObject {
 
   private func current(_ token: UUID, pid: pid_t) -> Bool {
     generation == token && frontmost()?.pid == pid
+  }
+
+  /// Whether the drag began on the selection the first press found and left it
+  /// as it was: the selection was dragged, not made. The reading of the first
+  /// press counts only when it came in before the source reported any change;
+  /// a late one may already hold the selection the gesture made. Its frame is
+  /// taken a little smaller, so that a drag from the edge of a selection, which
+  /// the host takes as a new one, still shows.
+  private func draggedExisting(_ reading: SelectionReading, pid: pid_t) async -> Bool {
+    guard reading.text != nil, let baseline, baseline.pid == pid, let pressPoint else { return false }
+    let before = await baseline.reading.value
+    guard baselineClean, let frame = before.bounds, reading.shows(before) else { return false }
+    return flip(frame).insetBy(dx: 2, dy: 2).contains(pressPoint)
   }
 
   /// The same gesture is still the one to answer: nothing was typed, pressed or
@@ -496,6 +529,8 @@ final class SelectionBarController: NSObject {
   // leaves it empty; either way the reading after the release decides.
   private func watchPress(_ pid: pid_t) {
     changed = false
+    reports = 0
+    baselineClean = false
     endPressWatch()
     pressWatch = Task { [weak self] in
       guard let self, let source = await self.reader() else { return }
@@ -506,7 +541,10 @@ final class SelectionBarController: NSObject {
           do { try await Task.sleep(for: .milliseconds(30)) } catch { return }
         }
         id = await source.press(pid: pid) { [weak self] in
-          Task { @MainActor [weak self] in self?.changed = true }
+          Task { @MainActor [weak self] in
+            self?.changed = true
+            self?.reports += 1
+          }
         }
       }
       guard let id else { return }
@@ -584,12 +622,19 @@ final class SelectionBarController: NSObject {
       // The first press of a gesture remembers what is selected now, for a control
       // that will not say where its selection is.
       requested = false
-      if event.clickCount == 1, let target = frontmost(), !placedHosts.contains(target.pid) {
-        let limit = maximumLength
-        baseline = (target.pid, Task { [weak self] in
-          await self?.reader()?.read(pid: target.pid, limit: limit) ?? SelectionReading(.gone)
-        })
-        watchPress(target.pid)
+      if event.clickCount == 1 {
+        pressPoint = event.locationInWindow
+        if let target = frontmost(), !placedHosts.contains(target.pid) {
+          let limit = maximumLength
+          // The observer goes first, so that a change during the reading is reported.
+          watchPress(target.pid)
+          baseline = (target.pid, Task { [weak self] in
+            let reading = await self?.reader()?.read(pid: target.pid, limit: limit) ?? SelectionReading(.gone)
+            // Whether the reading came in before the source reported any change.
+            self?.baselineClean = self?.reports == 0
+            return reading
+          })
+        }
       }
       if event.clickCount == 2 { askColdHost() }
     case .leftMouseDragged:
@@ -709,7 +754,7 @@ extension SelectionBarController {
     ]
     let extra: [(String, Content)] = [
       ("more", .bar(more)), ("hint", .hint(.unsupported)), ("permission", .hint(.permission)),
-      ("reading", .hint(.reading)),
+      ("reading", .hint(.reading)), ("unverified", .hint(.unverified)),
       ("input", .input("3 km", SelectionBarModel.make(text: "3 km"))),
     ]
     let looks: [(String, NSAppearance.Name, NSColor, NSColor)] = [

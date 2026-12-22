@@ -17,7 +17,12 @@ struct SelectionReading: Equatable, Sendable {
     case unsupported
     /// A range is exposed but empty.
     case empty
+    /// The selection, whole as the host would copy it.
     case selection(String)
+    /// A selection the host reports without proving it whole: a web area whose
+    /// text crosses blocks or lines without saying where they break, or whose
+    /// nodes are hidden. The text is the host's, with the line breaks missing.
+    case unverified(String)
   }
 
   var state: State
@@ -41,9 +46,14 @@ struct SelectionReading: Equatable, Sendable {
     self.length = length
   }
 
-  var text: String? {
-    if case .selection(let text) = state { text }
-    else { nil }
+  /// The text of a selection, verified or not.
+  var text: String? { selectionText }
+
+  private var selectionText: String? {
+    switch state {
+    case .selection(let text), .unverified(let text): text
+    default: nil
+    }
   }
 
   /// Whether the control shows the other reading's selection: nothing for nothing,
@@ -51,8 +61,9 @@ struct SelectionReading: Equatable, Sendable {
   func shows(_ other: SelectionReading) -> Bool {
     switch (state, other.state) {
     case (.empty, .empty): true
-    case (.selection(let text), .selection(let otherText)):
-      text == otherText && location == other.location && length == other.length
+    case (.selection, .selection), (.unverified, .selection), (.selection, .unverified),
+      (.unverified, .unverified):
+      selectionText == other.selectionText && location == other.location && length == other.length
     default: false
     }
   }
@@ -232,14 +243,14 @@ struct SelectionReading: Equatable, Sendable {
     let (rangeStatus, rangeValue) = copy(control, kAXSelectedTextRangeAttribute)
     guard rangeStatus == .success, let rangeValue, let range = Self.range(rangeValue) else {
       if rangeStatus == .attributeUnsupported {
-        return webArea(control, pid: pid, limit: limit, anchor: anchor)
+        return webArea(control, window: window, pid: pid, limit: limit, anchor: anchor)
       }
       return SelectionReading(.unsupported, anchor: anchor)
     }
     // A web area reports the selection of its page, or nothing; its text nodes
     // each report the part inside them.
     if role == "AXWebArea" {
-      return webArea(control, pid: pid, limit: limit, anchor: anchor, own: rangeValue)
+      return webArea(control, window: window, pid: pid, limit: limit, anchor: anchor, own: rangeValue)
     }
     guard range.location >= 0, range.location <= Int.max - range.length, range.length <= limit else {
       return SelectionReading(.refused, anchor: anchor)
@@ -263,62 +274,133 @@ struct SelectionReading: Equatable, Sendable {
       location: range.location, length: range.length)
   }
 
-  /// A web area's text nodes each report the part of the selection inside them, in
-  /// document order. Only roles that can hold text are asked, and only for their
-  /// range and bounds; values are never requested. `own` is the range the area
-  /// reported before, used when no node answered.
+  /// What one element reports of the selection: its text, where it starts in the
+  /// element, and the rectangle of that range when the element lays it out.
+  private struct Report {
+    var text: String
+    var range: CFRange
+    var bounds: CGRect?
+  }
+
+  private static let textRoles: Set<String> = ["AXStaticText", "AXTextArea", "AXTextField", "AXLink", "AXHeading"]
+  private static let controlRoles: Set<String> = ["AXTextArea", "AXTextField"]
+
+  private func report(_ element: AXUIElement, role: String, limit: Int) -> Report? {
+    guard Self.textRoles.contains(role) || role == "AXGroup",
+      let rangeValue = copy(element, kAXSelectedTextRangeAttribute).1,
+      let range = Self.range(rangeValue), range.length > 0, range.length <= limit,
+      let text = copy(element, kAXSelectedTextAttribute).1 as? String, text.utf16.count == range.length
+    else { return nil }
+    return Report(text: text, range: range, bounds: bounds(element, rangeValue))
+  }
+
+  /// A web area's selection while the page still has the focus. The area is
+  /// kept for the watch on it.
   private func webArea(
-    _ area: AXUIElement, pid: pid_t, limit: Int, anchor: CGRect?, own: CFTypeRef? = nil
+    _ area: AXUIElement, window: AXUIElement, pid: pid_t, limit: Int, anchor: CGRect?,
+    own: CFTypeRef? = nil
+  ) -> SelectionReading {
+    let reading = webAreaReading(area, pid: pid, limit: limit, anchor: anchor, own: own)
+    switch reading.state {
+    case .selection, .unverified:
+      // The page still has the focus and the web area is still its focused element.
+      guard let (currentWindow, current) = focused(pid), CFEqual(currentWindow, window),
+        CFEqual(current, area)
+      else { return SelectionReading(.gone) }
+      last[pid] = (window, area)
+    default:
+      break
+    }
+    return reading
+  }
+
+  /// A web area reports its selection on the focused control's text: Chromium
+  /// gives the whole selection, as one string without the line breaks between
+  /// blocks, to the last text node inside it and to the groups around that node,
+  /// whatever else the selection spans; the node's range and bounds look the
+  /// same as for a selection of its own. What tells the two apart is the node's
+  /// own text: the selection is whole only where the reported text is the node's
+  /// text inside the reported range. That value is the one ever read, and only
+  /// of the node the selection ends in. A text field reports its own selection,
+  /// which is whole. Anything else, including an area whose text nodes stay
+  /// hidden and which reports only its own string, is not offered. Only roles
+  /// that can hold text are asked, and only for their range, text and bounds.
+  /// `own` is the range the area reported before.
+  private func webAreaReading(
+    _ area: AXUIElement, pid: pid_t, limit: Int, anchor: CGRect?, own: CFTypeRef?
   ) -> SelectionReading {
     guard !Task.isCancelled else { return SelectionReading(.gone) }
     let deadline = ContinuousClock.now.advanced(by: .milliseconds(150))
     var stack: [AXUIElement] = [area]
     var visited = 0
-    var parts: [String] = []
-    var length = 0
-    var start: Int?
-    var union: CGRect?
-    let textRoles: Set<String> = ["AXStaticText", "AXTextArea", "AXTextField", "AXLink", "AXHeading"]
+    // The selection as the shallowest reporting ancestor gives it.
+    var whole: Report?
     while let element = stack.popLast(), visited < 800, ContinuousClock.now < deadline {
       guard !Task.isCancelled else { return SelectionReading(.gone) }
       visited += 1
       let role = copy(element, kAXRoleAttribute).1 as? String ?? ""
-      if textRoles.contains(role), let rangeValue = copy(element, kAXSelectedTextRangeAttribute).1,
-        let range = Self.range(rangeValue), range.length > 0, length + range.length <= limit,
-        let text = copy(element, kAXSelectedTextAttribute).1 as? String, text.utf16.count == range.length
-      {
-        parts.append(text)
-        length += range.length
-        if start == nil { start = range.location }
-        if let piece = bounds(element, rangeValue) { union = piece.union(union ?? piece) }
+      if let found = report(element, role: role, limit: limit) {
+        if whole == nil { whole = found }
+        // A node reporting other than its ancestors does not line up with them.
+        guard found.text == whole?.text else { return unverified(whole, anchor: anchor) }
+        if Self.controlRoles.contains(role) {
+          // A text field reports its own selection, whole.
+          return verified(found, bounds: found.bounds, anchor: anchor)
+        }
+        if role != "AXGroup" {
+          // Whole only when the node's own text, inside the reported range, is
+          // the reported text; otherwise the selection reaches beyond the node.
+          guard let value = copy(element, kAXValueAttribute).1 as? String,
+            Self.part(of: value, range: found.range) == found.text
+          else { return unverified(whole, anchor: anchor) }
+          return verified(found, bounds: found.bounds, anchor: anchor)
+        }
+        // A group reporting the selection holds its end; its children say more.
+        stack = (copy(element, kAXChildrenAttribute).1 as? [AXUIElement] ?? []).reversed()
+        continue
       }
       if let children = copy(element, kAXChildrenAttribute).1 as? [AXUIElement] {
         // Pop in document order.
         stack.append(contentsOf: children.reversed())
       }
     }
-    guard length <= limit else { return SelectionReading(.refused, anchor: anchor) }
-    if parts.isEmpty {
-      // A Chromium area whose text nodes stay hidden reports the selection of
-      // the page itself, without geometry.
-      guard let own, let range = Self.range(own) else { return SelectionReading(.unsupported, anchor: anchor) }
-      guard range.length > 0 else { return SelectionReading(.empty, anchor: anchor, location: range.location) }
-      guard range.length <= limit else { return SelectionReading(.refused, anchor: anchor) }
-      guard let text = copy(area, kAXSelectedTextAttribute).1 as? String, text.utf16.count == range.length
-      else { return SelectionReading(.unsupported, anchor: anchor) }
-      parts = [text]
-      start = range.location
-    }
-    let text = parts.joined()
+    // Nothing under the area reported: the area's own text, with nothing to prove it.
+    guard let own, let range = Self.range(own) else { return SelectionReading(.unsupported, anchor: anchor) }
+    guard range.length > 0 else { return SelectionReading(.empty, anchor: anchor, location: range.location) }
+    guard range.length <= limit else { return SelectionReading(.refused, anchor: anchor) }
+    guard let text = copy(area, kAXSelectedTextAttribute).1 as? String, text.utf16.count == range.length
+    else { return SelectionReading(.unsupported, anchor: anchor) }
+    return SelectionReading(.unverified(text), anchor: anchor, location: range.location, length: range.length)
+  }
+
+  /// The node's own text inside the range, in UTF-16 units as the host counts
+  /// them; nil when the range reaches beyond the text.
+  nonisolated static func part(of text: String, range: CFRange) -> String? {
+    guard range.location >= 0, range.length >= 0, range.location <= text.utf16.count,
+      range.length <= text.utf16.count - range.location
+    else { return nil }
+    let units = Array(text.utf16)
+    return String(decoding: units[range.location..<(range.location + range.length)], as: UTF16.self)
+  }
+
+  /// The selection of one text node, whole.
+  private func verified(_ report: Report, bounds: CGRect?, anchor: CGRect?) -> SelectionReading {
+    let text = report.text
     guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-      return SelectionReading(.empty, anchor: anchor)
+      return SelectionReading(.empty, anchor: anchor, location: report.range.location)
     }
-    // The page still has the focus and the web area is still its focused element.
-    guard let (window, control) = focused(pid), CFEqual(control, area) else {
-      return SelectionReading(.gone)
+    return SelectionReading(
+      .selection(text), bounds: bounds, anchor: anchor,
+      location: report.range.location, length: report.range.length)
+  }
+
+  private func unverified(_ whole: Report?, anchor: CGRect?) -> SelectionReading {
+    guard let whole else { return SelectionReading(.unsupported, anchor: anchor) }
+    guard !whole.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      return SelectionReading(.empty, anchor: anchor, location: whole.range.location)
     }
-    last[pid] = (window, area)
-    return SelectionReading(.selection(text), bounds: union, anchor: anchor, location: start, length: length)
+    return SelectionReading(
+      .unverified(whole.text), anchor: anchor, location: whole.range.location, length: whole.range.length)
   }
 
   /// Whether a gesture that ended at `point` can have made this selection.

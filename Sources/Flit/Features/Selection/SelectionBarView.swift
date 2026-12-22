@@ -37,7 +37,8 @@ enum SelectionBarLayout {
       var buttons: CGFloat = 0
       switch hint {
       case .permission: buttons = ceil(measure(Strings.selectionOpenSettings, size: 12).width) + 38
-      case .nothing, .unsupported: buttons = ceil(measure(Strings.selectionPaste, size: 12).width) + 38
+      case .nothing, .unsupported, .unverified:
+        buttons = ceil(measure(Strings.selectionPaste, size: 12).width) + 38
       case .reading: buttons = 22
       }
       return CGSize(
@@ -255,7 +256,7 @@ struct SelectionBarContent: View {
       switch hint {
       case .permission:
         small(Strings.selectionOpenSettings, "selection.settings", action: settings)
-      case .nothing, .unsupported:
+      case .nothing, .unsupported, .unverified:
         small(Strings.selectionPaste, "selection.paste.open", action: input)
       case .reading:
         EmptyView()

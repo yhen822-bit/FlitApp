@@ -317,6 +317,7 @@ extension Strings {
   static let selectionNothing = "没有选中文字"
   static let selectionPermission = "需要辅助功能权限才能读取选中的文字"
   static let selectionUnsupported = "此应用不提供可读取的选区"
+  static let selectionUnverified = "无法完整读取这个选区，请粘贴文字"
   static let selectionReading = "正在读取选区…"
   static let selectionCopy = "复制"
   static let selectionCopyHint = "复制选中的文字"
