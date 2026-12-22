@@ -118,9 +118,18 @@ private let editor = (pid: pid_t(4242), "com.apple.TextEdit")
   controller.handle(try mouse(.leftMouseUp, to))
 }
 
-private func settle() async throws {
-  for _ in 0..<40 { await Task.yield() }
-  try await Task.sleep(for: .milliseconds(40))
+// Waits for the reading the controller started. Tests run in parallel and the
+// main actor is shared, so a fixed pause would end before the reading did.
+@MainActor private func settled(_ controller: SelectionBarController) async {
+  await controller.work?.value
+  for _ in 0..<20 { await Task.yield() }
+}
+
+// Gives a change that arrives on its own task a bounded time to land.
+@MainActor private func until(_ condition: @MainActor () -> Bool) async {
+  let clock = ContinuousClock()
+  let deadline = clock.now.advanced(by: .seconds(3))
+  while !condition(), clock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
 }
 
 private func isolated() throws -> (domain: String, defaults: UserDefaults, prefs: Preferences) {
@@ -244,7 +253,7 @@ private func isolated() throws -> (domain: String, defaults: UserDefaults, prefs
   controller.blocked = { false }
   keys.start()
   let before = registered
-  controller.configure(SelectionBarController.saved(), keys: keys)
+  controller.configure(SelectionBarController.saved(from: defaults), keys: keys)
   #expect(registered == before && keys.values["selection.bar"] == nil)
 
   var on = SelectionBarPreferences()
@@ -295,20 +304,22 @@ private func isolated() throws -> (domain: String, defaults: UserDefaults, prefs
   var shortcuts = try JSONDecoder().decode([String: Shortcut].self, from: defaults.data(forKey: "shortcuts")!)
   shortcuts["selection.toolbar"] = .selectionBar
   defaults.set(try JSONEncoder().encode(shortcuts), forKey: "shortcuts")
-  let stored = defaults.dictionaryRepresentation()
+  let stored = defaults.persistentDomain(forName: domain) ?? [:]
 
   keys.start()
   let controller = SelectionBarController(source: ScriptedReader())
   controller.candidate = { editor }
   controller.blocked = { false }
   controller.keyCount = { 0 }
-  let loaded = SelectionBarController.saved()
+  let loaded = SelectionBarController.saved(from: defaults)
   #expect(!loaded.enabled && !loaded.drag)
   controller.configure(loaded, keys: keys)
   #expect(registered == ["launcher", "history"])
   controller.wake(.hotkey)
   #expect(!controller.isActive && !controller.visible)
-  #expect(NSDictionary(dictionary: defaults.dictionaryRepresentation()).isEqual(to: stored))
+  // The suite's own keys only: the global domain shares the search list and
+  // changes with other processes.
+  #expect(NSDictionary(dictionary: defaults.persistentDomain(forName: domain) ?? [:]).isEqual(to: stored))
 }
 
 // Without a range, the hotkey says why: no permission, nothing selected, or an
@@ -322,7 +333,7 @@ private func isolated() throws -> (domain: String, defaults: UserDefaults, prefs
     await source.push([SelectionReading(state)])
     let controller = bar(source)
     controller.wake(.hotkey)
-    try await settle()
+    await settled(controller)
     #expect(controller.content == .hint(hint))
     controller.dismiss()
     #expect(!controller.isActive)
@@ -332,7 +343,7 @@ private func isolated() throws -> (domain: String, defaults: UserDefaults, prefs
     await source.push([SelectionReading(silent)])
     let controller = bar(source)
     controller.wake(.hotkey)
-    try await settle()
+    await settled(controller)
     #expect(controller.content == nil && !controller.visible)
   }
 }
@@ -350,7 +361,7 @@ func selectionGestureShowsASettledSelection(_ release: SelectionGesture.Release)
   ])
   let controller = bar(source)
   controller.wake(.gesture(release, point))
-  try await settle()
+  await settled(controller)
   #expect(controller.content == .bar(SelectionBarModel.make(text: "settled")) && controller.text == "settled")
   #expect(controller.visible == SelectionBarController.displays)
   // The bar stays whole inside the main screen, centered above the selection.
@@ -383,8 +394,7 @@ func selectionGestureWithoutGeometryNeedsAChangedSelection(_ release: SelectionG
     controller.handle(try mouse(.leftMouseDown, point, clicks: 2))
     controller.handle(try mouse(.leftMouseUp, point, clicks: 2))
   }
-  try await settle()
-  try await Task.sleep(for: .milliseconds(220))
+  await settled(controller)
   #expect(controller.content == nil)
   // The same text at another place is a new selection as well.
   let moved = SelectionReading(.selection("page text"), anchor: area, location: 30, length: 9)
@@ -397,7 +407,7 @@ func selectionGestureWithoutGeometryNeedsAChangedSelection(_ release: SelectionG
     controller.handle(try mouse(.leftMouseDown, point, clicks: 2))
     controller.handle(try mouse(.leftMouseUp, point, clicks: 2))
   }
-  try await settle()
+  await settled(controller)
   #expect(controller.content == .bar(SelectionBarModel.make(text: "page text")))
   controller.dismiss()
   // A selection other than the first press found appears by the pointer.
@@ -410,7 +420,7 @@ func selectionGestureWithoutGeometryNeedsAChangedSelection(_ release: SelectionG
     controller.handle(try mouse(.leftMouseDown, point, clicks: 2))
     controller.handle(try mouse(.leftMouseUp, point, clicks: 2))
   }
-  try await settle()
+  await settled(controller)
   #expect(controller.content == .bar(SelectionBarModel.make(text: "other text")))
   let frame = controller.panel.frame
   // Just above and to the right of where the pointer released.
@@ -425,8 +435,7 @@ func selectionGestureWithoutGeometryNeedsAChangedSelection(_ release: SelectionG
   await source.push([SelectionReading(.selection("page text"))])
   let controller = bar(source)
   controller.wake(.gesture(.drag, CGPoint(x: 500, y: 400)))
-  try await settle()
-  try await Task.sleep(for: .milliseconds(220))
+  await settled(controller)
   #expect(controller.content == nil)
 }
 
@@ -441,12 +450,12 @@ func selectionGestureWithoutGeometryNeedsAChangedSelection(_ release: SelectionG
   let controller = bar(source)
   // In top-left coordinates the word spans y 202–218, that is 862–878 from below.
   controller.wake(.gesture(.double, CGPoint(x: 400, y: 820)))
-  try await settle()
+  await settled(controller)
   #expect(controller.content == nil)
   controller.dismiss()
   await source.push([SelectionReading(.selection("settled"), bounds: CGRect(x: 390, y: 202, width: 60, height: 16), anchor: control)])
   controller.wake(.gesture(.double, CGPoint(x: 400, y: 870)))
-  try await settle()
+  await settled(controller)
   #expect(controller.text == "settled")
   controller.dismiss()
 }
@@ -464,7 +473,7 @@ func selectionColdGestureSettlesWithoutARepeat(_ release: SelectionGesture.Relea
     SelectionReading(.selection("FlitProbe alpha"), bounds: CGRect(x: 450, y: 665, width: 110, height: 20), anchor: control))
   let controller = bar(source)
   controller.wake(.gesture(release, point))
-  try await settle()
+  await settled(controller)
   #expect(controller.content == .bar(SelectionBarModel.make(text: "FlitProbe alpha")))
   #expect(controller.text == "FlitProbe alpha")
   // Above the selection, centered on it: the selection's top edge is 415 from below.
@@ -489,7 +498,7 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
   // A plain click: the first press reads, nothing is asked.
   controller.handle(try mouse(.leftMouseDown, point))
   controller.handle(try mouse(.leftMouseUp, point))
-  try await settle()
+  await settled(controller)
   var warmed = await source.warmCount
   #expect(warmed.isEmpty && controller.content == nil)
   // The gesture asks once while it goes on and once more at its release.
@@ -501,7 +510,7 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
     controller.handle(try mouse(.leftMouseDown, point, clicks: 2))
     controller.handle(try mouse(.leftMouseUp, point, clicks: 2))
   }
-  try await settle()
+  await settled(controller)
   warmed = await source.warmCount
   #expect(warmed == [editor.0, editor.0] && controller.content == nil)
   controller.dismiss()
@@ -524,7 +533,7 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
     await source.pushSettle(reading)
     let controller = bar(source)
     controller.wake(.gesture(.drag, point))
-    try await settle()
+    await settled(controller)
     #expect(controller.content == nil)
     controller.dismiss()
   }
@@ -535,17 +544,18 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
 @Test @MainActor func selectionColdWaitCancelsOnNewInput() async throws {
   let point = CGPoint(x: 500, y: 400)
   let control = CGRect(x: 0, y: 0, width: 1900, height: 900)
-  let settled = SelectionReading(
+  let proof = SelectionReading(
     .selection("FlitProbe alpha"), bounds: CGRect(x: 450, y: 665, width: 110, height: 20), anchor: control)
   for cancel in 0..<4 {
     let source = ScriptedReader()
     await source.push([SelectionReading(.pending, anchor: control)])
-    await source.pushSettle(settled)
+    await source.pushSettle(proof)
     let controller = bar(source)
     controller.wake(.gesture(.drag, point))
-    // The scripted wait asks twice; the input lands in between.
+    // The scripted wait asks twice; the input lands once it has begun. Late
+    // input ends the bar the same way.
     Task { @MainActor in
-      try? await Task.sleep(for: .milliseconds(5))
+      while await source.settleCount == 0 { await Task.yield() }
       switch cancel {
       case 0: controller.handle(try! mouse(.scrollWheel, point))
       case 1: controller.handle(try! mouse(.rightMouseDown, point))
@@ -557,7 +567,7 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
         controller.configure(off, keys: hotkeys().0)
       }
     }
-    try await settle()
+    await settled(controller)
     #expect(controller.content == nil && !controller.isActive)
     controller.dismiss()
   }
@@ -584,8 +594,7 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
   await source.push([SelectionReading(.selection("stale"), bounds: far, anchor: far)])
   let controller = bar(source)
   controller.wake(.gesture(.drag, point))
-  try await settle()
-  try await Task.sleep(for: .milliseconds(220))
+  await settled(controller)
   let reads = await source.count
   #expect(controller.content == nil && reads >= 2)
   controller.dismiss()
@@ -594,7 +603,7 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
   await cold.push([SelectionReading(.pending)])
   let second = bar(cold)
   second.wake(.gesture(.double, point))
-  try await settle()
+  await settled(second)
   let warmed = await cold.warmCount
   #expect(second.content == nil && warmed == [editor.0])
   second.dismiss()
@@ -608,7 +617,7 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
   let board = Board.current
   let count = board.changeCount
   controller.wake(.hotkey)
-  try await settle()
+  await settled(controller)
   #expect(board.changeCount == count)
   guard case .bar(let model) = controller.content else { throw Fixture() }
   controller.run(model.slots[0])
@@ -617,7 +626,7 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
 
   await source.push([SelectionReading(.selection("second"))])
   controller.wake(.hotkey)
-  try await settle()
+  await settled(controller)
   controller.copyOriginal()
   #expect(board.string(forType: .string) == "second" && board.changeCount == count + 2)
   #expect(!controller.isActive && !controller.visible)
@@ -633,7 +642,7 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
   let count = board.changeCount
   await source.push([reading])
   controller.wake(.hotkey)
-  try await settle()
+  await settled(controller)
   #expect(controller.route(SelectionBarController.escape) && !controller.isActive)
   #expect(!controller.route("launcher"))
 
@@ -641,7 +650,7 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
     await source.push([reading])
     controller.candidate = { editor }
     controller.wake(.hotkey)
-    try await settle()
+    await settled(controller)
     #expect(controller.isActive)
     switch end {
     case 0: controller.handle(try click(1))
@@ -650,7 +659,7 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
       controller.candidate = { (pid: 99, "com.apple.other") }
       controller.handle(try click(1))
     }
-    try await settle()
+    await until { !controller.isActive }
     #expect(!controller.isActive && controller.content == nil)
   }
   #expect(board.changeCount == count)
@@ -664,7 +673,7 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
   let controller = bar(source)
   let board = Board.current
   controller.wake(.hotkey)
-  try await settle()
+  await settled(controller)
   #expect(controller.content == .hint(.unsupported))
   controller.startInput()
   guard case .input = controller.content else { throw Fixture() }
@@ -683,12 +692,12 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
   let source = ScriptedReader()
   let controller = bar(source, excluded: ["com.apple.TextEdit"])
   controller.wake(.hotkey)
-  try await settle()
+  await settled(controller)
   var reads = await source.count
   #expect(controller.content == nil && reads == 0)
   controller.handle(try click(2, type: .leftMouseDown))
   controller.handle(try click(2, type: .leftMouseUp))
-  try await settle()
+  await settled(controller)
   reads = await source.count
   #expect(controller.content == nil && reads == 0)
 }
@@ -701,12 +710,12 @@ func selectionColdHostIsAskedDuringTheGesture(_ release: SelectionGesture.Releas
   var busy = true
   controller.blocked = { busy }
   controller.wake(.hotkey)
-  try await settle()
+  await settled(controller)
   let reads = await source.count
   #expect(controller.content == nil && reads == 0)
   busy = false
   controller.wake(.hotkey)
-  try await settle()
+  await settled(controller)
   #expect(controller.text == "kept")
 }
 

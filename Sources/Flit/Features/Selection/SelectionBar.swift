@@ -102,7 +102,9 @@ final class SelectionBarController: NSObject {
   private var gesture = SelectionGesture()
   private let mouse = SelectionMouseMonitor()
   private var generation = UUID()
-  private var work: Task<Void, Never>?
+  /// The reading started by the last wake. It ends when its result is shown or its
+  /// wait is given up, and stays until the bar is dismissed.
+  private(set) var work: Task<Void, Never>?
   private var expiry: Task<Void, Never>?
   private var watchTask: Task<Void, Never>?
   private var watchID: UInt?
@@ -164,8 +166,8 @@ final class SelectionBarController: NSObject {
     return made
   }
 
-  static func saved() -> SelectionBarPreferences {
-    Preferences.current.read(SelectionBarPreferences.key, fallback: SelectionBarPreferences())
+  static func saved(from defaults: UserDefaults = Preferences.current) -> SelectionBarPreferences {
+    defaults.read(SelectionBarPreferences.key, fallback: SelectionBarPreferences())
   }
 
   /// A change from Settings: kept in this user's preferences, then applied.

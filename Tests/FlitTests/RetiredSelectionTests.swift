@@ -47,7 +47,7 @@ private let optionD = Shortcut(code: UInt32(kVK_ANSI_D), modifiers: UInt32(optio
   try prefs.write(true, key: "historyShortcutInstalled")
   try legacySelectionState(defaults, binding: optionD)
   defaults.set(6, forKey: "edge")
-  let stored = defaults.dictionaryRepresentation()
+  let stored = defaults.persistentDomain(forName: domain) ?? [:]
   let legacy = defaults.data(forKey: "selectionPreferences")
 
   var registered: [String: Shortcut] = [:]
@@ -60,7 +60,7 @@ private let optionD = Shortcut(code: UInt32(kVK_ANSI_D), modifiers: UInt32(optio
   #expect(registered == others)
   #expect(keys.error == nil && keys.unavailable.isEmpty)
   // Starting changed nothing on disk: a rollback reads the previous values.
-  #expect(NSDictionary(dictionary: defaults.dictionaryRepresentation()).isEqual(to: stored))
+  #expect(NSDictionary(dictionary: defaults.persistentDomain(forName: domain) ?? [:]).isEqual(to: stored))
 
   // The released combination is free for another command.
   keys.assign(optionD, to: "capture")
