@@ -87,12 +87,25 @@ import os
       && !$0.hasPrefix(profile.chromePath)
   })
   print("restore pid=\(pid) seed=\(seed) probes=\(seen.count) outside-readable-scope=0")
+  // A folder still denied asks again: cancelling changes nothing and another folder is refused.
+  try #require(chmod(profile.path, 0) == 0)
+  defer { _ = chmod(profile.path, 0o700) }
   await model.authorize { _ in nil }
+  #expect(model.selectionError == nil && model.issue == .denied && model.index.total == 6)
   await model.authorize { _ in base }
   #expect(!model.manual && model.selectionError == .invalidPath && model.index.total == 6)
   #expect(defaults.data(forKey: "chromeBookmarkAutomaticFolder") == reference)
-  await model.authorize { $0 }
+  // The confirmed folder is read again once the system lets go of it. The picker never
+  // opens, so even a picker handing over another folder cannot replace the confirmed one.
+  try #require(chmod(profile.path, 0o700) == 0)
+  var asked = 0
+  await model.authorize { _ in
+    asked += 1
+    return base
+  }
   try await wait { model.issue == nil && model.index.total == 7 }
+  #expect(asked == 0 && !model.manual && model.selectionError == nil)
+  #expect(defaults.data(forKey: "chromeBookmarkAutomaticFolder") == reference)
   try #require(chmod(file.path, 0) == 0)
   defer { _ = chmod(file.path, 0o600) }
   await model.refresh()
@@ -117,8 +130,24 @@ import os
   try manager.createSymbolicLink(at: alias, withDestinationURL: managed)
   await model.selectFolder(alias.appending(path: "Default", directoryHint: .isDirectory))
   #expect(model.selectionError == .linked)
+  // The manual folder still denied asks again, and refuses the root it was chosen from.
+  try #require(chmod(file.path, 0) == 0)
+  defer { _ = chmod(file.path, 0o600) }
+  await model.refresh()
+  try await wait { model.issue == .denied && model.index.isEmpty }
   await model.authorize { _ in managed }
-  #expect(model.selectionError == .invalidPath)
+  #expect(model.selectionError == .invalidPath && model.index.isEmpty)
+  #expect(defaults.data(forKey: "chromeBookmarkFolder") == saved)
+  // Released again, it is read without asking, whatever a picker would have returned.
+  try #require(chmod(file.path, 0o600) == 0)
+  asked = 0
+  await model.authorize { _ in
+    asked += 1
+    return managed
+  }
+  try await wait { model.issue == nil && model.index.total == 6 }
+  #expect(asked == 0 && model.manual && model.selectionError == nil)
+  #expect(defaults.data(forKey: "chromeBookmarkFolder") == saved)
   await model.selectFolder(managed)
   #expect(model.selectionError == .invalidPath && model.index.total == 6)
   let unrelated = base.appending(path: "Empty", directoryHint: .isDirectory)

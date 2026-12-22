@@ -376,7 +376,7 @@ struct LauncherBookmarkSection: View {
           if bookmarks.enabled && bookmarks.issue == .denied {
             Button(Strings.bookmarkAuthorize) {
               Task { await bookmarks.authorize { await chooseFolder(at: $0) } }
-            }.disabled(bookmarks.running)
+            }.disabled(bookmarks.running || bookmarks.authorizing)
           } else if bookmarks.enabled && bookmarks.offersFallback {
             Button(Strings.bookmarkSelect) {
               Task {

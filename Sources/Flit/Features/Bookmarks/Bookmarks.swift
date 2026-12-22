@@ -67,7 +67,7 @@ final class Bookmarks {
     }
     set { withMutation(keyPath: \.index) { storage = newValue } }
   }
-  private var reading: Task<BookmarkSource.Snapshot, Never>?
+  private var reading: Task<(BookmarkSource.Snapshot, Data?), Never>?
   private var building: Task<(BookmarkIndex, Bool), Never>?
   private(set) var status = Status.off
   private(set) var enabled: Bool
@@ -88,6 +88,11 @@ final class Bookmarks {
   private var revision = 0
   private(set) var running = false
   private var requested = false
+  /// Told when the running reading has ended, such as an authorization waiting for its rereading.
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+  /// An authorization is under way, from the click until its picker has returned. A second
+  /// click meanwhile starts nothing: one folder is never asked for twice at a time.
+  private(set) var authorizing = false
   private var poll: Task<Void, Never>?
 
   init(
@@ -163,14 +168,59 @@ final class Bookmarks {
     }
   }
 
-  /// Confirm only the current source. A root grant must never narrow discovery to one profile.
-  func authorize(using choose: (URL) async -> URL?) async {
-    guard enabled else { return }
-    let token = selectionToken
-    let target = await Task.detached(priority: .utility) { [selection, policy, root] in
+  /// The local reference kept for a confirmed folder. It names the folder only; the system
+  /// alone decides access to it.
+  nonisolated static func reference(to url: URL) throws -> Data {
+    try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: [.pathKey])
+  }
+
+  /// The folder a stored reference names, from the data alone.
+  nonisolated static func folderPath(of data: Data) -> String? {
+    URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: data)?.path
+  }
+
+  private var referenceKey: String { manual ? Self.folderKey : Self.automaticKey }
+
+  /// The folder read now, evaluated away from the main actor.
+  private func currentFolder() async -> URL {
+    await Task.detached(priority: .utility) { [selection, policy, root] in
       selection ?? policy() ?? root
     }.value
-    guard token == selectionToken, let chosen = await choose(target), token == selectionToken else { return }
+  }
+
+  /// Reads everything once more and returns once that reading has ended. A reading still in
+  /// flight is not left behind: the request joins it and returns when the whole run is over.
+  private func reread() async {
+    guard running else {
+      await refresh(force: true)
+      return
+    }
+    forceRequested = true
+    requested = true
+    await withCheckedContinuation { waiting.append($0) }
+  }
+
+  /// Confirm only the current source. A root grant must never narrow discovery to one profile.
+  /// The folder the user confirmed before is read once more first, and only how that reading
+  /// ends decides: released again, nothing is asked; still denied, the picker opens once.
+  func authorize(using choose: (URL) async -> URL?) async {
+    guard enabled, !authorizing else { return }
+    authorizing = true
+    defer { authorizing = false }
+    let token = selectionToken
+    let target = await currentFolder()
+    guard token == selectionToken else { return }
+    if let confirmed = defaults.data(forKey: referenceKey),
+      Self.folderPath(of: confirmed) == target.chromePath
+    {
+      await reread()
+      // Switched off, another mode or source, or released meanwhile: nothing is asked.
+      let current = await currentFolder()
+      guard token == selectionToken, enabled, current.chromePath == target.chromePath,
+        issue == .denied
+      else { return }
+    }
+    guard let chosen = await choose(target), token == selectionToken else { return }
     guard chosen.isFileURL, (chosen.host(percentEncoded: false) ?? "").isEmpty,
       chosen.chromePath == target.chromePath
     else { selectionError = .invalidPath; return }
@@ -202,8 +252,8 @@ final class Bookmarks {
           let fd = try ChromeProfiles.directory(url, listing: !single)
           defer { close(fd) }
           if single { try ChromeProfiles.validateProfile(fd) }
-          let data = try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: [.pathKey])
-          guard URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: data)?.path == url.chromePath
+          let data = try Self.reference(to: url)
+          guard Self.folderPath(of: data) == url.chromePath
           else { return .failure(.invalidPath) }
           return .success(data)
         } catch { return .failure(BookmarkIssue.classify(error)) }
@@ -261,21 +311,28 @@ final class Bookmarks {
     running = true
     let token = revision
     if index.isEmpty { status = .loading }
-    defer { running = false }
+    defer {
+      running = false
+      // A request that arrived during this run, such as an authorization waiting for its
+      // rereading, continues only now that the run is over.
+      let waiters = waiting
+      waiting = []
+      waiters.forEach { $0.resume() }
+    }
     repeat {
       requested = false
       let forceRead = forceRequested
       forceRequested = false
-      let reference = activeRoot == nil || forceRead
-        ? defaults.data(forKey: manual ? Self.folderKey : Self.automaticKey) : nil
+      let reference = activeRoot == nil || forceRead ? defaults.data(forKey: referenceKey) : nil
       let exclusions = defaults.dictionary(forKey: Self.exclusionsKey) as? [String: [String]] ?? [:]
       let read = Task.detached(priority: .utility) { [source, root, policy, selection, probe] in
         let location = selection ?? policy() ?? root
         // Restore implicit user-selected access without UI, mounts or switching to a moved folder.
         let scope = BookmarkAccess.key(location)
         var target = location
+        var renewed: Data?
         if let reference, forceRead || exclusions[scope]?.contains(scope) != true,
-          URL.resourceValues(forKeys: [.pathKey], fromBookmarkData: reference)?.path == location.chromePath
+          Self.folderPath(of: reference) == location.chromePath
         {
           var stale = false
           if let restored = try? URL(
@@ -284,17 +341,32 @@ final class Bookmarks {
             restored.chromePath == location.chromePath
           {
             target = restored
+            // A replaced folder leaves its reference stale while it still names the folder.
+            // The reading decides whether it may replace the stored one.
+            if stale, let data = try? Self.reference(to: restored),
+              Self.folderPath(of: data) == location.chromePath
+            {
+              renewed = data
+            }
           }
         }
-        return await source.read(
-          root: target, single: selection != nil, force: forceRead, exclusions: exclusions, probe: probe)
+        return (
+          await source.read(
+            root: target, single: selection != nil, force: forceRead, exclusions: exclusions, probe: probe),
+          renewed
+        )
       }
       reading = read
-      let snapshot = await read.value
+      let (snapshot, renewed) = await read.value
       reading = nil
       guard token == revision, enabled else {
         resumeAfterSupersededRun()
         return
+      }
+      // Another folder may have been confirmed meanwhile, and a folder this run was denied
+      // says nothing about its reference: only a released one is replaced.
+      if let renewed, !snapshot.rootDenied, defaults.data(forKey: referenceKey) == reference {
+        defaults.set(renewed, forKey: referenceKey)
       }
       let location = snapshot.root
       if activeRoot != location {

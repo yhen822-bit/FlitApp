@@ -153,8 +153,10 @@ extension Strings {
   static let bookmarkConfirm = "允许访问"
   static let bookmarkConfirmHint = "请直接确认当前文件夹，Flit 将重新扫描书签。不要选择子文件夹。"
   static let bookmarkAccessHint = "开启时会尝试读取，macOS 可能询问是否允许。"
-  static let bookmarkDeniedHint = "已暂停自动扫描。点「授权访问…」确认当前文件夹，系统不一定另行弹窗。仍被拒绝时，请联系管理员确认限制。"
-  static let bookmarkPartialDeniedHint = "已跳过被拒绝的来源，其他配置仍会更新。点「授权访问…」确认当前文件夹，或在权限调整后立即重新扫描。"
+  static let bookmarkDeniedHint =
+    "已暂停自动扫描。点「授权访问…」：已确认过的文件夹会先重新扫描，仍被拒绝时再确认当前文件夹。是否放行由 macOS 决定，不保证长期有效；受管理的设备可能需要管理员放行。"
+  static let bookmarkPartialDeniedHint =
+    "已跳过被拒绝的来源，其他配置仍会更新。点「授权访问…」：已确认过的文件夹会先重新扫描，仍被拒绝时再确认当前文件夹，或在权限调整后立即重新扫描。"
   static let bookmarkFallback = "在 Chrome 打开 chrome://version，按「个人资料路径」选择最后一级文件夹。选择后只读取该配置，本机保留文件夹引用。"
   static let bookmarkManual = "仅所选配置"
   static let bookmarkAutomatic = "自动识别"

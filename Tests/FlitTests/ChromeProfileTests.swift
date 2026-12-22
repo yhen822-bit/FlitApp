@@ -404,6 +404,275 @@ private func metadata(_ names: [String]) throws -> Data {
   #expect(h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") != nil)
 }
 
+@Test @MainActor func bookmarkAuthorizationReusesConfirmedFolder() async throws {
+  let h = try BookmarkSearch()
+  defer { h.clean() }
+  let denied = h.root.appending(path: "Profile 1", directoryHint: .isDirectory)
+  let m = h.bookmarks
+  let asked = OSAllocatedUnfairLock(initialState: 0)
+  func pick(_ url: URL?) -> URL? {
+    asked.withLock { $0 += 1 }
+    return url
+  }
+  m.missingRetry = .milliseconds(10)
+  try #require(chmod(h.root.path, 0) == 0)
+  defer { _ = chmod(h.root.path, 0o700) }
+  m.setEnabled(true)
+  try await h.waitForIndex { m.status == .unavailable(.denied) && !m.running }
+  // Nothing was confirmed yet: the folder is asked for, and cancelling keeps that so.
+  await m.authorize { _ in pick(nil) }
+  #expect(asked.withLock { $0 } == 1 && m.issue == .denied && !m.manual)
+  try #require(chmod(h.root.path, 0o700) == 0)
+  await m.authorize { pick($0) }
+  let reference = h.defaults.data(forKey: "chromeBookmarkAutomaticFolder")
+  #expect(asked.withLock { $0 } == 2 && reference != nil)
+  #expect(m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false))
+  // After a restart one profile is denied: the folder is asked for again, and cancelling
+  // still keeps the confirmed reference.
+  let cold = Bookmarks(defaults: h.defaults, root: h.root)
+  defer { cold.setEnabled(false) }
+  try #require(chmod(denied.path, 0) == 0)
+  defer { _ = chmod(denied.path, 0o700) }
+  await cold.refresh(force: true)
+  #expect(cold.issue == .denied && !cold.rootDenied && cold.index.total == 6)
+  await cold.authorize { _ in pick(nil) }
+  #expect(asked.withLock { $0 } == 3 && cold.issue == .denied && cold.selectionError == nil)
+  #expect(h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") == reference)
+  // Access released, as after a change in the system settings: the confirmed folder is read
+  // once more and the picker stays closed, whatever it would have returned.
+  try #require(chmod(denied.path, 0o700) == 0)
+  await cold.authorize { _ in pick(h.root.appending(path: "Default")) }
+  #expect(asked.withLock { $0 } == 3 && cold.issue == nil && cold.selectionError == nil)
+  #expect(cold.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false))
+  #expect(!cold.manual && h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") == reference)
+}
+
+@Test @MainActor func bookmarkAuthorizationReferenceRenewed() async throws {
+  let h = try BookmarkSearch()
+  defer { h.clean() }
+  let manager = FileManager.default
+  let managed = h.root.appending(path: "Managed", directoryHint: .isDirectory)
+  let moved = h.root.appending(path: "Moved", directoryHint: .isDirectory)
+  try BookmarkFixture.write(to: managed)
+  let ready = { (model: Bookmarks) in
+    model.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false) && !model.running
+  }
+  let m = Bookmarks(defaults: h.defaults, root: h.root, policy: { managed })
+  defer { m.setEnabled(false) }
+  m.setEnabled(true)
+  try await h.waitForIndex { ready(m) }
+  await m.authorize { $0 }
+  let first = h.defaults.data(forKey: "chromeBookmarkAutomaticFolder")
+  #expect(first != nil && Bookmarks.folderPath(of: first!) == managed.chromePath)
+  // Chrome replaces the folder. The reference still names it and resolves stale.
+  try manager.moveItem(at: managed, to: moved)
+  try BookmarkFixture.write(to: managed)
+  let cold = Bookmarks(defaults: h.defaults, root: h.root, policy: { managed })
+  defer { cold.setEnabled(false) }
+  // A folder this reading was denied says nothing about its reference: it stays as it was.
+  try #require(chmod(managed.path, 0) == 0)
+  await cold.refresh()
+  #expect(cold.rootDenied && cold.issue == .denied)
+  #expect(h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") == first)
+  // Released, the reading keeps the stale reference current. The reading itself is as before.
+  try #require(chmod(managed.path, 0o700) == 0)
+  await cold.refresh(force: true)
+  let second = h.defaults.data(forKey: "chromeBookmarkAutomaticFolder")
+  #expect(second != nil && second != first)
+  #expect(Bookmarks.folderPath(of: second!) == managed.chromePath)
+  #expect(ready(cold) && !cold.manual)
+  // A current reference is left alone.
+  let again = Bookmarks(defaults: h.defaults, root: h.root, policy: { managed })
+  defer { again.setEnabled(false) }
+  await again.refresh()
+  #expect(h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") == second && ready(again))
+}
+
+/// Holds one reading of a folder inside its scan until the test lets it go, so that the test
+/// can act while that reading is in flight. The wait ends by itself should a test let go of it.
+private struct ReadingGate: Sendable {
+  private let folder: String
+  private let holding = OSAllocatedUnfairLock(initialState: false)
+  private let readings = OSAllocatedUnfairLock(initialState: 0)
+  private let release = DispatchSemaphore(value: 0)
+
+  init(folder: String) { self.folder = folder }
+
+  var probe: BookmarkAccess.Probe {
+    { [folder, holding, readings, release] url in
+      guard url.chromePath == folder, holding.withLock({ $0 }) else { return }
+      readings.withLock { $0 += 1 }
+      _ = release.wait(timeout: .now() + .seconds(5))
+    }
+  }
+
+  var held: Int { readings.withLock { $0 } }
+
+  func hold() { holding.withLock { $0 = true } }
+
+  func open() {
+    holding.withLock { $0 = false }
+    release.signal()
+  }
+}
+
+/// Confirms the root, then denies and releases one profile: from here on only the stored
+/// exclusion keeps that profile out of the index, as after a relaunch.
+@MainActor
+private func confirmedThenReleased(_ m: Bookmarks, denied: URL, in h: BookmarkSearch) async throws {
+  m.setEnabled(true)
+  try await h.waitForIndex {
+    m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false) && !m.running
+  }
+  await m.authorize { $0 }
+  try #require(m.selectionError == nil && !m.manual)
+  try #require(chmod(denied.path, 0) == 0)
+  await m.refresh(force: true)
+  try #require(m.issue == .denied && !m.rootDenied && m.index.total == 6)
+  try #require(chmod(denied.path, 0o700) == 0)
+}
+
+/// Starts a reading of the root and leaves it inside its scan.
+@MainActor
+private func holdReading(_ m: Bookmarks, _ gate: ReadingGate, in h: BookmarkSearch) async throws {
+  gate.hold()
+  Task { await m.refresh() }
+  try await h.waitForIndex { m.running && gate.held == 1 }
+}
+
+/// Presses the button while the held reading is out, then once more. Returns the first press.
+@MainActor
+private func pressTwice(_ m: Bookmarks, asked: OSAllocatedUnfairLock<Int>, in h: BookmarkSearch)
+  async throws -> Task<Void, Never>
+{
+  let press = Task {
+    await m.authorize { _ in
+      asked.withLock { $0 += 1 }
+      return nil
+    }
+  }
+  try await h.waitForIndex { m.authorizing }
+  await m.authorize { _ in
+    asked.withLock { $0 += 1 }
+    return nil
+  }
+  return press
+}
+
+@Test @MainActor func bookmarkAuthorizationWaitsForReading() async throws {
+  let h = try BookmarkSearch()
+  defer { h.clean() }
+  let gate = ReadingGate(folder: h.root.chromePath)
+  let m = Bookmarks(defaults: h.defaults, root: h.root, probe: gate.probe)
+  defer { m.setEnabled(false) }
+  let denied = h.root.appending(path: "Profile 1", directoryHint: .isDirectory)
+  try await confirmedThenReleased(m, denied: denied, in: h)
+  let reference = h.defaults.data(forKey: "chromeBookmarkAutomaticFolder")
+  try await holdReading(m, gate, in: h)
+  let asked = OSAllocatedUnfairLock(initialState: 0)
+  let press = try await pressTwice(m, asked: asked, in: h)
+  try await Task.sleep(for: .milliseconds(100))
+  // The last result still says denied, but its reading is out: nothing is asked from it.
+  #expect(asked.withLock { $0 } == 0 && m.authorizing && m.running && m.issue == .denied)
+  gate.open()
+  await press.value
+  // The held reading was folded into the rereading, which found the folder released.
+  #expect(asked.withLock { $0 } == 0 && !m.authorizing && !m.running && m.issue == nil)
+  #expect(m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false))
+  #expect(h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") == reference)
+}
+
+@Test @MainActor func bookmarkAuthorizationAsksOnceWhenStillDenied() async throws {
+  let h = try BookmarkSearch()
+  defer { h.clean() }
+  let gate = ReadingGate(folder: h.root.chromePath)
+  let m = Bookmarks(defaults: h.defaults, root: h.root, probe: gate.probe)
+  defer { m.setEnabled(false) }
+  let denied = h.root.appending(path: "Profile 1", directoryHint: .isDirectory)
+  try await confirmedThenReleased(m, denied: denied, in: h)
+  let reference = h.defaults.data(forKey: "chromeBookmarkAutomaticFolder")
+  try #require(chmod(denied.path, 0) == 0)
+  defer { _ = chmod(denied.path, 0o700) }
+  try await holdReading(m, gate, in: h)
+  let asked = OSAllocatedUnfairLock(initialState: 0)
+  let press = try await pressTwice(m, asked: asked, in: h)
+  #expect(asked.withLock { $0 } == 0)
+  gate.open()
+  await press.value
+  // Reread and still denied: asked once for two clicks. Cancelling keeps everything.
+  #expect(asked.withLock { $0 } == 1 && !m.authorizing && !m.running)
+  #expect(m.issue == .denied && !m.rootDenied && m.index.total == 6 && m.selectionError == nil)
+  #expect(h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") == reference)
+}
+
+@Test @MainActor func bookmarkAuthorizationEndsWhenSwitchedOff() async throws {
+  let h = try BookmarkSearch()
+  defer { h.clean() }
+  let gate = ReadingGate(folder: h.root.chromePath)
+  let m = Bookmarks(defaults: h.defaults, root: h.root, probe: gate.probe)
+  let denied = h.root.appending(path: "Profile 1", directoryHint: .isDirectory)
+  try await confirmedThenReleased(m, denied: denied, in: h)
+  try await holdReading(m, gate, in: h)
+  let asked = OSAllocatedUnfairLock(initialState: 0)
+  let press = try await pressTwice(m, asked: asked, in: h)
+  m.setEnabled(false)
+  #expect(m.status == .off && m.index.isEmpty)
+  gate.open()
+  await press.value
+  #expect(asked.withLock { $0 } == 0 && !m.authorizing && !m.running && m.status == .off)
+}
+
+@Test @MainActor func bookmarkAuthorizationEndsWhenFolderReplaced() async throws {
+  let h = try BookmarkSearch()
+  defer { h.clean() }
+  let gate = ReadingGate(folder: h.root.chromePath)
+  let m = Bookmarks(defaults: h.defaults, root: h.root, probe: gate.probe)
+  defer { m.setEnabled(false) }
+  let denied = h.root.appending(path: "Profile 1", directoryHint: .isDirectory)
+  try await confirmedThenReleased(m, denied: denied, in: h)
+  try await holdReading(m, gate, in: h)
+  let asked = OSAllocatedUnfairLock(initialState: 0)
+  let press = try await pressTwice(m, asked: asked, in: h)
+  await m.selectFolder(h.root.appending(path: "Default", directoryHint: .isDirectory))
+  gate.open()
+  await press.value
+  try await h.waitForIndex { m.manual && !m.running && m.index.entries.count == 6 }
+  // The root was asked for and another folder was chosen meanwhile: the root is not asked for.
+  #expect(asked.withLock { $0 } == 0 && !m.authorizing && m.selectionError == nil)
+  #expect(h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") == nil)
+}
+
+@Test @MainActor func bookmarkAuthorizationEndsWhenSourceChanges() async throws {
+  let h = try BookmarkSearch()
+  defer { h.clean() }
+  let managed = h.root.appending(path: "Managed", directoryHint: .isDirectory)
+  let other = h.root.appending(path: "Other", directoryHint: .isDirectory)
+  try BookmarkFixture.write(to: managed)
+  try BookmarkFixture.write(to: other)
+  let current = OSAllocatedUnfairLock(initialState: managed)
+  let gate = ReadingGate(folder: managed.chromePath)
+  let m = Bookmarks(defaults: h.defaults, root: h.root, policy: { current.withLock { $0 } }, probe: gate.probe)
+  defer { m.setEnabled(false) }
+  try await confirmedThenReleased(m, denied: managed.appending(path: "Profile 1"), in: h)
+  let reference = h.defaults.data(forKey: "chromeBookmarkAutomaticFolder")
+  try await holdReading(m, gate, in: h)
+  let asked = OSAllocatedUnfairLock(initialState: 0)
+  let press = try await pressTwice(m, asked: asked, in: h)
+  // The source changes to a folder that is denied outright.
+  try #require(chmod(other.path, 0) == 0)
+  defer { _ = chmod(other.path, 0o700) }
+  current.withLock { $0 = other }
+  gate.open()
+  await press.value
+  try await h.waitForIndex { m.rootDenied && !m.running }
+  // Denied, but not the folder that was asked for: nothing is asked for either.
+  #expect(asked.withLock { $0 } == 0 && !m.authorizing && m.issue == .denied && m.index.isEmpty)
+  #expect(h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") == reference)
+  current.withLock { $0 = managed }
+  await m.refresh()
+  #expect(!m.rootDenied && m.issue == .denied && m.index.total == 6)
+}
+
 @Test @MainActor func bookmarkAuthorizationIsolatedDenials() async throws {
   let h = try BookmarkSearch()
   defer { h.clean() }
