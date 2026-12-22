@@ -150,8 +150,12 @@ final class Hotkeys {
   }
 
   private var active: [String: Shortcut] {
-    values.filter { !Self.retired.contains($0.key) }
+    values.filter { !Self.retired.contains($0.key) && !gated.contains($0.key) }
   }
+
+  /// Bindings whose feature is switched off. They stay saved and are neither
+  /// registered nor treated as a conflict until the feature is switched on.
+  private var gated: Set<String> = []
 
   func start() {
     for (id, shortcut) in active {
@@ -159,16 +163,40 @@ final class Hotkeys {
     }
   }
 
+  /// Registers a saved binding, or releases it, with the feature it belongs to.
+  func setEnabled(_ enabled: Bool, for id: String) {
+    guard !Self.retired.contains(id) else { return }
+    if enabled {
+      gated.remove(id)
+      guard let shortcut = values[id] else { unavailable.remove(id); return }
+      if replace(id, shortcut) { unavailable.remove(id) } else { unavailable.insert(id) }
+    } else {
+      gated.insert(id)
+      unavailable.remove(id)
+      _ = replace(id, nil)
+    }
+  }
+
+  /// Offers a combination to a feature the user just switched on, when nothing
+  /// else in use has it. An existing binding is never replaced.
+  func installDefault(_ shortcut: Shortcut, for id: String) {
+    guard values[id] == nil, !active.contains(where: { $0.key != id && $0.value == shortcut })
+    else { return }
+    assign(shortcut, to: id)
+  }
+
   func assign(_ shortcut: Shortcut?, to id: String) {
     guard !Self.retired.contains(id) else { return }
     cancel()
     lastFailure = nil
     if shortcut == values[id] {
-      if unavailable.contains(id), replace(id, shortcut) { unavailable.remove(id) }
+      if unavailable.contains(id), gated.contains(id) || replace(id, shortcut) {
+        unavailable.remove(id)
+      }
       return
     }
     guard !active.contains(where: { $0.key != id && $0.value == shortcut }),
-      replace(id, shortcut)
+      gated.contains(id) || replace(id, shortcut)
     else {
       lastFailure = (id, Strings.conflict)
       return
@@ -180,7 +208,9 @@ final class Hotkeys {
       values = updated
       unavailable.remove(id)
     } catch {
-      if !replace(id, values[id]) {
+      if gated.contains(id) {
+        unavailable.remove(id)
+      } else if !replace(id, values[id]) {
         _ = replace(id, nil)
         unavailable.insert(id)
       } else {

@@ -5,8 +5,9 @@ import Testing
 @testable import Flit
 
 @Test func updateRouteBelongsToGeneral() {
-  #expect(SettingsPage.sidebar == [.general, .launcher, .apps, .clipboard, .capture, .links, .windows])
-  #expect(SettingsPage.allCases.count == 8)
+  #expect(SettingsPage.sidebar == [.general, .launcher, .apps, .clipboard, .capture, .selectionBar, .links, .windows])
+  #expect(SettingsPage.allCases.count == 9)
+  #expect(SettingsPage.selectionBar.label == (Strings.selectionBar, "text.cursor"))
   #expect(SettingsPage.updates.selection == .general)
   #expect(SettingsPage.updates.label.name == Strings.general)
   for page in SettingsPage.sidebar { #expect(page.selection == page) }

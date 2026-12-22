@@ -192,6 +192,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     guard !state.shots.capturing else { return }
     // A recognized result owns the keyboard until it closes.
     state.shots.text.dismiss()
+    state.selectionBar.dismiss()
     if visible {
       hide()
       return

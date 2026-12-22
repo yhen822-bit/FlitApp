@@ -69,6 +69,8 @@ private final class CapturePanel: NSPanel {
 final class ScreenshotController: NSObject {
   weak var launcher: Launcher?
   weak var reviewing: SelectionView?
+  // The bar gives way to a capture and to a recognized result.
+  weak var selectionBar: SelectionBarController?
   var readShot: ShotOCR.Reader?
   let text = ShotTextController()
   var exports = 0
@@ -114,6 +116,7 @@ final class ScreenshotController: NSObject {
   private func beginCapture() {
     guard !capturing else { return }
     text.dismiss()
+    selectionBar?.dismiss()
     capturing = true
     pins.capturing = true
     launcher?.beginCapture()
@@ -141,6 +144,7 @@ final class ScreenshotController: NSObject {
     if let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: anchor.midX, y: anchor.midY)) })
       ?? NSScreen.screens.first(where: { $0.frame.intersects(anchor) }) ?? NSScreen.main
     {
+      selectionBar?.dismiss()
       shown = text.show(value, at: anchor, visibleFrame: screen.visibleFrame) { [weak self] in
         self?.launcher?.endCapture()
       }

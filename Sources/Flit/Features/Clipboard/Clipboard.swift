@@ -15,7 +15,16 @@ enum Board {
   // Child tasks inherit the case's pasteboard and its associated write state.
   // AppKit callbacks outside a test scope keep the process default.
   @TaskLocal static var scoped: Context?
-  private static let process = Context(Preferences.testSuite == nil ? .general : .withUniqueName())
+  // An inspection names its private board in FLIT_TEST_BOARD so that its harness
+  // can read back what a feature copied. Never the general pasteboard.
+  private static let process = Context(
+    Preferences.testSuite == nil ? .general : testBoard())
+  private static func testBoard() -> NSPasteboard {
+    guard let name = ProcessInfo.processInfo.environment["FLIT_TEST_BOARD"], !name.isEmpty,
+      name.hasPrefix("Flit.Test.")
+    else { return .withUniqueName() }
+    return NSPasteboard(name: .init(name))
+  }
   private static var context: Context { scoped ?? process }
   static var current: NSPasteboard { context.board }
   static var ownCount: Int? {

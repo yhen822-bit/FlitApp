@@ -33,8 +33,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     item.button?.toolTip = "Flit"
     launcher.openSettings = { [weak self] in self?.settings() }
     if !CommandLine.arguments.contains("--smoke-test") { state.catalog.start() }
+    state.selectionBar.blocked = { [weak self] in
+      guard let self else { return false }
+      return self.launcher.visible || self.state.shots.capturing || self.state.keys.recording != nil
+        || self.settingsWindow?.isVisible == true || NSApp.modalWindow != nil
+    }
+    state.shots.selectionBar = state.selectionBar
+    state.selectionBar.configure(SelectionBarController.saved(), keys: state.keys)
     CarbonRegistry.shared.action = { [weak self] name in
-      guard let self, !self.state.shots.capturing, !self.state.keys.consumeRecording(name) else { return }
+      guard let self else { return }
+      if self.state.selectionBar.route(name) { return }
+      self.state.selectionBar.dismiss()
+      guard !self.state.shots.capturing, !self.state.keys.consumeRecording(name) else { return }
       if name.hasPrefix("app:") {
         self.launcher.hide()
         self.state.catalog.toggleApplication(name)
@@ -62,11 +72,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     installMainMenu()
     Task {
       do {
+        // Images of the selection bar over synthetic pages, then exit.
+        if let index = CommandLine.arguments.firstIndex(of: "--render-selection"),
+          CommandLine.arguments.indices.contains(index + 1), Preferences.testSuite != nil
+        {
+          await SelectionBarController.renderPreviews(
+            to: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
+          if let suite = Preferences.testSuite {
+            Preferences.current.removePersistentDomain(forName: suite)
+          }
+          exit(0)
+        }
         let smoke = CommandLine.arguments.contains("--smoke-test")
         let inspectUI = CommandLine.arguments.contains("--inspect-ui")
         let root: URL
         if let session = Preferences.inspectionID {
           root = FileManager.default.temporaryDirectory.appending(path: "Flit.Test." + session)
+          // An inspection session renders either appearance without touching System Settings.
+          if let name = ProcessInfo.processInfo.environment["FLIT_INSPECTION_APPEARANCE"],
+            !name.isEmpty, let appearance = NSAppearance(named: NSAppearance.Name(name))
+          {
+            NSApp.appearance = appearance
+          }
         } else {
           root =
             smoke || inspectUI
@@ -200,7 +227,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     state.updates.canRestart = { [weak self] background in
       guard let self else { return false }
       guard !self.termination.requested && self.state.writes.isEmpty && !self.state.links.editing && !self.state.links.busy
-        && !self.state.shots.blocksRestart && !self.launcher.visible && NSApp.modalWindow == nil
+        && !self.state.shots.blocksRestart && !self.state.selectionBar.isActive
+        && !self.launcher.visible && NSApp.modalWindow == nil
         && self.settingsWindow?.attachedSheet == nil && self.state.keys.recording == nil
         && self.launcher.windowActions.outstanding == 0
         && self.state.clipboard.pendingOperations == 0 else { return false }
@@ -301,7 +329,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     panel.showNotice(for: 10)
   }
 
-  @objc func toggleLauncher() { launcher.toggle() }
+  @objc func toggleLauncher() {
+    state.selectionBar.dismiss()
+    launcher.toggle()
+  }
 
   @objc func history() { launcher.showHistory() }
   @objc func capture() {
@@ -318,6 +349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   @objc func settings() {
+    state.selectionBar.dismiss()
     if state.settingsPage.selection == .general { state.settingsPage = .general }
     showSettingsWindow()
   }

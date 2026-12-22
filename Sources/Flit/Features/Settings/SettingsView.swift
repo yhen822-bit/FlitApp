@@ -28,11 +28,13 @@ final class AppState {
   }
   let shots = ScreenshotController()
   let clipboard = Clipboard()
+  // Off by default and inert until the user enables it in Settings.
+  let selectionBar = SelectionBarController()
   let keys = Hotkeys { CarbonRegistry.shared.replace($0, $1) }
 }
 
 enum SettingsPage: CaseIterable, Identifiable {
-  case general, updates, launcher, apps, clipboard, capture, links, windows
+  case general, updates, launcher, apps, clipboard, capture, selectionBar, links, windows
   // Keep the old update route as a deep link into General.
   static let sidebar = allCases.filter { $0 != .updates }
   var selection: Self { self == .updates ? .general : self }
@@ -45,6 +47,7 @@ enum SettingsPage: CaseIterable, Identifiable {
     case .links: (Strings.links, "link")
     case .launcher: (Strings.launcherSection, "magnifyingglass")
     case .capture: (Strings.capture, "viewfinder")
+    case .selectionBar: (Strings.selectionBar, "text.cursor")
     case .windows: (Strings.window, "macwindow")
     }
   }
@@ -77,6 +80,7 @@ struct SettingsView: View {
           case .windows: windows
           case .launcher: launchOptions
           case .capture: captureOptions
+          case .selectionBar: SelectionSettingsView(controller: state.selectionBar, keys: state.keys)
           }
         }.scrollContentBackground(.hidden)
           .frame(maxWidth: .infinity, maxHeight: .infinity)

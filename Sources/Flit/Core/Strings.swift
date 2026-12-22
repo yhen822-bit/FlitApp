@@ -296,3 +296,34 @@ extension Strings {
   static let ink = "标注颜色"
   static let typeHere = "输入文字后点击图片放置"
 }
+
+extension Strings {
+  static let selectionBar = "划词"
+  static let selectionEnabled = "启用划词浮条"
+  static let selectionEnabledHint =
+    "默认关闭，不沿用 0.5.15 及更早版本的划词设置。只在选区、前台应用和窗口都能核实时显示浮条；不抢焦点，不模拟复制，不读取剪贴板，不联网，也不记录选中的文字。"
+  static let selectionTriggers = "触发方式"
+  static let selectionHotkey = "按需显示浮条"
+  static let selectionDrag = "拖选文字后显示"
+  static let selectionDoubleClick = "双击选词后显示"
+  static let selectionGestureHint =
+    "快捷键随时可按；鼠标动作需单独打开。没有选区或应用不提供选区时会说明原因，并提供粘贴文字的入口。"
+  static let selectionBundleID = "应用标识符（如 com.example.Editor）"
+  static let selectionAdd = "添加"
+  static let selectionExcludedHint = "这些应用中不读取、不提示。密码管理器始终排除。"
+  static let selectionPrivacy = "隐私"
+  static let selectionPrivacyHint =
+    "算式、单位、时间和文字转换都在本机完成。点按单元格才会写入剪贴板；Esc、点击其他位置或切换应用会关闭浮条。"
+  static let selectionNothing = "没有选中文字"
+  static let selectionPermission = "需要辅助功能权限才能读取选中的文字"
+  static let selectionUnsupported = "此应用不提供可读取的选区"
+  static let selectionReading = "正在读取选区…"
+  static let selectionCopy = "复制"
+  static let selectionCopyHint = "复制选中的文字"
+  static let selectionMore = "更多"
+  static let selectionPaste = "粘贴文字…"
+  static let selectionPasteHint = "不读取剪贴板：由你粘贴或输入文字"
+  static let selectionInputPlaceholder = "按 ⌘V 粘贴，或输入文字"
+  static let selectionPasteButton = "粘贴"
+  static let selectionOpenSettings = "打开系统设置"
+}
