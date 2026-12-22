@@ -15,8 +15,9 @@ private struct Fixture: Error {}
   private var slow = false
   private var warmed: [pid_t] = []
   // Reachable from the test while a reading keeps this actor busy.
-  private let watches = OSAllocatedUnfairLock<(listeners: [UInt: @Sendable () -> Void], presses: [pid_t])>(
-    initialState: ([:], []))
+  private let watches = OSAllocatedUnfairLock<
+    (listeners: [UInt: @Sendable () -> Void], presses: [pid_t], watched: Set<UInt>)
+  >(initialState: ([:], [], []))
   private var nextWatch: UInt = 0
 
   func read(pid: pid_t, limit: Int) -> SelectionReading {
@@ -37,7 +38,7 @@ private struct Fixture: Error {}
   func watch(pid: pid_t, change: @escaping @Sendable () -> Void) -> UInt? {
     nextWatch += 1
     let id = nextWatch
-    watches.withLock { $0.listeners[id] = change }
+    watches.withLock { $0.listeners[id] = change; $0.watched.insert(id) }
     return id
   }
 
@@ -48,7 +49,10 @@ private struct Fixture: Error {}
     return id
   }
 
-  func unwatch(_ id: UInt) { watches.withLock { $0.listeners[id] = nil } }
+  func unwatch(_ id: UInt) { watches.withLock { $0.listeners[id] = nil; $0.watched.remove(id) } }
+
+  /// Whether a watch of the source is in place yet.
+  nonisolated var watching: Bool { watches.withLock { !$0.watched.isEmpty } }
 
   // What the wait after a request ends with; the real reader asks `valid` before
   // every reading and returns nil as soon as it is refused.
@@ -873,7 +877,10 @@ func selectionGestureReadsOnWhenAWarmHostHesitates(_ release: SelectionGesture.R
     #expect(controller.isActive)
     switch end {
     case 0: controller.handle(try click(1))
-    case 1: source.change()
+    case 1:
+      // The watch of the presented bar hears the change.
+      await until { source.watching }
+      source.change()
     default:
       controller.candidate = { (pid: 99, "com.apple.other") }
       controller.handle(try click(1))

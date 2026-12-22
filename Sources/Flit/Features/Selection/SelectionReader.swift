@@ -322,10 +322,12 @@ struct SelectionReading: Equatable, Sendable {
   /// own text: the selection is whole only where the reported text is the node's
   /// text inside the reported range. That value is the one ever read, and only
   /// of the node the selection ends in. A text field reports its own selection,
-  /// which is whole. Anything else, including an area whose text nodes stay
-  /// hidden and which reports only its own string, is not offered. Only roles
-  /// that can hold text are asked, and only for their range, text and bounds.
-  /// `own` is the range the area reported before.
+  /// which is whole. A group, a link or a heading that reports the selection
+  /// holds its end and has its text in a child, so only the children are
+  /// searched from there. Anything else, including an area whose text nodes
+  /// stay hidden and which reports only its own string, is not offered. Only
+  /// roles that can hold text are asked, and only for their range, text and
+  /// bounds. `own` is the range the area reported before.
   private func webAreaReading(
     _ area: AXUIElement, pid: pid_t, limit: Int, anchor: CGRect?, own: CFTypeRef?
   ) -> SelectionReading {
@@ -343,21 +345,25 @@ struct SelectionReading: Equatable, Sendable {
         if whole == nil { whole = found }
         // A node reporting other than its ancestors does not line up with them.
         guard found.text == whole?.text else { return unverified(whole, anchor: anchor) }
-        if Self.controlRoles.contains(role) {
+        switch role {
+        case "AXTextArea", "AXTextField":
           // A text field reports its own selection, whole.
           return verified(found, bounds: found.bounds, anchor: anchor)
-        }
-        if role != "AXGroup" {
+        case "AXStaticText":
           // Whole only when the node's own text, inside the reported range, is
           // the reported text; otherwise the selection reaches beyond the node.
           guard let value = copy(element, kAXValueAttribute).1 as? String,
             Self.part(of: value, range: found.range) == found.text
           else { return unverified(whole, anchor: anchor) }
           return verified(found, bounds: found.bounds, anchor: anchor)
+        case "AXGroup", "AXLink", "AXHeading":
+          // A group, link or heading reporting the selection holds its end, and
+          // has its text in a child; the children say more.
+          stack = (copy(element, kAXChildrenAttribute).1 as? [AXUIElement] ?? []).reversed()
+          continue
+        default:
+          return unverified(whole, anchor: anchor)
         }
-        // A group reporting the selection holds its end; its children say more.
-        stack = (copy(element, kAXChildrenAttribute).1 as? [AXUIElement] ?? []).reversed()
-        continue
       }
       if let children = copy(element, kAXChildrenAttribute).1 as? [AXUIElement] {
         // Pop in document order.
