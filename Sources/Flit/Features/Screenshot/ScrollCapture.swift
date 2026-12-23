@@ -16,7 +16,8 @@ extension Strings {
   static let scrollUnstable = "画面持续变化。请等待加载完成，避开动画后重试。"
   static let scrollMismatch = "未找到足够重叠的内容。请增大选区高度，避开跳页和动画后重试。"
   static let scrollRepeated = "重复内容或空白过多，无法确定滚动距离。请框入有明显区别的正文。"
-  static let scrollEdges = "正文和边缘未同步滚动。请重新框选正文，避开固定栏和滚动条。"
+  static let scrollEdgeNames: [ScrollEdge: String] = [.top: "顶部", .bottom: "底部", .left: "左侧", .right: "右侧"]
+  static let scrollEdges = "正文滚动了，但选区%@没有随之移动。请重新框选正文，避开固定栏和滚动条。"
   static let scrollLimit = "已超出截图大小或滚动次数限制，请缩小选区或分段截图。"
   static let scrollStill = "未检测到滚动，请确认内容可向下滚动并检查辅助功能权限。"
 }
@@ -150,6 +151,12 @@ enum ScrollLoop {
     scroll: @MainActor @Sendable () throws -> Bool,
     delay: Duration = .milliseconds(120)
   ) async throws -> ShotImage {
+    // A frame at rest follows from the previous one, or the page has not moved. An overlay
+    // scroller inside the selection is at rest too while it shows and holds, before it fades
+    // some 1.3 seconds after the scroll; such a frame joins to nothing. So a frame at rest
+    // that neither joins nor repeats waits for the rest of the window, and is judged at its
+    // end: by then the scroller is gone and the frame joins, or a bar that stays is refused.
+    // The first frame is what every other frame joins to, and waits the whole window as well.
     func stable(after previous: ScrollFrame? = nil) async throws -> ScrollFrame {
       var anchor: ScrollFrame?
       var consecutive = 0
@@ -164,10 +171,12 @@ enum ScrollLoop {
         }
         // Old frames can arrive after posting the wheel event. Do not queue another
         // event on a short plateau, or compare only adjacent frames during a fade.
-        if consecutive >= 3 {
-          if let previous, attempt < 12, try frame.isStill(comparedTo: previous) { continue }
-          return frame
+        guard consecutive >= 3, previous != nil || attempt == 12 else { continue }
+        if let previous, attempt < 12 {
+          if try frame.isStill(comparedTo: previous) { continue }
+          if (try? frame.advance(from: previous)) == nil { continue }
         }
+        return frame
       }
       throw ScrollFailure.unstable
     }

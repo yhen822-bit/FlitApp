@@ -67,9 +67,9 @@ private struct TextPage {
 
 @Test func scrollRejectsOcclusionsAndChecksSeam() throws {
   let page = try TextPage()
-  for overlay in [TextPage.Overlay.header, .footer, .thumb] {
+  for (overlay, side) in [(TextPage.Overlay.header, ScrollEdge.top), (.footer, .bottom), (.thumb, .right)] {
     let first = try ScrollFrame(page.crop(0, overlay))
-    #expect(throws: ScrollFailure.edges) {
+    #expect(throws: ScrollFailure.edges([side])) {
       try ScrollFrame(page.crop(120, overlay)).advance(from: first)
     }
   }
@@ -95,13 +95,17 @@ private struct TextPage {
 @Test @MainActor func scrollDelayedAndNoisyFrames() async throws {
   let page = try TextPage()
   let old = try page.crop(0), clean = try page.crop(120), noise = try page.crop(120, .rounding)
-  var captures = 0, events = 0
+  var captures = 0, events = 0, after = 0
   let result = try await ScrollLoop.run(snapshot: {
     captures += 1
-    if captures <= 7 { return old }
-    return captures.isMultiple(of: 2) ? noise : clean
+    // The first frame waits for its whole window; four frames after the event still show the
+    // old page.
+    guard events > 0 else { return old }
+    after += 1
+    if after <= 4 { return old }
+    return after.isMultiple(of: 2) ? noise : clean
   }, scroll: { events += 1; return events == 1 }, delay: .zero)
-  #expect(events == 2 && captures == 10)
+  #expect(events == 2 && captures == 19)
   #expect(try ScrollFrame(result.original) == ScrollFrame(page.crop(0, extra: 120)))
 }
 

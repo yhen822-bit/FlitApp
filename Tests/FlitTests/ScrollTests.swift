@@ -106,6 +106,59 @@ private func stripe(_ offset: Int, height: Int = 120, period: Int = 251) throws 
   #expect(events == 3)
 }
 
+// A page of rows as a scroller sees it: the left 190 columns change from row to row, and a
+// thumb `contrast` levels below white lies in the right 10 columns while it shows.
+private func thumbPage(_ offset: Int, height: Int = 300, thumb: (top: Int, contrast: Int)? = nil) throws -> CGImage {
+  let ctx = try ShotImage.bitmap(200, height)
+  for row in 0..<height {
+    ctx.setFillColor(CGColor(red: CGFloat((offset + row) % 251) / 255, green: 0, blue: 0, alpha: 1))
+    ctx.fill(CGRect(x: 0, y: height - row - 1, width: 200, height: 1))
+  }
+  if let thumb {
+    let shade = CGFloat(255 - thumb.contrast) / 255
+    ctx.setFillColor(CGColor(red: shade, green: shade, blue: shade, alpha: 1))
+    ctx.fill(CGRect(x: 190, y: height - (thumb.top - offset) - 80, width: 10, height: 80))
+  }
+  return try #require(ctx.makeImage())
+}
+
+@Test @MainActor func scrollWaitsOutAnOverlayScroller() async throws {
+  // An overlay scroller inside the selection, as measured: it shows with the scroll, holds
+  // still for a moment, then fades and is gone about 1.3 seconds later. The frames while it
+  // holds are at rest, and join to nothing; the step must be taken after it has faded.
+  let holding = try thumbPage(0, thumb: (20, 60)), clean = try thumbPage(0)
+  let fading = try [40, 20, 8].map { try thumbPage(0, thumb: (20, $0)) }
+  let moved = try thumbPage(60, thumb: (50, 60)), movedClean = try thumbPage(60)
+  let movedFading = try [40, 20, 8].map { try thumbPage(60, thumb: (50, $0)) }
+  var captures = 0, events = 0, after = 0
+  let image = try await ScrollLoop.run(snapshot: {
+    captures += 1
+    if events == 0 { return captures <= 3 ? holding : captures <= 6 ? fading[captures - 4] : clean }
+    after += 1
+    if after <= 4 { return moved }
+    return after <= 7 ? movedFading[after - 5] : movedClean
+  }, scroll: { events += 1; return events == 1 }, delay: .zero)
+  #expect(events == 2 && captures == 22)
+  #expect(try ScrollFrame(image.original) == ScrollFrame(thumbPage(0, height: 360)))
+}
+
+@Test @MainActor func scrollRefusesAScrollerThatStays() async throws {
+  // A scroller that never fades is a bar that does not move with the page: refused at the end
+  // of the window, with the side named.
+  let first = try thumbPage(0, thumb: (20, 60)), next = try thumbPage(60, thumb: (50, 60))
+  var captures = 0, events = 0
+  do {
+    _ = try await ScrollLoop.run(snapshot: {
+      captures += 1
+      return events == 0 ? first : next
+    }, scroll: { events += 1; return true }, delay: .zero)
+    Issue.record("A scroller that stays must be refused")
+  } catch let failure as ScrollFailure {
+    #expect(failure == .edges([.right]))
+  }
+  #expect(events == 1 && captures == 24)
+}
+
 @Test func scrollPinnedWindowRequiresMatchingHit() throws {
   let frame = CGRect(x: -1024, y: -400, width: 1024, height: 800)
   let area = frame.insetBy(dx: 60, dy: 40)
@@ -131,16 +184,23 @@ private final class StripeSource: ScrollSource {
   weak var controller: ScreenshotController?
   var steps = 0
   var captures = 0
+  // Captures since the last scroll event.
+  var after = 0
   var errors = [String]()
   var selection: CGRect?
 
   init(_ scenario: Scenario) { self.scenario = scenario }
 
-  func scroll() throws { steps += 1 }
+  func scroll() throws {
+    steps += 1
+    after = 0
+  }
 
   func snapshot() async throws -> CGImage {
     captures += 1
-    if steps == 2 && captures == 7 {
+    after += 1
+    // The first frame of the second step: twelve for the first frame, three for the first step.
+    if steps == 2 && after == 1 {
       switch scenario {
       case .bottom: break
       case .stop: controller?.stopScrolling()
@@ -206,7 +266,7 @@ private final class StripeSource: ScrollSource {
     case .failure, .cancel:
       #expect(controller.scrollPreview == nil)
       #expect(controller.capturing == (scenario == .cancel))
-      #expect(source.captures == 7)
+      #expect(source.captures == 16)
     case .stop, .bottom:
       let height = scenario == .bottom ? 229 : 204
       let preview = try #require(controller.scrollPreview)

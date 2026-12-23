@@ -344,7 +344,9 @@ final class ScreenshotController: NSObject {
         case .dimensions: detail = Strings.scrollSize
         case .unstable: detail = Strings.scrollUnstable
         case .ambiguous: detail = Strings.scrollRepeated
-        case .edges: detail = Strings.scrollEdges
+        case .edges(let sides):
+          let names = ScrollEdge.allCases.filter { sides.contains($0) }.map { Strings.scrollEdgeNames[$0]! }
+          detail = String(format: Strings.scrollEdges, names.joined(separator: "、"))
         case .alignment: detail = Strings.scrollMismatch
         case .limit: detail = Strings.scrollLimit
         case .stationary: detail = Strings.scrollStill
