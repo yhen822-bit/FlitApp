@@ -41,8 +41,8 @@ assemble() {
 <key>CFBundleName</key><string>Flit</string>
 <key>CFBundleExecutable</key><string>Flit</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.6.1</string>
-<key>CFBundleVersion</key><string>55</string>
+<key>CFBundleShortVersionString</key><string>0.6.2</string>
+<key>CFBundleVersion</key><string>56</string>
 <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>

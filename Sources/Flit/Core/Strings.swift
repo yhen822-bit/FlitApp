@@ -153,10 +153,15 @@ extension Strings {
   static let bookmarkConfirm = "允许访问"
   static let bookmarkConfirmHint = "请直接确认当前文件夹，Flit 将重新扫描书签。不要选择子文件夹。"
   static let bookmarkAccessHint = "开启时会尝试读取，macOS 可能询问是否允许。"
+  /// Reading on demand, off unless the user turns it on.
+  static let bookmarkRead = "读取 Chrome 书签"
+  static let bookmarkOnDemand = "启动时不读取，需要时再读取"
+  static let bookmarkOnDemandHint =
+    "开启后，启动时不访问 Chrome 配置文件夹。要搜索书签，先在启动器里选「读取 Chrome 书签」，或在这里点「立即重新扫描」；读取完成后，本次运行里的搜索照常出现书签。macOS 的权限提示如果出现，也在那时。选择配置文件夹只记住所选路径，到读取时才检查；「授权访问…」同样会读取。每次启动重新等待，索引只在内存中。"
   static let bookmarkDeniedHint =
-    "已暂停自动扫描。点「授权访问…」：已确认过的文件夹会先重新扫描，仍被拒绝时再确认当前文件夹。是否放行由 macOS 决定，不保证长期有效；受管理的设备可能需要管理员放行。"
+    "已暂停自动扫描。点「授权访问…」会先重新扫描当前文件夹：已能读取就直接恢复，仍被拒绝才需要确认文件夹。是否放行由 macOS 决定，不保证长期有效；受管理的设备可能需要管理员放行。"
   static let bookmarkPartialDeniedHint =
-    "已跳过被拒绝的来源，其他配置仍会更新。点「授权访问…」：已确认过的文件夹会先重新扫描，仍被拒绝时再确认当前文件夹，或在权限调整后立即重新扫描。"
+    "已跳过被拒绝的来源，其他配置仍会更新。点「授权访问…」会先重新扫描当前文件夹：已能读取就直接恢复，仍被拒绝才需要确认文件夹，或在权限调整后立即重新扫描。"
   static let bookmarkFallback = "在 Chrome 打开 chrome://version，按「个人资料路径」选择最后一级文件夹。选择后只读取该配置，本机保留文件夹引用。"
   static let bookmarkManual = "仅所选配置"
   static let bookmarkAutomatic = "自动识别"
@@ -166,6 +171,7 @@ extension Strings {
   static let bookmarkScanning = "正在扫描…"
   static let bookmarksOff = "已关闭"
   static let bookmarksLoading = "正在读取…"
+  static let bookmarksWaiting = "尚未读取，在启动器选「读取 Chrome 书签」"
   static let bookmarksMissing = "未找到 Chrome 配置文件夹"
   static let bookmarksNoFiles = "配置中未找到 Bookmarks 或 AccountBookmarks"
   static let bookmarksDenied = "访问被拒绝，无法确定具体限制"

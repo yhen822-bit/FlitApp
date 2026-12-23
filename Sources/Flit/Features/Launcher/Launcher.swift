@@ -368,6 +368,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     if let session = parameters {
       session.values[session.index] = search.stringValue
     } else {
+      // Typing is never a request for the Chrome folder: a session that reads on demand is
+      // asked for by its own command, listed last while it waits.
       update()
     }
   }
@@ -458,6 +460,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     let ranking = state.catalog.ranking
     let commands = state.commands.visible
     let bookmarks = state.bookmarks.index
+    // The command that asks for the bookmarks of a session that waits, last of the list.
+    let asking = state.bookmarks.readCommand()
     if results.actionMode, let target = actionTarget {
       let menu =
         application(target)?.actions ?? link(target).map { item in
@@ -465,7 +469,7 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         } ?? bookmarkMenu(target) ?? [target]
       results.rows = query.isEmpty ? menu : Fuzzy.search(menu, query: query)
     } else if query.isEmpty {
-      results.rows = compact ? [] : state.catalog.favorites + commands
+      results.rows = compact ? [] : state.catalog.favorites + commands + (asking.map { [$0] } ?? [])
     } else if !query.hasPrefix("="), let match = state.links.match(query) {
       results.rows = [match]
       offerParameterShortcut(for: match)
@@ -482,9 +486,12 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
           match.terms = [Fuzzy.normalize(query)]
           searchable.append(match)
         }
-        let rows = Fuzzy.search(
+        var rows = Fuzzy.search(
           sections: [candidates, links.rows, searchable], query: query, ranking: ranking,
           prescored: bookmarks.matches(query))
+        // The command that asks for the bookmarks of a session that waits comes after
+        // everything a query finds, so that Return meets it only by choice.
+        if asking != nil, Bookmarks.readCommand(matches: query) { rows.append(Bookmarks.read) }
         return InstantResults.merge(rows, input: input)
       }
       searchTask = work
@@ -496,8 +503,11 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let selected = restored ?? min(index, max(0, rows.count - 1))
         var target: SearchTarget?
         let intent = pendingEnter
+        // A Return pressed before the search landed is kept for the row it meets, but never
+        // for a bookmark or for the command that asks for the Chrome folder.
         if intent != nil, rows.indices.contains(selected), id == nil || restored != nil,
-          intent == .primary || !rows[selected].id.hasPrefix(BookmarkIndex.prefix)
+          intent == .primary || !rows[selected].id.hasPrefix(BookmarkIndex.prefix),
+          rows[selected].id != Bookmarks.read.id
         {
           target = SearchTarget(rows[selected], apps: apps, links: links, bookmarks: bookmarks)
         }
@@ -631,6 +641,14 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
       return
     }
     let target = results.actionMode ? actionTarget ?? row : row
+    if target.id == Bookmarks.read.id {
+      // The command of a session that waits, met on its own row by Return or a click. It is
+      // not one of the settings' visible commands, so it is answered before those are asked.
+      guard let command = state.bookmarks.readCommand(), command.id == target.id else { return }
+      hide()
+      Task { await state.bookmarks.request() }
+      return
+    }
     let success = results.history ? {} : state.catalog.success(
       target.id, query: results.actionMode ? previousQuery : search.stringValue)
     if results.history {

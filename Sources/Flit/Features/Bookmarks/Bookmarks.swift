@@ -19,7 +19,9 @@ enum BookmarkAction: Int, CaseIterable {
 @MainActor @Observable
 final class Bookmarks {
   enum Status: Equatable {
-    case off, loading, missing, unavailable(BookmarkIssue)
+    /// `waiting`: on-demand reading is on and nothing of the folder has been read in this
+    /// session, until the user asks for bookmarks.
+    case off, loading, waiting, missing, unavailable(BookmarkIssue)
     case indexed(count: Int, profiles: Int, partial: Bool, truncated: Bool)
   }
 
@@ -43,6 +45,14 @@ final class Bookmarks {
   private static let folderKey = "chromeBookmarkFolder"
   private static let automaticKey = "chromeBookmarkAutomaticFolder"
   private static let exclusionsKey = "chromeBookmarkDeniedSources"
+  /// Off unless the user turns it on: the folder is read only once they have asked for
+  /// bookmarks in the session, never by the launch, the switch, the retry or the watcher.
+  private static let onDemandKey = "chromeBookmarkOnDemand"
+  /// A profile chosen while on-demand reading still waits, kept by its path alone: the
+  /// folder is not opened, checked or made into a reference until a reading is asked for.
+  /// The reference of the source before it stays until then, so that a wrong choice keeps
+  /// the earlier setting, as it does when it is checked at once.
+  private static let pendingKey = "chromeBookmarkFolderPath"
   private let probe: BookmarkAccess.Probe?
   private(set) var rootDenied = false
   private let root: URL
@@ -67,10 +77,28 @@ final class Bookmarks {
     }
     set { withMutation(keyPath: \.index) { storage = newValue } }
   }
-  private var reading: Task<(BookmarkSource.Snapshot, Data?), Never>?
+  private var reading: Task<(BookmarkSource.Snapshot, Data?, Result<Data, BookmarkIssue>?), Never>?
   private var building: Task<(BookmarkIndex, Bool), Never>?
   private(set) var status = Status.off
   private(set) var enabled: Bool
+  /// Reading on demand, kept in the preferences; off for everyone until they turn it on.
+  private(set) var onDemand = false
+  /// Whether the user has asked for bookmarks in this session, or the folder was read in it.
+  /// Kept in memory only: every launch starts by waiting again, since no index is stored.
+  private(set) var sessionRequested = false
+  /// Whether a reading may start on its own. Only on-demand reading before the user's
+  /// request holds it back.
+  private var mayRead: Bool { !onDemand || sessionRequested }
+  /// A session that reads on demand and has not been asked yet: the launcher lists the
+  /// command that asks, and nothing else of the Chrome folder has been touched.
+  var awaitingRequest: Bool { enabled && onDemand && !sessionRequested }
+  /// The profile chosen while waiting, checked by the first reading that is asked for.
+  private var pendingSelection: URL? {
+    guard mayRead, manual, let selection,
+      defaults.string(forKey: Self.pendingKey) == selection.chromePath
+    else { return nil }
+    return selection
+  }
   /// The site icons of the rows, read from the stores of the profiles that save them.
   let icons: BookmarkIcons
   var changed: (() -> Void)?
@@ -118,7 +146,15 @@ final class Bookmarks {
         selection = folder
       }
     }
+    // A profile chosen while reading waited is kept by its path until a reading checks it.
+    if let path = defaults.string(forKey: Self.pendingKey),
+      let folder = ChromeProfiles.localFolder(path)
+    {
+      manual = true
+      selection = folder
+    }
     enabled = defaults.bool(forKey: Self.key)
+    onDemand = defaults.bool(forKey: Self.onDemandKey)
     icons = BookmarkIcons(root: root, connect: connect)
     icons.bookmarks = self
   }
@@ -143,8 +179,39 @@ final class Bookmarks {
     changed?()
   }
 
+  /// A launch reads at once, unless reading is on demand: then nothing of the folder is
+  /// touched until the user asks for bookmarks in this session.
   func start() {
     guard enabled else { return }
+    guard mayRead else {
+      status = .waiting
+      return
+    }
+    Task { await refresh() }
+  }
+
+  /// The user asks for bookmarks, as by the command of the launcher. It starts the reading
+  /// that on-demand reading held back; from here on the session reads on its own, and a
+  /// session that reads automatically, or has already been asked, is left alone.
+  func request() async {
+    guard enabled, onDemand, !sessionRequested else { return }
+    sessionRequested = true
+    await refresh()
+  }
+
+  /// The launcher's row by which a session that waits asks for its bookmarks. The launcher
+  /// lists it last, under every application and link a query finds, so that Return meets it
+  /// only by choice.
+  func readCommand() -> ResultRow? { awaitingRequest ? Self.read : nil }
+
+  /// Turns reading on demand on or off. Off, a session that still waits reads at once, as
+  /// every session did before; on, a session that has already read keeps its index and its
+  /// watching until the next launch, which waits again.
+  func setOnDemand(_ value: Bool) {
+    guard value != onDemand else { return }
+    onDemand = value
+    defaults.set(value, forKey: Self.onDemandKey)
+    guard !value, enabled, !sessionRequested else { return }
     Task { await refresh() }
   }
 
@@ -201,8 +268,9 @@ final class Bookmarks {
   }
 
   /// Confirm only the current source. A root grant must never narrow discovery to one profile.
-  /// The folder the user confirmed before is read once more first, and only how that reading
-  /// ends decides: released again, nothing is asked; still denied, the picker opens once.
+  /// The folder is read once more first, whether it was confirmed before or not, and only how
+  /// that reading ends decides: no longer refused, nothing is asked for, and a system prompt
+  /// that appears on the way belongs to this click; still refused, the picker opens once.
   func authorize(using choose: (URL) async -> URL?) async {
     guard enabled, !authorizing else { return }
     authorizing = true
@@ -210,16 +278,12 @@ final class Bookmarks {
     let token = selectionToken
     let target = await currentFolder()
     guard token == selectionToken else { return }
-    if let confirmed = defaults.data(forKey: referenceKey),
-      Self.folderPath(of: confirmed) == target.chromePath
-    {
-      await reread()
-      // Switched off, another mode or source, or released meanwhile: nothing is asked.
-      let current = await currentFolder()
-      guard token == selectionToken, enabled, current.chromePath == target.chromePath,
-        issue == .denied
-      else { return }
-    }
+    await reread()
+    // Switched off, another mode or source, or released meanwhile: nothing is asked.
+    let current = await currentFolder()
+    guard token == selectionToken, enabled, current.chromePath == target.chromePath,
+      issue == .denied
+    else { return }
     guard let chosen = await choose(target), token == selectionToken else { return }
     guard chosen.isFileURL, (chosen.host(percentEncoded: false) ?? "").isEmpty,
       chosen.chromePath == target.chromePath
@@ -240,23 +304,27 @@ final class Bookmarks {
         ChromeProfiles.localFolder(url.path) != nil,
         !single || ChromeProfiles.allowed(url.lastPathComponent)
       else { selectionError = .invalidPath; return }
-      let result = await Task.detached(priority: .utility) { [policy, root] () -> Result<Data, BookmarkIssue> in
-        do {
-          let automatic = (policy() ?? root).chromePath
-          if single {
-            guard automatic != url.chromePath, !automatic.hasPrefix(url.chromePath + "/")
-            else { return .failure(.invalidPath) }
-          } else if automatic != url.chromePath {
-            return .failure(.invalidPath)
-          }
-          let fd = try ChromeProfiles.directory(url, listing: !single)
-          defer { close(fd) }
-          if single { try ChromeProfiles.validateProfile(fd) }
-          let data = try Self.reference(to: url)
-          guard Self.folderPath(of: data) == url.chromePath
-          else { return .failure(.invalidPath) }
-          return .success(data)
-        } catch { return .failure(BookmarkIssue.classify(error)) }
+      if !mayRead {
+        // Reading on demand still waits: the folder is not opened, checked or made into a
+        // reference. It is kept by its path, and the first reading that is asked for checks
+        // it as it would have been checked here. The managed root is a preference, not a
+        // file of the folder, so it may be compared with the choice.
+        guard single else { selectionError = .invalidPath; return }
+        let automatic = await Task.detached(priority: .utility) { [policy, root] in
+          (policy() ?? root).chromePath
+        }.value
+        guard token == selectionToken, enabled else { return }
+        guard automatic != url.chromePath, !automatic.hasPrefix(url.chromePath + "/")
+        else { selectionError = .invalidPath; return }
+        defaults.set(url.chromePath, forKey: Self.pendingKey)
+        selection = url
+        manual = true
+        clear()
+        status = .waiting
+        return
+      }
+      let result = await Task.detached(priority: .utility) { [policy, root] in
+        Self.confirm(url, single: single, policy: policy, root: root)
       }.value
       guard token == selectionToken, enabled else { return }
       switch result {
@@ -264,14 +332,40 @@ final class Bookmarks {
       case .success(let data):
         defaults.set(data, forKey: single ? Self.folderKey : Self.automaticKey)
         defaults.removeObject(forKey: single ? Self.automaticKey : Self.folderKey)
+        defaults.removeObject(forKey: Self.pendingKey)
       }
     } else {
       defaults.removeObject(forKey: Self.folderKey)
+      defaults.removeObject(forKey: Self.pendingKey)
     }
     selection = single ? url : nil
     manual = single
     clear()
     await refresh(force: url != nil)
+  }
+
+  /// Opens, checks and makes a reference of a chosen folder: what choosing does at once
+  /// when the session may read, and what the first asked-for reading does for a folder
+  /// chosen while it waited.
+  nonisolated private static func confirm(
+    _ url: URL, single: Bool, policy: @Sendable () -> URL?, root: URL
+  ) -> Result<Data, BookmarkIssue> {
+    do {
+      let automatic = (policy() ?? root).chromePath
+      if single {
+        guard automatic != url.chromePath, !automatic.hasPrefix(url.chromePath + "/")
+        else { return .failure(.invalidPath) }
+      } else if automatic != url.chromePath {
+        return .failure(.invalidPath)
+      }
+      let fd = try ChromeProfiles.directory(url, listing: !single)
+      defer { close(fd) }
+      if single { try ChromeProfiles.validateProfile(fd) }
+      let data = try Self.reference(to: url)
+      guard Self.folderPath(of: data) == url.chromePath
+      else { return .failure(.invalidPath) }
+      return .success(data)
+    } catch { return .failure(BookmarkIssue.classify(error)) }
   }
 
   private func clear() {
@@ -281,6 +375,8 @@ final class Bookmarks {
     rootDenied = false
     activeRoot = nil
     forceRequested = false
+    // Whatever asked for the folder is asked for again: a cleared session waits anew.
+    sessionRequested = false
     revision += 1
     requested = false
     poll?.cancel()
@@ -302,12 +398,22 @@ final class Bookmarks {
   func refresh(force: Bool = false) async {
     guard enabled else { return }
     if manual && selection == nil { status = .unavailable(.invalidPath); return }
+    // On-demand reading waits for the user. A rescan or an authorization is their request;
+    // the switch, the retry, the watcher and a chosen profile are not.
+    if !mayRead {
+      guard force else {
+        status = .waiting
+        return
+      }
+    }
     if force { selectionError = nil }
     forceRequested = forceRequested || force
     if running {
       requested = true
       return
     }
+    // From this reading on, the session reads on its own.
+    sessionRequested = true
     running = true
     let token = revision
     if index.isEmpty { status = .loading }
@@ -325,8 +431,20 @@ final class Bookmarks {
       forceRequested = false
       let reference = activeRoot == nil || forceRead ? defaults.data(forKey: referenceKey) : nil
       let exclusions = defaults.dictionary(forKey: Self.exclusionsKey) as? [String: [String]] ?? [:]
+      // A profile chosen while reading waited is checked by this reading, the first asked
+      // for. The source before it is what a wrong choice falls back to.
+      let pending = pendingSelection
+      let earlier = defaults.data(forKey: Self.folderKey).flatMap(Self.folderPath(of:))
+        .flatMap(ChromeProfiles.localFolder)
       let read = Task.detached(priority: .utility) { [source, root, policy, selection, probe] in
-        let location = selection ?? policy() ?? root
+        var chosen = selection
+        var checked: Result<Data, BookmarkIssue>?
+        if let pending {
+          let result = Self.confirm(pending, single: true, policy: policy, root: root)
+          checked = result
+          if case .failure = result { chosen = earlier }
+        }
+        let location = chosen ?? policy() ?? root
         // Restore implicit user-selected access without UI, mounts or switching to a moved folder.
         let scope = BookmarkAccess.key(location)
         var target = location
@@ -352,16 +470,31 @@ final class Bookmarks {
         }
         return (
           await source.read(
-            root: target, single: selection != nil, force: forceRead, exclusions: exclusions, probe: probe),
-          renewed
+            root: target, single: chosen != nil, force: forceRead, exclusions: exclusions, probe: probe),
+          renewed, checked
         )
       }
       reading = read
-      let (snapshot, renewed) = await read.value
+      let (snapshot, renewed, checked) = await read.value
       reading = nil
       guard token == revision, enabled else {
         resumeAfterSupersededRun()
         return
+      }
+      if let checked {
+        // The profile chosen while reading waited has been checked by this reading: it
+        // replaces the earlier reference, or a wrong one is dropped and the earlier source
+        // is what was read.
+        switch checked {
+        case .failure(let issue):
+          selectionError = issue
+          defaults.removeObject(forKey: Self.pendingKey)
+          selection = earlier
+          manual = earlier != nil
+        case .success(let data):
+          defaults.set(data, forKey: Self.folderKey)
+          defaults.removeObject(forKey: Self.pendingKey)
+        }
       }
       // Another folder may have been confirmed meanwhile, and a folder this run was denied
       // says nothing about its reference: only a released one is replaced.
@@ -458,6 +591,7 @@ final class Bookmarks {
   var statusText: String {
     switch status {
     case .off: return Strings.bookmarksOff
+    case .waiting: return Strings.bookmarksWaiting
     case .loading: return Strings.bookmarksLoading
     case .missing: return Strings.bookmarksMissing
     case .unavailable(let reason): return reason.message
@@ -507,5 +641,21 @@ final class Bookmarks {
     case .copyURL: Board.copy(bookmark.url.absoluteString)
     case .open, .browser: open(bookmark, inChrome: action == .open, success: success)
     }
+  }
+}
+
+extension Bookmarks {
+  /// The launcher's command by which a session that waits asks for its bookmarks. Reached
+  /// from the search task, so not isolated to the main actor; its terms are matched as they
+  /// are, in lower case as every command's are.
+  nonisolated static let read = ResultRow(
+    id: "bookmark.read", title: Strings.bookmarkRead, subtitle: "Chrome Bookmarks",
+    symbol: "bookmark", group: Strings.commands,
+    terms: [Fuzzy.normalize(Strings.bookmarkRead), "chrome bookmarks"])
+
+  /// Whether a query names the command that asks.
+  nonisolated static func readCommand(matches query: String) -> Bool {
+    let needle = Fuzzy.normalize(query)
+    return !needle.isEmpty && read.terms.contains { Fuzzy.score(needle, in: $0) != nil }
   }
 }

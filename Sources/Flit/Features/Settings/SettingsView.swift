@@ -366,6 +366,10 @@ struct LauncherBookmarkSection: View {
       Toggle(
         Strings.searchBookmarks,
         isOn: Binding(get: { bookmarks.enabled }, set: { bookmarks.setEnabled($0) }))
+      // Off for everyone until they turn it on; a session that waits shows why below.
+      Toggle(
+        Strings.bookmarkOnDemand,
+        isOn: Binding(get: { bookmarks.onDemand }, set: { bookmarks.setOnDemand($0) }))
       LabeledContent(Strings.bookmarkIndex) {
         Text(bookmarks.statusText).foregroundStyle(.secondary)
           .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
@@ -400,7 +404,8 @@ struct LauncherBookmarkSection: View {
       VStack(alignment: .leading, spacing: 4) {
         if bookmarks.issue == .denied {
           Text(bookmarks.rootDenied ? Strings.bookmarkDeniedHint : Strings.bookmarkPartialDeniedHint)
-        } else if bookmarks.enabled && bookmarks.offersFallback { Text(Strings.bookmarkFallback) }
+        } else if bookmarks.enabled && bookmarks.status == .waiting { Text(Strings.bookmarkOnDemandHint) }
+        else if bookmarks.enabled && bookmarks.offersFallback { Text(Strings.bookmarkFallback) }
         else if !bookmarks.enabled { Text(Strings.bookmarkAccessHint) }
         Text(Strings.bookmarksHint)
       }

@@ -35,13 +35,17 @@ import os
     try manager.createDirectory(at: base, withIntermediateDirectories: false)
     try BookmarkFixture.write(to: managed)
     try BookmarkFixture.write(to: blocked)
+    // Confirmed while refused, with access back by the time it is confirmed.
+    try #require(chmod(managed.path, 0) == 0)
     model.setEnabled(true)
-    try await wait { model.index.entries.count == 6 }
+    try await wait { model.rootDenied }
     await model.authorize { target in
       #expect(target.chromePath == managed.chromePath)
+      try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: target.path)
       return target
     }
     try #require(!model.manual && model.selectionError == nil)
+    try await wait { model.index.entries.count == 6 }
     try #require(chmod(profile.path, 0) == 0)
     defer { _ = chmod(profile.path, 0o700) }
     await model.refresh()

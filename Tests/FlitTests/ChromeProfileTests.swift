@@ -315,11 +315,18 @@ private func metadata(_ names: [String]) throws -> Data {
   policy.withLock { $0 = managed }
   await m.refresh()
   #expect(m.index.isEmpty && m.rootDenied && calls.withLock { $0 } == 1)
-  await m.authorize { target in
-    #expect(target == managed)
+  // Only the recorded refusal holds the folder now. The click reads once more, finds it
+  // released and asks for nothing.
+  await m.authorize { _ in
+    Issue.record("A folder that reads again was asked for")
     return nil
   }
-  #expect(m.status == .unavailable(.denied) && m.selectionError == nil)
+  try await h.waitForIndex { m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false) && !m.running }
+  #expect(m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false))
+  // Refused for real: the reading before the question, then another folder is refused.
+  try #require(chmod(managed.path, 0) == 0)
+  await m.refresh(force: true)
+  try await h.waitForIndex { m.rootDenied && m.issue == .denied }
   await m.authorize { $0.appending(path: "Default") }
   #expect(m.selectionError == .invalidPath && !m.manual && m.index.isEmpty)
   await m.authorize { target in
@@ -327,10 +334,16 @@ private func metadata(_ names: [String]) throws -> Data {
     return target
   }
   #expect(m.selectionError == .invalidPath && !m.manual && m.index.isEmpty)
+  // Access is back by the time the folder is confirmed: the confirmation reads it.
   policy.withLock { $0 = managed }
-  await m.authorize { $0 }
+  await m.authorize { target in
+    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: target.path)
+    return target
+  }
   #expect(m.selectionError == nil && !m.manual)
+  try await h.waitForIndex { m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false) && !m.running }
   #expect(m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false))
+  #expect(h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") != nil)
   try FileManager.default.removeItem(at: h.root.appending(path: "Default"))
   let cold = Bookmarks(defaults: h.defaults, root: h.root, policy: { managed })
   await cold.refresh()
@@ -363,12 +376,21 @@ private func metadata(_ names: [String]) throws -> Data {
   let folder = h.root.appending(path: "Profile 1", directoryHint: .isDirectory)
   await m.selectFolder(folder)
   let saved = h.defaults.data(forKey: "chromeBookmarkFolder")
+  // The manual profile is refused: read once more, still refused, then asked for once.
+  try #require(chmod(folder.path, 0) == 0)
+  defer { _ = chmod(folder.path, 0o700) }
+  await m.refresh(force: true)
+  try await h.waitForIndex { m.issue == .denied && !m.running }
   await m.authorize { target in
     #expect(target == folder)
     return nil
   }
   #expect(m.manual && saved != nil && h.defaults.data(forKey: "chromeBookmarkFolder") == saved)
-  await m.authorize { $0 }
+  // Access is back by the time it is confirmed: the confirmation reads it again.
+  await m.authorize { target in
+    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: target.path)
+    return target
+  }
   #expect(m.manual && m.index.entries.count == 1)
   let cold = Bookmarks(defaults: h.defaults, root: h.root)
   await cold.refresh()
@@ -390,16 +412,27 @@ private func metadata(_ names: [String]) throws -> Data {
   }
   #expect(m.selectionError == .denied && !m.manual && m.issue == .denied)
   #expect(h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") == nil)
+  // Released since, without a folder ever confirmed here: the click reads once more, finds
+  // the folder and asks for nothing.
   try #require(chmod(h.root.path, 0o700) == 0)
+  await m.authorize { _ in
+    Issue.record("A folder that reads again was asked for")
+    return nil
+  }
+  #expect(m.selectionError == nil && m.issue == nil && !m.manual)
+  try await h.waitForIndex { m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false) && !m.running }
+  #expect(m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false))
+  #expect(h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") == nil)
+  // Refused once more, and confirmed here once access is back: the reference is kept.
+  try #require(chmod(h.root.path, 0) == 0)
+  await m.refresh(force: true)
+  try await h.waitForIndex { m.status == .unavailable(.denied) }
   await m.authorize { target in
-    m.setEnabled(false)
+    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: target.path)
     return target
   }
-  #expect(!m.enabled && m.status == .off && h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") == nil)
-  m.setEnabled(true)
-  try await h.waitForIndex { m.status == .unavailable(.denied) }
-  await m.authorize { $0 }
   #expect(!m.manual && m.selectionError == nil && m.issue == nil)
+  try await h.waitForIndex { m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false) && !m.running }
   #expect(m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false))
   #expect(h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") != nil)
 }
@@ -419,13 +452,18 @@ private func metadata(_ names: [String]) throws -> Data {
   defer { _ = chmod(h.root.path, 0o700) }
   m.setEnabled(true)
   try await h.waitForIndex { m.status == .unavailable(.denied) && !m.running }
-  // Nothing was confirmed yet: the folder is asked for, and cancelling keeps that so.
+  // Nothing was confirmed yet: the folder is read once more, still refused, asked for, and
+  // cancelling keeps that so.
   await m.authorize { _ in pick(nil) }
   #expect(asked.withLock { $0 } == 1 && m.issue == .denied && !m.manual)
-  try #require(chmod(h.root.path, 0o700) == 0)
-  await m.authorize { pick($0) }
+  // Still refused at the click, with access back by the time it is confirmed.
+  await m.authorize { target in
+    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: target.path)
+    return pick(target)
+  }
   let reference = h.defaults.data(forKey: "chromeBookmarkAutomaticFolder")
   #expect(asked.withLock { $0 } == 2 && reference != nil)
+  try await h.waitForIndex { m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false) && !m.running }
   #expect(m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false))
   // After a restart one profile is denied: the folder is asked for again, and cancelling
   // still keeps the confirmed reference.
@@ -443,6 +481,7 @@ private func metadata(_ names: [String]) throws -> Data {
   try #require(chmod(denied.path, 0o700) == 0)
   await cold.authorize { _ in pick(h.root.appending(path: "Default")) }
   #expect(asked.withLock { $0 } == 3 && cold.issue == nil && cold.selectionError == nil)
+  try await h.waitForIndex { cold.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false) && !cold.running }
   #expect(cold.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false))
   #expect(!cold.manual && h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") == reference)
 }
@@ -459,9 +498,16 @@ private func metadata(_ names: [String]) throws -> Data {
   }
   let m = Bookmarks(defaults: h.defaults, root: h.root, policy: { managed })
   defer { m.setEnabled(false) }
+  // Confirmed once while refused, with access back by the time it is confirmed.
+  try #require(chmod(managed.path, 0) == 0)
   m.setEnabled(true)
+  try await h.waitForIndex { m.rootDenied && !m.running }
+  await m.authorize { target in
+    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: target.path)
+    return target
+  }
+  try #require(m.selectionError == nil)
   try await h.waitForIndex { ready(m) }
-  await m.authorize { $0 }
   let first = h.defaults.data(forKey: "chromeBookmarkAutomaticFolder")
   #expect(first != nil && Bookmarks.folderPath(of: first!) == managed.chromePath)
   // Chrome replaces the folder. The reference still names it and resolves stale.
@@ -516,15 +562,23 @@ private struct ReadingGate: Sendable {
   }
 }
 
-/// Confirms the root, then denies and releases one profile: from here on only the stored
-/// exclusion keeps that profile out of the index, as after a relaunch.
+/// Confirms the root while it is refused, with access back by the time it is confirmed, then
+/// denies and releases one profile: from here on only the stored exclusion keeps that
+/// profile out of the index, as after a relaunch.
 @MainActor
 private func confirmedThenReleased(_ m: Bookmarks, denied: URL, in h: BookmarkSearch) async throws {
+  let source = denied.deletingLastPathComponent()
   m.setEnabled(true)
   try await h.waitForIndex {
     m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false) && !m.running
   }
-  await m.authorize { $0 }
+  try #require(chmod(source.path, 0) == 0)
+  await m.refresh(force: true)
+  try await h.waitForIndex { m.rootDenied && !m.running }
+  await m.authorize { target in
+    try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: target.path)
+    return target
+  }
   try #require(m.selectionError == nil && !m.manual)
   try #require(chmod(denied.path, 0) == 0)
   await m.refresh(force: true)
@@ -578,6 +632,7 @@ private func pressTwice(_ m: Bookmarks, asked: OSAllocatedUnfairLock<Int>, in h:
   await press.value
   // The held reading was folded into the rereading, which found the folder released.
   #expect(asked.withLock { $0 } == 0 && !m.authorizing && !m.running && m.issue == nil)
+  try await h.waitForIndex { m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false) && !m.running }
   #expect(m.status == .indexed(count: 6, profiles: 2, partial: false, truncated: false))
   #expect(h.defaults.data(forKey: "chromeBookmarkAutomaticFolder") == reference)
 }
@@ -701,8 +756,9 @@ private func pressTwice(_ m: Bookmarks, asked: OSAllocatedUnfairLock<Int>, in h:
   defer { _ = chmod(file.path, 0o600) }
   try await h.waitForIndex { m.issue == .denied && !m.running }
   #expect(m.index.rows.map(\.title) == ["visible"])
-  let before = (count(denied), count(file), count(denied.appending(path: "Bookmarks")))
   await m.authorize { _ in nil }
+  // From here on the recorded refusals alone keep the two places out.
+  let before = (count(denied), count(file), count(denied.appending(path: "Bookmarks")))
   try BookmarkFixture.replace(page("edited"), at: other)
   try await h.waitForIndex { m.index.rows.map(\.title) == ["edited"] }
   try manager.createDirectory(at: newProfile, withIntermediateDirectories: true)
@@ -723,9 +779,10 @@ private func pressTwice(_ m: Bookmarks, asked: OSAllocatedUnfairLock<Int>, in h:
   try #require(chmod(file.path, 0o600) == 0)
   await cold.authorize { $0 }
   #expect(cold.issue == .denied && cold.index.entries.count == 7 && !cold.manual)
-  #expect(count(denied) == before.0 + 1)
+  // The reading before the question and the one after the confirmation name it once each.
+  #expect(count(denied) == before.0 + 2)
   await cold.refresh()
-  #expect(count(denied) == before.0 + 1)
+  #expect(count(denied) == before.0 + 2)
   try #require(chmod(denied.path, 0o700) == 0)
   await cold.refresh(force: true)
   #expect(cold.status == .indexed(count: 7, profiles: 3, partial: false, truncated: false))
