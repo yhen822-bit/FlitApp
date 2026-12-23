@@ -600,6 +600,16 @@ func shoot(_ window: AXUIElement, pid: pid_t, to file: URL) throws {
       throw Failure(description: "the jumps back went to row \(session.position()?.selected ?? -1)")
     }
     ok("the empty list: two jumps are back at the first row")
+    // Down, a jump goes to the first row of the next group only. With the empty query the
+    // command closes the commands, behind every other command, so the jump stops short of
+    // it: on the first command. The arrows are what reach it, or a query of its own.
+    for _ in 0..<2 { try await key(down, session, command: true) }
+    guard let stopped = session.position(), stopped.selected == 9, session.rows().first?.title != "读取 Chrome 书签" else {
+      throw Failure(description: "the jumps down ended at row \(session.position()?.selected ?? -1) of \(session.position()?.total ?? 0), rows \(session.rows().prefix(2).map(\.title))")
+    }
+    ok("the empty list: two jumps down stop at row 9, the first command, short of the command at the end")
+    for _ in 0..<2 { try await key(up, session, command: true) }
+    guard session.position()?.selected == 1 else { throw Failure(description: "the jumps back went to row \(session.position()?.selected ?? -1)") }
   }
 
   /// Returns the row that asks for the bookmarks, once it is verified to be the one selected row.
