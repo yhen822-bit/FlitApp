@@ -522,12 +522,29 @@ func shoot(_ window: AXUIElement, pid: pid_t, to file: URL) throws {
     throw Failure(description: "the bookmarks did not scroll into view: \(axFrame(label)), area \(axFrame(area))")
   }
 
+  /// The launcher page is left and entered again before it is judged and taken: the frame a
+  /// window shows first, made as it opens at launch behind other windows, keeps its switches
+  /// where they were before the page had its values.
+  static func reenter(_ settings: AXUIElement, _ session: Session) async throws {
+    for (named, shown) in [("通用", false), ("启动器", true)] {
+      guard let button = axFind(settings, role: "AXButton", named: [named]) else { continue }
+      try axPress(button, "the settings page '\(named)'")
+      _ = try await session.wait(3) { (axText(settings, "书签索引") != nil) == shown }
+    }
+    guard try await session.wait(3, { axText(settings, "书签索引") != nil }) else {
+      throw Failure(description: "the bookmarks are not on the launcher page")
+    }
+  }
+
   /// The texts and switches of the bookmarks stay inside the scroll area that shows them and
   /// apart from each other and from their neighbours, and their picture is taken. What the page
   /// scrolled away is clipped by the area and is not judged.
-  static func layout(_ session: Session, _ name: String, status: String? = nil, toggle: AXUIElement? = nil) async throws {
-    guard let settings = session.settings, let label = axText(settings, "书签索引"),
-      let section = axElement(label, kAXParentAttribute) else { throw Failure(description: "no settings window") }
+  static func layout(_ session: Session, _ name: String, status: String) async throws {
+    guard let settings = session.settings else { throw Failure(description: "no settings window") }
+    try await reenter(settings, session)
+    guard let label = axText(settings, "书签索引"), let section = axElement(label, kAXParentAttribute) else {
+      throw Failure(description: "the bookmarks are not on the launcher page")
+    }
     try await scrollToBookmarks(settings, label: label)
     let area = axFrame(axElement(section, kAXParentAttribute)!)
     let window = axFrame(settings)
@@ -542,10 +559,14 @@ func shoot(_ window: AXUIElement, pid: pid_t, to file: URL) throws {
         && !own.contains { CFEqual($0, item) } }
     guard own.allSatisfy({ area.contains(axFrame($0)) }) else { throw Failure(description: "settings \(name): a text of the bookmarks leaves the scroll area") }
     let items = own + shown
-    if let status, !own.contains(where: { axString($0, kAXValueAttribute) == status }) {
+    // The status is the text of the label's line, to its right; the switch is the one under
+    // it, on the line of its own label.
+    let line = axFrame(label).midY
+    guard own.contains(where: { axString($0, kAXValueAttribute) == status && abs(axFrame($0).midY - line) < 6 }) else {
       throw Failure(description: "settings \(name): the status '\(status)' is not on the page")
     }
-    if let toggle, !own.contains(where: { CFEqual($0, toggle) }) {
+    let switchLine = axAll(section, role: "AXStaticText").first { axString($0, kAXValueAttribute) == "启动时不读取，需要时再读取" }
+    guard let switchLine, own.contains(where: { axString($0, kAXRoleAttribute) == "AXCheckBox" && abs(axFrame($0).midY - axFrame(switchLine).midY) < 6 }) else {
       throw Failure(description: "settings \(name): the switch is not on the page")
     }
     for (i, a) in items.enumerated() {
@@ -650,7 +671,7 @@ func shoot(_ window: AXUIElement, pid: pid_t, to file: URL) throws {
       axBool(waiting.toggle!, kAXValueAttribute), waiting.hint != nil
     else { throw Failure(description: "settings while waiting: '\(waiting.status)', switch \(waiting.toggle.map { "\(ax($0, kAXValueAttribute).map { "\($0)" } ?? "missing")" } ?? "missing")") }
     ok("settings while waiting: '\(waiting.status)', the switch on, the hint shown")
-    try await layout(session, "waiting", status: waiting.status, toggle: waiting.toggle)
+    try await layout(session, "waiting", status: waiting.status)
 
     // 2. Ordinary queries: nothing is read.
     try await openLauncher(session)
@@ -750,7 +771,7 @@ func shoot(_ window: AXUIElement, pid: pid_t, to file: URL) throws {
     let denied = try await bookmarkSettings(refused)
     guard denied.status.contains("访问被拒绝") else { throw Failure(description: "settings after a refusal: '\(denied.status)'") }
     ok("a refused command: one call, nothing on a timer; '\(denied.status)'")
-    try await layout(refused, "denied", status: denied.status, toggle: denied.toggle)
+    try await layout(refused, "denied", status: denied.status)
     guard chmod(chrome.path, 0o700) == 0 else { throw Failure(description: "the profile could not be released") }
     guard let authorize = axFind(refused.settings!, role: "AXButton", named: ["授权访问…"]) else {
       throw Failure(description: "no '授权访问…' button")
@@ -772,7 +793,8 @@ func shoot(_ window: AXUIElement, pid: pid_t, to file: URL) throws {
 
     // 7. The switch draws its state: pressed off and on again through accessibility, it reads
     // as the session that has read keeps its index, and nothing is named again.
-    guard let toggle = denied.toggle else { throw Failure(description: "no switch for the on-demand reading") }
+    try await reenter(refused.settings!, refused)
+    guard let toggle = try await bookmarkSettings(refused).toggle else { throw Failure(description: "no switch for the on-demand reading") }
     try shoot(refused.settings!, pid: refused.pid, to: out.appending(path: "settings-switch-on.png"))
     try axPress(toggle, "the switch, off")
     guard try await refused.wait(4, { !axBool(toggle, kAXValueAttribute) }) else { throw Failure(description: "the switch did not turn off") }
