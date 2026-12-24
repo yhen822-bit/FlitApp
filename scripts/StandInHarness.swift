@@ -1,9 +1,9 @@
 import AppKit
 import ApplicationServices
 
-// The scenarios that hold the product to what it may move, over stand-ins of the applications
-// of the incident: two processes of one application of the fixture, as the pages a run starts
-// and the window the person at the machine has open are of one, and windows of one process.
+// The scenarios that hold the product to what it may move, over stand-ins for windows nobody
+// meant to move: two processes of one application of the fixture, as the pages a run starts
+// and a window someone else has open are of one, and windows of one process.
 // What is counted is what was set on the frame of each window, as the fixture sees it, and not
 // where the window ends: a window moved and put back was written to twice.
 //

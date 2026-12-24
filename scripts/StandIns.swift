@@ -1,10 +1,10 @@
 import AppKit
 import ApplicationServices
 
-// The windows of a run that stand in for the applications of the incident: two processes of
-// one application, as the pages a run starts and the window the person at the machine has open
-// are of one, and windows of one process. Every window is the fixture with a synthetic text;
-// the one that stands for the person's window belongs to a process the session is not told of,
+// The windows of a run that stand in for windows nobody meant to move: two processes of one
+// application, as the pages a run starts and a window someone else has open are of one, and
+// windows of one process. Every window is the fixture with a synthetic text; the one that
+// stands for the window someone else has open belongs to a process the session is not told of,
 // and is never addressed by the harness, only read through the channel of commands of the
 // fixture, to count what was set on its frame.
 

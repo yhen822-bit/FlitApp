@@ -8,8 +8,8 @@ import Foundation
 // and exits before anything is launched.
 
 /// Whether the bundle is older than the newest source of the product: a run on it tests the
-/// fault and not the fix. The window of the person at the machine was moved on the 24th of
-/// December by a bundle built half an hour before the fix reached the sources. The path is
+/// fault and not the fix: a window was once moved by a bundle built before the fix that kept
+/// it still had reached the sources. The path is
 /// said from the root of the repository, that a record of the run carry no path of a machine.
 func staleBundle(_ app: URL) -> String? {
   func modified(_ url: URL) -> Date? {
@@ -136,8 +136,8 @@ enum ApplyGate {
 struct Stopped: Error, CustomStringConvertible { let description: String }
 
 /// The one place the harness sends an event to the machine, and what stops it. A check that
-/// fails stops the sending. The harness once wrote FAIL for what it read of a page and pressed
-/// Return all the same, and the window of the person at the machine was moved: from then on no
+/// fails stops the sending. A harness once wrote FAIL for what it read of a page and pressed
+/// Return all the same, and a window nobody meant to move was moved: from then on no
 /// key, no click and no drag is sent, whatever a scenario meant to do next. A key or a button
 /// held is let go whatever the state, as nothing of the harness is to stay held on the machine.
 enum Halt {
@@ -418,10 +418,10 @@ enum ScopeCheck {
     // The lines of the places: a place that is had names its window; an open one names none.
     let shown = Places.shown(by: ["layout.slot.1.100", "layout.slot.2", "layout.place.2.103", "layout.slot.3.101", "layout.status"])
     holds("the lines tell which place is had for which window, and which is open", shown == [Place(place: 1, had: 100), Place(place: 2, had: nil), Place(place: 3, had: 101)])
-    // The incident: the document's place is had, and the place of a page that was closed is had
-    // for the only window of that application left, one the run did not start.
-    holds("the incident is stopped: a place had for a window outside the run", !ApplyGate.mayApply([Place(place: 1, had: 100), Place(place: 2, had: 103)], expecting: [100, 101], scope: scope))
-    holds("the incident is stopped without knowing which windows were meant", !ApplyGate.mayApply([Place(place: 1, had: 100), Place(place: 2, had: 103)], expecting: nil, scope: scope))
+    // The document's place is had, and the place of a page that was closed is had for the only
+    // window of that application left, one the run did not start.
+    holds("a place had for a window outside the run is stopped", !ApplyGate.mayApply([Place(place: 1, had: 100), Place(place: 2, had: 103)], expecting: [100, 101], scope: scope))
+    holds("stopped without knowing which windows were meant", !ApplyGate.mayApply([Place(place: 1, had: 100), Place(place: 2, had: 103)], expecting: nil, scope: scope))
     holds("an open place is stopped", !ApplyGate.mayApply([Place(place: 1, had: 100), Place(place: 2, had: nil)], expecting: [100, 101], scope: scope))
     holds("a window for two places is stopped", !ApplyGate.mayApply([Place(place: 1, had: 100), Place(place: 2, had: 100)], expecting: nil, scope: scope))
     holds("no line at all is stopped", !ApplyGate.mayApply([], expecting: nil, scope: scope))

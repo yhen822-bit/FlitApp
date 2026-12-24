@@ -22,9 +22,10 @@
 # sending. The keyboard and the pointer have to have been idle for 30 seconds, and no other
 # harness and no inspection session of Flit may run.
 #
-# The stand-ins of the incident (scripts/StandIns.swift, scripts/StandInHarness.swift) are
-# windows of the fixture only: two processes of one application, as the pages of a run and the
-# window of the person at the machine are, one of them not named to the session, and the
+# The stand-ins for windows nobody meant to move (scripts/StandIns.swift,
+# scripts/StandInHarness.swift) are windows of the fixture only: two processes of one
+# application, as the pages of a run and a window someone else has open are, one of them not
+# named to the session, and the
 # fixture counts what is set on the frame of each window. The second application is the
 # fixture built once more under another name and identifier.
 #

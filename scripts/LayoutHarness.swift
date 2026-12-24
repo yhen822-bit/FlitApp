@@ -2848,10 +2848,10 @@ let configs: [Config] = [
       "preset-save-again", "preset-missing", "preset-settings", "preset-save-three", "preset-place-three",
       "preset-restore-three", "preset-delete",
     ]),
-  // The stand-ins of the incident, every one a window of the fixture: A of one application; B
-  // and C two windows of one process of another, as the pages of a run are; D of that
-  // application in a process the session is not told of, where the window of the person at the
-  // machine stood. The second application is the fixture built once more under another name
+  // The stand-ins for windows nobody meant to move, every one a window of the fixture: A of one
+  // application; B and C two windows of one process of another, as the pages of a run are; D of
+  // that application in a process the session is not told of, where a window someone else has
+  // open would stand. The second application is the fixture built once more under another name
   // and identifier (--pages).
   Config(
     name: "stands", seed: ["snapDragging": true], processes: [
