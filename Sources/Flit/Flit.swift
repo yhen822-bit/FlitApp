@@ -6,6 +6,23 @@ import os
 enum Flit {
   static func main() {
     Installer.finishIfNeeded()
+    // Images of the split layout panel, drawn off screen in an isolated session, then exit:
+    // before the application, its state or any window is made.
+    if let index = CommandLine.arguments.firstIndex(of: "--render-split-panel"),
+      CommandLine.arguments.indices.contains(index + 1), Preferences.testSuite != nil
+    {
+      _ = NSApplication.shared
+      do {
+        let images = try LayoutPanelRenderer.render(to: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
+          + (try LayoutPanelRenderer.renderSnap(to: URL(fileURLWithPath: CommandLine.arguments[index + 1])))
+        let shown = NSApp.windows.filter { $0.isVisible }.count
+        print("PASS: split layout panel drawn off screen: \(images.count) images, \(shown) windows shown")
+        exit(shown == 0 ? 0 : 1)
+      } catch {
+        print("FAIL: split layout panel could not be drawn: \(error)")
+        exit(1)
+      }
+    }
     let application = FlitApplication.shared
     let delegate = AppDelegate()
     (application as? FlitApplication)?.coordinateQuit(
@@ -24,6 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   private var item: NSStatusItem!
   private var awakeMenu: AwakeMenu?
   private var settingsWindow: NSWindow?
+  private var snappingChanges: NSObjectProtocol?
   private let logger = Logger(
     subsystem: Bundle.main.bundleIdentifier ?? "Flit", category: "Application")
 
@@ -60,9 +78,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       if name == "history" { self.launcher.showHistory() }
       if name == "launcher" { self.launcher.toggle() }
     }
-    if !CommandLine.arguments.contains("--smoke-test"), Preferences.inspectionID == nil {
+    // An inspection session leaves the keyboard to the installed Flit, unless its harness asks
+    // for hotkeys of its own: ones it seeded into the session's suite, never the user's.
+    if !CommandLine.arguments.contains("--smoke-test"),
+      Preferences.inspectionID == nil
+        || ProcessInfo.processInfo.environment["FLIT_INSPECTION_HOTKEYS"] == "1"
+    {
       state.keys.start()
     }
+    // The watcher of drags is on only for a setting that is on and the permission given. The
+    // change is not narrowed to one object of the preferences: the setting is written through
+    // another object of the same suite, and each is told of apart from the others.
+    state.snappingRefresh = { [weak self] in self?.launcher.windowActions.snapping.refresh() }
+    snappingChanges = NotificationCenter.default.addObserver(
+      forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      // On the main queue, which is the main actor.
+      MainActor.assumeIsolated { self?.launcher.windowActions.snapping.refresh() }
+    }
+    launcher.windowActions.snapping.refresh()
+    // A display gone or moved has the windows Flit moved offered a way back, outside an
+    // inspection session: a session moves nothing its harness did not ask for.
+    if Preferences.inspectionID == nil { launcher.windowActions.watchScreens() }
     let menu = makeStatusMenu(button: item.button)
     item.menu = menu
     state.shots.pins.installRecovery(in: item, at: menu.numberOfItems - 2)
@@ -346,6 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationDidBecomeActive(_ notification: Notification) {
     state.clipboard.permissions.refresh()
+    launcher.windowActions.snapping.refresh()
   }
 
   @objc func settings() {

@@ -242,11 +242,48 @@ extension Strings {
   static let missingWindow = "没有可操作的窗口"
   static let unsupported = "当前窗口不支持此调整"
   static let noUndo = "没有可恢复的调整"
+  static let splitCrowded = "两个窗口的最小宽度加起来超过这一屏，已恢复到调整前"
+  static let noPair = "没有和它左右相接的窗口"
+  static let layoutTitle = "分屏布局"
+  static let layoutRatio = "比例（当前窗口 : 另一侧）"
+  static let layoutSide = "当前窗口放在"
+  static let layoutOther = "另一侧的窗口"
+  static let layoutKeep = "不改动另一侧"
+  static let layoutNone = "这一屏的当前桌面上没有其他可调整的窗口"
+  static let layoutCurrent = "当前窗口"
+  static let layoutUnchanged = "另一侧不变"
+  static let layoutApply = "应用"
+  static let layoutChoose = "↑↓ 选择项目　←→ 调整　↩ 应用　esc 取消"
+  static let layoutConfirmHint = "回车应用，esc 取消；应用之前窗口不会移动"
+  static let layoutTargetGone = "当前窗口已经变化，没有做任何调整"
+  static let layoutOtherGone = "所选的另一个窗口已经移动、变化或关闭，没有做任何调整"
+  static let layoutLeft = "左侧"
+  static let layoutRight = "右侧"
+  static func layoutShare(_ share: Int) -> String { "当前窗口 \(share)%" }
+  static let layoutSearching = "正在查找这一屏上的窗口…"
+  static let layoutMoreAbove = "列表上移一行"
+  static let layoutMoreBelow = "列表下移一行"
+  static let layoutPosition = "位于屏幕"
+  static func layoutSideChoice(_ side: String) -> String { "当前窗口放在" + side }
+  static func layoutSummary(current: String, side: String, share: Int, other: String?, rest: Int) -> String {
+    var text = "当前窗口" + (current.isEmpty ? "" : " " + current) + " 放在" + side + "，占 " + String(share) + "%"
+    text += "；" + (other.map { "另一侧是 " + $0 + "，占 " + String(rest) + "%" } ?? layoutUnchanged)
+    return text
+  }
   static let needAccess = "请先授予辅助功能权限"
   static let edge = "屏幕边缘间距"
   static let gap = "窗口间距"
   static let animate = "短动画"
   static let noDisplay = "未检测到其他显示器"
+  static let restoreNoScreen = "窗口原来所在的屏幕现在不在，没有做任何调整"
+  static let windowTooLarge = "窗口缩到最小也比那一屏的可用区大，没有移动"
+  static let recover = "放回屏幕"
+  static func recoverOffer(_ count: Int) -> String {
+    "屏幕已变化，" + String(count) + " 个 Flit 调整过的窗口落在屏幕外"
+  }
+  static func recovered(_ back: Int, _ left: Int) -> String {
+    "已把 " + String(back) + " 个窗口放回屏幕" + (left > 0 ? "，" + String(left) + " 个没能放回" : "")
+  }
   static let positionHint = "主屏左上角为原点，向右和向下为正，单位为点。"
   static let sizeHint = "输入宽度和高度，单位为点。"
   static let dimensions = ["宽度", "高度"]
@@ -264,7 +301,8 @@ extension Strings {
     ("右下六分之一", "Bottom Right Sixth"),
     ("合理尺寸", "Reasonable Size"), ("移动窗口…", "Move Window"), ("调整大小…", "Resize Window"),
     ("最小化当前显示器所有窗口", "Minimize All Windows"),
-    ("定宽居中", "Fixed Width Center"),
+    ("定宽居中", "Fixed Width Center"), ("左右互换", "Swap Sides"),
+    ("分屏布局", "Split Layout"), ("保存布局…", "Save Layout"), ("布局预设", "Layout Presets"),
   ]
   static let widthCycle = "宽度循环"
   static let sideWidths = "左右贴边"
@@ -273,6 +311,10 @@ extension Strings {
   static let widthError = "请输入 1 到 100 的整数百分比。"
   static let widthSteps = ["第一档", "第二档", "第三档"]
   static let legacyLayouts = "已绑定的旧布局"
+  static let snapDragging = "拖拽到屏幕边缘时吸附"
+  static let snapDraggingHint =
+    "默认关闭，关闭时不监听任何鼠标或按键。开启后，把窗口拖到屏幕外围边缘时先显示预览，松开鼠标才贴靠：左右边缘各半屏，顶部铺满可用区域，顶部两角各四分之一，沿用宽度循环的第一档、边缘间距、窗口间距、最小宽度让位和「恢复」。拖离边缘或按 Esc 取消。单击、拖动文件或文字、调整大小都不触发；连着另一块屏幕的边缘不触发，窗口照常移过去。只在按住鼠标期间观察其他应用的左键事件和 Esc 键，不记录、不拦截，也不读取或更改系统的平铺设置；系统的贴边平铺开着时两个预览会同时出现，松开后自行移动的窗口交给系统。"
+  static func snapRelease(_ title: String) -> String { "松开鼠标：" + title }
 }
 
 extension Strings {
@@ -333,4 +375,58 @@ extension Strings {
   static let selectionInputPlaceholder = "按 ⌘V 粘贴，或输入文字"
   static let selectionPasteButton = "粘贴"
   static let selectionOpenSettings = "打开系统设置"
+}
+
+extension Strings {
+  static let saveLayoutTitle = "保存布局"
+  static let layoutPresetsTitle = "布局预设"
+  static let presetNameNeeded = "请给这个布局取一个名称"
+  static func presetNameLong(_ limit: Int) -> String { "名称最多 \(limit) 个字" }
+  static let presetNameTaken = "已经有同名的布局，请换一个名称"
+  static func presetCountProblem(_ count: Int, _ least: Int, _ most: Int) -> String {
+    count < least ? "再选 \(least - count) 个窗口" : "最多 \(most) 个窗口"
+  }
+  static func presetMost(_ most: Int) -> String { "最多 \(most) 个窗口" }
+  static let presetNoIdentifier = "这个窗口的应用没有标识符，不能保存"
+  static let presetName = "名称"
+  static func presetWindows(_ least: Int, _ most: Int) -> String { "布局里的窗口（选 \(least) 到 \(most) 个）" }
+  static func presetChosen(_ count: Int) -> String { "已选 \(count) 个" }
+  static let presetNone = "还没有保存的布局。执行「保存布局」，把 2 到 3 个窗口现在的位置存下来。"
+  static let presetSaveHint = "空格 勾选窗口　↓ 或 Tab 到名称　回车保存"
+  static let presetKept = "只保存各窗口的位置和应用，不保存窗口标题、路径或内容"
+  static func presetHas(_ count: Int) -> String { "\(count) 个窗口" }
+  static func presetPlace(_ number: Int) -> String { "位置 \(number)" }
+  static func presetAmbiguous(_ count: Int) -> String { "有 \(count) 个窗口可以放，请选择" }
+  static let presetMissing = "没有找到这个应用的窗口，可以改选其他窗口"
+  static func presetUnsettled(_ count: Int) -> String { "还有 \(count) 个位置没有确定窗口" }
+  static let presetReady = "回车把各个窗口放到它的位置"
+  static let presetListHint = "↑↓ 选择布局　回车查看　⌫ 删除　esc 取消"
+  static let presetPlaceHint = "↑↓ 经过窗口即选定　回车应用　esc 返回布局列表"
+  static func presetDeleting(_ name: String) -> String { "回车删除「\(name)」，其他键返回" }
+  static let presetBack = "返回"
+  static let presetChanged = "有窗口已经移动、变化或关闭，没有做任何调整"
+  static let presetFailed = "有窗口放不到布局的位置，所有窗口已恢复到调整前"
+  static let presetNoScreen = "保存这个布局时的屏幕现在不在，没有做任何调整"
+  static func presetSaved(_ name: String) -> String { "已保存布局「\(name)」" }
+  static func presetDeleted(_ name: String) -> String { "已删除布局「\(name)」" }
+  static let presetSection = "布局预设"
+  static let presetSectionHint =
+    "每个布局记住 2 到 3 个窗口的位置和它们各自的应用，只存在本机；不保存窗口标题、路径或内容。在启动器执行「保存布局」存下当前的位置，执行「布局预设」查看并应用。应用时，同一个应用有多扇窗口就逐个指定，找不到的应用可以改选其他窗口或取消，不猜、不乱动；有一扇放不到位就全部恢复。"
+  static let presetEmpty = "还没有保存的布局"
+  static let presetNoneHow = "在启动器执行「保存布局」，把窗口现在的位置存下来"
+  static let presetNoneRow = "这里还没有布局"
+  static let presetNoneKeys = "esc 取消"
+  static let presetApplyHint = "回车应用，esc 返回列表；应用之前窗口不会移动"
+  static let presetSaveConfirmHint = "回车保存，esc 取消"
+  static let presetLookIn = "查看"
+  static func presetSavedCount(_ count: Int) -> String { "已保存 \(count) 个布局" }
+  static let presetNamePlaceholder = "如：写作"
+  static let presetDeleteHint = "回车查看各个位置　⌫ 删除这个布局"
+  static let presetSavedList = "已保存的布局"
+  static let presetPlaces = "布局里的位置和各自的窗口"
+  static let presetMissingShort = "没有找到"
+  static let presetChooseShort = "请选择"
+  static func presetSummary(_ name: String, _ applications: [String]) -> String {
+    "布局「\(name)」：" + applications.joined(separator: "、")
+  }
 }

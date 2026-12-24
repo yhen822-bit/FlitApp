@@ -413,6 +413,7 @@ private struct WindowGlyph: View {
     case .previous: "arrow.left.to.line"
     case .next: "arrow.right.to.line"
     case .restore: "arrow.uturn.backward"
+    case .splitLayout: "rectangle.split.2x1"
     default: "arrow.up.left.and.arrow.down.right"
     }
   }

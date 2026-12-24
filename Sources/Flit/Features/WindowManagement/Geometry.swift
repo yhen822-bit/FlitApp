@@ -5,11 +5,13 @@ enum WindowCommand: Int, Sendable {
   case maxHeight, maxWidth, thirdLeft, thirdMiddle, thirdRight
   case topLeft, topRight, bottomLeft, bottomRight, fullScreen, previous, next
   case sixthTL, sixthTC, sixthTR, sixthBL, sixthBC, sixthBR
-  case reasonable, moveExact, resizeExact, minimizeAll, fixedCenter
+  case reasonable, moveExact, resizeExact, minimizeAll, fixedCenter, swapSides, splitLayout
+  case saveLayout, layoutPresets
 
   // Launcher and visibility settings share this catalog. Old IDs remain routable by Carbon.
   static let allCases: [Self] = [
-    .left, .right, .fixedCenter, .center, .maximize, .restore, .top, .bottom,
+    .left, .right, .fixedCenter, .center, .maximize, .restore, .swapSides, .splitLayout, .saveLayout,
+    .layoutPresets, .top, .bottom,
     .maxHeight, .maxWidth, .fullScreen, .previous, .next, .reasonable,
     .moveExact, .resizeExact, .minimizeAll,
   ]
@@ -19,6 +21,18 @@ enum WindowCommand: Int, Sendable {
   ]
   static let supported = allCases + legacy
   var cycles: Bool { self == .left || self == .right || self == .fixedCenter }
+  /// A window placed against the left or the right edge of a screen.
+  var isSide: Bool { self == .left || self == .right }
+  /// The other side of the screen.
+  var across: WindowCommand { self == .left ? .right : .left }
+  /// Opens a panel of layouts before anything moves: a share and a window for the other
+  /// side, the saving of a layout, or a saved layout.
+  var isLayout: Bool {
+    switch self {
+    case .splitLayout, .saveLayout, .layoutPresets: true
+    default: false
+    }
+  }
   var id: String { "window." + String(describing: self) }
   var title: String { Strings.windowCommands[rawValue].0 }
   var row: ResultRow {
@@ -114,17 +128,78 @@ struct ScreenArea: Sendable, Equatable {
       return CGRect(
         x: round(region.midX - width / 2), y: round(region.midY - height / 2), width: width,
         height: height)
-    case .restore, .fullScreen, .previous, .next, .moveExact, .resizeExact, .minimizeAll: return nil
+    case .restore, .fullScreen, .previous, .next, .moveExact, .resizeExact, .minimizeAll, .swapSides,
+      .splitLayout, .saveLayout, .layoutPresets:
+      return nil
     }
   }
 }
 
+/// A process by its number and by when it started: another that has the number since is not it.
+struct ProcessIdentity: Hashable, Sendable {
+  let pid: pid_t
+  /// The second and the fraction of it that the kernel notes for the start of the process.
+  let started: UInt64
+
+  init(pid: pid_t, started: UInt64) {
+    self.pid = pid
+    self.started = started
+  }
+
+  /// The process under a number now; nil when there is none, or when it cannot be read.
+  static func of(_ pid: pid_t) -> ProcessIdentity? {
+    started(pid).map { Self(pid: pid, started: $0) }
+  }
+
+  /// When the process under a number started, as the kernel notes it: the same for as long as
+  /// the process runs, and another for a process that has the number since. Nil when there is
+  /// no such process, or when it cannot be read.
+  static func started(_ pid: pid_t) -> UInt64? {
+    var info = proc_bsdinfo()
+    let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+    guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
+    let (seconds, beyond) = info.pbi_start_tvsec.multipliedReportingOverflow(by: 1_000_000)
+    return beyond ? info.pbi_start_tvsec : seconds + UInt64(info.pbi_start_tvusec % 1_000_000)
+  }
+
+  /// A process as a harness names one, `number:start`; nil for anything else.
+  init?(_ named: some StringProtocol) {
+    let parts = named.trimmingCharacters(in: .whitespaces).split(separator: ":")
+    guard parts.count == 2, let pid = Int32(parts[0]), let started = UInt64(parts[1]) else { return nil }
+    self.pid = pid
+    self.started = started
+  }
+}
+
+/// What each window stood before Flit changed it, for a restore. The frame is kept with the
+/// screen it stood on and the process that showed it: once the screens have changed the frame
+/// is put on the screen that took that one's place, and it is had for the window only while
+/// the process is the same one.
 struct UndoFrames<Key: Hashable> {
   private(set) var frames: [Key: CGRect] = [:]
-  mutating func success(_ key: Key, original: CGRect, command: WindowCommand) {
-    frames[key] = command == .restore ? nil : original
+  /// The screen each frame stood on; nil for one that was not told of it.
+  private(set) var screens: [Key: ScreenArea] = [:]
+  /// The process showing each window as it was then; nil for one that was not read.
+  private(set) var processes: [Key: ProcessIdentity] = [:]
+  mutating func success(
+    _ key: Key, original: CGRect, command: WindowCommand, on screen: ScreenArea? = nil,
+    process: ProcessIdentity? = nil
+  ) {
+    let kept = command != .restore
+    frames[key] = kept ? original : nil
+    screens[key] = kept ? screen : nil
+    processes[key] = kept ? process : nil
   }
-  mutating func remove(_ key: Key) { frames.removeValue(forKey: key) }
+  mutating func remove(_ key: Key) {
+    frames.removeValue(forKey: key)
+    screens.removeValue(forKey: key)
+    processes.removeValue(forKey: key)
+  }
+  mutating func clear() {
+    frames = [:]
+    screens = [:]
+    processes = [:]
+  }
 }
 
 extension ScreenArea {
@@ -138,14 +213,16 @@ extension ScreenArea {
     return CGRect(origin: CGPoint(x: x, y: y), size: size)
   }
 
-  func move(_ rect: CGRect, to destination: ScreenArea, edge: CGFloat = 0) -> CGRect {
+  /// `kept` is the size of a window whose application will not have it as small as its share of
+  /// the other screen: that size goes where the same share of the room has it.
+  func move(_ rect: CGRect, to destination: ScreenArea, edge: CGFloat = 0, size kept: CGSize? = nil) -> CGRect {
     let source = visible.insetBy(dx: edge, dy: edge)
     let target = destination.visible.insetBy(dx: edge, dy: edge)
     let scale = min(
       1, target.width / source.width, target.height / source.height,
       target.width / rect.width, target.height / rect.height)
-    let width = max(1, floor(rect.width * scale))
-    let height = max(1, floor(rect.height * scale))
+    let width = kept?.width ?? max(1, floor(rect.width * scale))
+    let height = kept?.height ?? max(1, floor(rect.height * scale))
     func fraction(_ offset: CGFloat, _ space: CGFloat) -> CGFloat {
       space > 0 ? min(1, max(0, offset / space)) : 0.5
     }

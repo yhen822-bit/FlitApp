@@ -254,3 +254,269 @@ import Testing
     #expect(reset.step == 0 && reset.original == frame)
   }
 }
+
+@Test func sideStepsMeetExactlyAcrossWidths() throws {
+  // The widest and the narrowest step add up to the whole available width, at every width,
+  // gap and edge margin and in either order: the left takes the floor and the right the
+  // ceiling of the same available width, so nothing overlaps and nothing is left over but
+  // the configured gap. Only the two widest overlap, and the two narrowest leave apart, by
+  // one third of the available width.
+  var first: String?
+  for available in 3...2200 {
+    for (edge, gap) in [(0, 0), (0, 1), (1, 1), (3, 7), (8, 8), (10, 0)] {
+      let width = CGFloat(available) + 2 * CGFloat(edge) + CGFloat(gap)
+      let bounds = CGRect(x: -137, y: 27, width: width, height: 900)
+      let screen = ScreenArea(frame: bounds, visible: bounds)
+      func frame(_ command: WindowCommand, _ step: Int) -> CGRect {
+        screen.target(command, original: bounds, edge: CGFloat(edge), gap: CGFloat(gap), step: step)!
+      }
+      func wide(_ command: WindowCommand) -> CGFloat { frame(command, 2).width }
+      for (left, right) in [(2, 1), (1, 2), (0, 0)] {
+        let seam = frame(.right, right).minX - frame(.left, left).maxX
+        if seam != CGFloat(gap), first == nil {
+          first = "available \(available), edge \(edge), gap \(gap), steps \(left) and \(right): seam \(seam)"
+        }
+      }
+      let overlap = frame(.left, 2).maxX - frame(.right, 2).minX
+      let apart = frame(.right, 1).minX - frame(.left, 1).maxX
+      // One third of the available width, less and more the gap.
+      if overlap + CGFloat(gap) != apart - CGFloat(gap) || apart - CGFloat(gap) <= 0
+        || overlap != wide(.left) + wide(.right) - CGFloat(available) - CGFloat(gap),
+        first == nil
+      {
+        first = "available \(available), edge \(edge), gap \(gap): widest overlap \(overlap), narrowest apart \(apart)"
+      }
+      for command in [WindowCommand.left, .right] {
+        for step in 0..<3 {
+          let rect = frame(command, step)
+          if rect.minY != bounds.minY + CGFloat(edge) || rect.maxY != bounds.maxY - CGFloat(edge),
+            first == nil
+          {
+            first = "available \(available), edge \(edge): \(command) step \(step) is not full height: \(rect)"
+          }
+        }
+      }
+    }
+  }
+  #expect(first == nil, "\(first ?? "no mismatch")")
+  // Custom steps meet the same way when the widest and the narrowest add up to a hundred.
+  for (fields, low, high) in [(["50", "40", "60"], 0.0, 0.0), (["50", "45", "60"], 0.05, 0.05)] {
+    let widths = try #require(WindowWidths(fields))
+    for available in stride(from: 100, through: 4000, by: 37) {
+      let bounds = CGRect(x: -50, y: 30, width: CGFloat(available), height: 989)
+      let area = ScreenArea(frame: bounds, visible: bounds)
+      let left = try #require(area.target(.left, original: bounds, step: 2, widths: widths))
+      let right = try #require(area.target(.right, original: bounds, step: 1, widths: widths))
+      let overlap = left.maxX - right.minX
+      #expect(overlap >= (low * CGFloat(available)).rounded(.down) && overlap <= (high * CGFloat(available)).rounded(.up))
+    }
+  }
+  // A window that refuses to go as narrow as the step asks is placed by its own width, which
+  // is what reaches into the other side; a width beyond the screen is refused.
+  let bounds = CGRect(x: 0, y: 30, width: 1920, height: 989)
+  let area = ScreenArea(frame: bounds, visible: bounds)
+  let widest = try #require(area.target(.left, original: .zero, step: 2))
+  let asked = try #require(area.target(.right, original: .zero, step: 1))
+  #expect(asked.width == 640)
+  let narrow = try #require(area.anchored(.right, size: CGSize(width: 700, height: asked.height), edge: 0))
+  #expect(narrow.minX == 1220 && widest.maxX - narrow.minX == 60)
+  #expect(area.anchored(.right, size: CGSize(width: 2000, height: asked.height), edge: 0) == nil)
+}
+
+/// Three displays as window management sees them, in points, the top left of the main display at
+/// the origin and y downwards: a laptop at twice the scale, a 4K panel left of it set to more
+/// space (one and a half, 2560 by 1440 points) and a 1080p panel right of it at one. Their tops
+/// are level. This machine has one display: these are made up, as every frame below is.
+private func displays() -> (laptop: ScreenArea, wide: ScreenArea, plain: ScreenArea) {
+  let laptop = ScreenArea(
+    displayID: 1, frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+    visible: CGRect(x: 0, y: 25, width: 1512, height: 957))
+  let wide = ScreenArea(
+    displayID: 2, frame: ScreenArea.flip(CGRect(x: -2560, y: -458, width: 2560, height: 1440), primaryTop: 982),
+    visible: ScreenArea.flip(CGRect(x: -2560, y: -458, width: 2560, height: 1440), primaryTop: 982))
+  let plain = ScreenArea(
+    displayID: 3, frame: ScreenArea.flip(CGRect(x: 1512, y: -98, width: 1920, height: 1080), primaryTop: 982),
+    visible: ScreenArea.flip(CGRect(x: 1512, y: -98, width: 1920, height: 1080), primaryTop: 982))
+  #expect(wide.frame == CGRect(x: -2560, y: 0, width: 2560, height: 1440))
+  #expect(plain.frame == CGRect(x: 1512, y: 0, width: 1920, height: 1080))
+  return (laptop, wide, plain)
+}
+
+@Test func carriedBetweenDisplaysLeftAndRight() throws {
+  let (laptop, wide, plain) = displays()
+  // The lower right quarter of the panel left of the laptop, in negative coordinates.
+  let quarter = CGRect(x: -1280, y: 720, width: 1280, height: 720)
+  #expect(ScreenArea.best([laptop, plain, wide], for: quarter) == 2)
+  let moved = wide.move(quarter, to: laptop)
+  // Smaller by the lesser share of the two usable areas, its own proportion kept, at the same
+  // corner of the laptop: half the width of each.
+  #expect(moved == CGRect(x: 756, y: 557, width: 756, height: 425))
+  #expect(laptop.visible.maxX - moved.maxX == 0 && laptop.visible.maxY - moved.maxY == 0)
+  #expect(moved.width / laptop.visible.width == quarter.width / wide.visible.width)
+  #expect(abs(moved.height / moved.width - quarter.height / quarter.width) < 0.001)
+  // Back it is not made larger: it keeps its size at the same corner of the panel.
+  let back = laptop.move(moved, to: wide)
+  #expect(back == CGRect(x: -756, y: 1015, width: 756, height: 425))
+  let across = laptop.move(moved, to: plain)
+  #expect(across == CGRect(x: 2676, y: 655, width: 756, height: 425))
+  // Within the edge margin of the screen it goes to.
+  let inside = wide.move(quarter, to: laptop, edge: 10)
+  #expect(inside.maxX == laptop.visible.maxX - 10 && inside.maxY == laptop.visible.maxY - 10)
+  #expect(ScreenArea.best([laptop, plain], for: across) == 1)
+}
+
+@Test func carriedBetweenOnePanelAtTwoScales() {
+  // The same 3840 by 2160 panel at twice the scale has 1920 by 1080 points, and set to more
+  // space, one and a half, 2560 by 1440. A frame is carried by its share of the points, so it
+  // covers the same part of the panel at either.
+  let panel = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+  let dense = ScreenArea(frame: panel, visible: panel)
+  let roomy = ScreenArea(
+    displayID: 8, frame: CGRect(x: -2560, y: 0, width: 2560, height: 1440),
+    visible: CGRect(x: -2560, y: 0, width: 2560, height: 1440))
+  let half = CGRect(x: -2560 + 256, y: 144, width: 1280, height: 720)
+  let smaller = roomy.move(half, to: dense)
+  #expect(smaller == CGRect(x: 192, y: 108, width: 960, height: 540))
+  #expect(smaller.width / dense.frame.width == half.width / roomy.frame.width)
+  #expect(smaller.minX / dense.frame.width == (half.minX - roomy.frame.minX) / roomy.frame.width)
+  let larger = dense.move(smaller, to: roomy)
+  #expect(larger == CGRect(x: -2560 + 320, y: 180, width: 960, height: 540))
+}
+
+@Test func leastSizeOfACarriedWindow() {
+  let panel = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+  let dense = ScreenArea(frame: panel, visible: panel)
+  let large = CGRect(x: -2560, y: 0, width: 2560, height: 1440)
+  let roomy = ScreenArea(frame: large, visible: large)
+  // Three quarters of the panel each way: a quarter less of it on the denser scale.
+  let before = CGRect(x: -2560, y: 0, width: 1920, height: 1080)
+  #expect(roomy.move(before, to: dense) == CGRect(x: 0, y: 0, width: 1440, height: 810))
+  // The application keeps the window at 1600 by 900: that goes where the shares have it.
+  let kept = dense.carrying(before, from: roomy, kept: CGSize(width: 1600, height: 900))
+  #expect(kept == CGRect(x: 0, y: 0, width: 1600, height: 900))
+  let far = CGRect(x: -2560 + 640, y: 360, width: 1920, height: 1080)
+  #expect(dense.carrying(far, from: roomy, kept: CGSize(width: 1600, height: 900))
+    == CGRect(x: 320, y: 180, width: 1600, height: 900))
+  // A size the screen has no room for is not carried.
+  #expect(dense.carrying(before, from: roomy, kept: CGSize(width: 2000, height: 900)) == nil)
+  #expect(dense.carrying(before, from: roomy, kept: CGSize(width: 1600, height: 1083)) == nil)
+  // Nor one the edge margin leaves no room for; two points over are the rounding of points.
+  let within = dense.carrying(before, from: roomy, edge: 8, kept: CGSize(width: 1904, height: 1064))
+  #expect(within == CGRect(x: 8, y: 8, width: 1904, height: 1064))
+  #expect(dense.carrying(before, from: roomy, edge: 8, kept: CGSize(width: 1906, height: 1064)) != nil)
+  #expect(dense.carrying(before, from: roomy, edge: 8, kept: CGSize(width: 1907, height: 1064)) == nil)
+  #expect(dense.carrying(far, from: roomy, edge: 8, kept: CGSize(width: 1904, height: 1064))
+    == CGRect(x: 8, y: 8, width: 1904, height: 1064))
+}
+
+@Test func frameOutOfEveryScreen() {
+  let (laptop, wide, plain) = displays()
+  let onWide = CGRect(x: -1280, y: 720, width: 1280, height: 720)
+  #expect(!ScreenArea.offScreen(onWide, among: [laptop, plain, wide]))
+  // The panel is unplugged: nothing is under the window.
+  #expect(ScreenArea.offScreen(onWide, among: [laptop, plain]))
+  // More than a corner of it on the laptop has it on screen: 24 points of it, not 23.
+  #expect(!ScreenArea.offScreen(CGRect(x: -1200, y: 720, width: 1280, height: 720), among: [laptop, plain]))
+  #expect(!ScreenArea.offScreen(CGRect(x: -1256, y: 720, width: 1280, height: 720), among: [laptop, plain]))
+  #expect(ScreenArea.offScreen(CGRect(x: -1257, y: 720, width: 1280, height: 720), among: [laptop, plain]))
+  #expect(ScreenArea.offScreen(CGRect(x: 300, y: -500, width: 300, height: 200), among: [laptop, plain]))
+  #expect(ScreenArea.offScreen(onWide, among: []))
+}
+
+@Test func putBackAfterADisplayIsUnplugged() throws {
+  let (laptop, wide, plain) = displays()
+  let saved = CGRect(x: -2460, y: 60, width: 1200, height: 800)
+  // While the panel is there, a frame of it is put back as it was.
+  #expect(ScreenArea.restored(saved, from: wide, among: [laptop, plain, wide]) == saved)
+  // Unplugged, no screen covers where it lay: the nearest one, the laptop, takes its place,
+  // and the frame goes by the same shares of the usable areas.
+  let offered = try #require(ScreenArea.restored(saved, from: wide, among: [laptop, plain]))
+  #expect(offered == CGRect(x: 59, y: 70, width: 708, height: 472))
+  #expect(laptop.visible.contains(offered))
+  // As a window carried to the next display: its share of the width kept, its proportion kept.
+  // Within a point, as whole points are.
+  #expect(abs(offered.width / laptop.visible.width - saved.width / wide.visible.width) < 0.001)
+  #expect(abs(offered.height / offered.width - saved.height / saved.width) < 0.001)
+  #expect(abs(
+    (offered.minX - laptop.visible.minX) / (laptop.visible.width - offered.width)
+      - (saved.minX - wide.visible.minX) / (wide.visible.width - saved.width)) < 0.001)
+  // Larger than the laptop has room for: no larger than that, at the same shares.
+  let big = CGRect(x: -2560 + 280, y: 20, width: 2000, height: 1400)
+  let fitted = try #require(ScreenArea.restored(big, from: wide, among: [laptop, plain]))
+  #expect(fitted == CGRect(x: 166, y: 91, width: 1181, height: 826))
+  #expect(laptop.visible.contains(fitted))
+  #expect(abs(fitted.width / laptop.visible.width - big.width / wide.visible.width) < 0.001)
+  // The panel set to another size where it lay: the one that covers most of where it lay.
+  let smaller = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+  let resized = ScreenArea(displayID: 2, frame: smaller, visible: smaller)
+  let corner = CGRect(x: -2500, y: 60, width: 300, height: 300)
+  #expect(ScreenArea.restored(corner, from: wide, among: [laptop, plain, resized])
+    == CGRect(x: -1920 + 45, y: 45, width: 225, height: 225))
+  // A frame more than a corner of which that screen still has is put back as it was.
+  #expect(ScreenArea.restored(saved, from: wide, among: [laptop, plain, resized]) == saved)
+  // The laptop is the nearer of the two to where the panel lay; of two as near, the one
+  // listed first.
+  #expect(ScreenArea.nearest(to: wide, among: [plain, laptop]) == laptop)
+  let left = ScreenArea(frame: CGRect(x: -1512, y: 0, width: 1512, height: 982), visible: .zero)
+  let right = ScreenArea(frame: CGRect(x: 1512, y: 0, width: 1512, height: 982), visible: .zero)
+  let gone = ScreenArea(frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visible: .zero)
+  #expect(ScreenArea.nearest(to: gone, among: [right, left]) == right)
+  #expect(ScreenArea.nearest(to: gone, among: [left, right]) == left)
+  #expect(ScreenArea.nearest(to: gone, among: [left]) == left)
+  #expect(ScreenArea.nearest(to: gone, among: []) == nil)
+  // No screen at all: nothing moves.
+  #expect(ScreenArea.restored(saved, from: wide, among: []) == nil)
+}
+
+@Test func recoveryIsOfferedToManagedWindowsThatAreStillThemselves() throws {
+  let (laptop, wide, plain) = displays()
+  // Two windows Flit laid out as a pair on the panel, each with where it stood before, and
+  // where the system left them once the panel was unplugged: together, beyond every screen.
+  let first = ManagedWindow(
+    now: CGRect(x: -1300, y: 400, width: 900, height: 600), saved: CGRect(x: -2460, y: 60, width: 1200, height: 800),
+    area: wide, same: true)
+  let second = ManagedWindow(
+    now: CGRect(x: -1300, y: 400, width: 900, height: 600), saved: CGRect(x: -1200, y: 60, width: 1000, height: 800),
+    area: wide, same: true)
+  let screens = [laptop, plain]
+  let both = ScreenRecovery.offered([first, second], among: screens)
+  // Each by itself, where it stood before Flit laid out the pair, on the screen that took the
+  // panel's place: the one at the left of the laptop, the other at its right.
+  #expect(both.map(\.frame) == [CGRect(x: 59, y: 70, width: 708, height: 472), CGRect(x: 804, y: 70, width: 590, height: 472)])
+  #expect(both.allSatisfy { laptop.visible.contains($0.frame) })
+  #expect(both[0].frame.maxX < both[1].frame.minX)
+  #expect(both.map(\.window) == [first, second])
+  // One that is no longer the window Flit moved is not offered, and the other still is.
+  let other = ManagedWindow(now: second.now, saved: second.saved, area: wide, same: false)
+  #expect(ScreenRecovery.offered([first, other], among: screens).map(\.window) == [first])
+  // One the system already brought on screen needs no way back.
+  let back = ManagedWindow(
+    now: CGRect(x: 10, y: 60, width: 900, height: 600), saved: second.saved, area: wide, same: true)
+  #expect(ScreenRecovery.offered([back, second], among: screens).map(\.window) == [second])
+  // A corner on screen is out of screen still.
+  let corner = ManagedWindow(
+    now: CGRect(x: -877, y: 400, width: 900, height: 600), saved: second.saved, area: wide, same: true)
+  #expect(ScreenRecovery.offered([corner], among: screens).map(\.window) == [corner])
+  // No screen to go to: none is offered, and nothing would move.
+  #expect(ScreenRecovery.offered([first, second], among: []).isEmpty)
+}
+
+@Test func undoKeepsTheScreenAndTheProcessOfEachWindow() {
+  let (laptop, wide, _) = displays()
+  let a = CGRect(x: -2460, y: 60, width: 1200, height: 800)
+  let b = CGRect(x: 50, y: 50, width: 500, height: 500)
+  let process = ProcessIdentity(pid: 4321, started: 99)
+  var undo = UndoFrames<String>()
+  undo.success("one", original: a, command: .left, on: wide, process: process)
+  #expect(undo.frames["one"] == a && undo.screens["one"] == wide && undo.processes["one"] == process)
+  // One not told of its screen or its process has none, and is still put back as it was.
+  undo.success("two", original: b, command: .center)
+  #expect(undo.frames["two"] == b && undo.screens["two"] == nil && undo.processes["two"] == nil)
+  undo.success("one", original: a, command: .restore, on: laptop, process: process)
+  #expect(undo.frames["one"] == nil && undo.screens["one"] == nil && undo.processes["one"] == nil)
+  undo.remove("two")
+  #expect(undo.frames.isEmpty && undo.screens.isEmpty && undo.processes.isEmpty)
+  undo.success("three", original: b, command: .maximize, on: laptop, process: process)
+  undo.clear()
+  #expect(undo.frames.isEmpty && undo.screens.isEmpty && undo.processes.isEmpty)
+}

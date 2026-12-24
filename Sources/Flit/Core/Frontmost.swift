@@ -46,6 +46,19 @@ final class Frontmost {
     AXUIElementSetMessagingTimeout(window, 0.25)
   }
 
+  /// Another window of an application, addressed directly.
+  init(pid: pid_t, element: AXUIElement) {
+    self.pid = pid
+    self.element = element
+    AXUIElementSetMessagingTimeout(element, 0.25)
+  }
+
+  convenience init(element: AXUIElement) {
+    var owner: pid_t = 0
+    AXUIElementGetPid(element, &owner)
+    self.init(pid: owner, element: element)
+  }
+
   static func focused(_ app: AXUIElement) -> AXUIElement? {
     for attribute in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
       var value: CFTypeRef?

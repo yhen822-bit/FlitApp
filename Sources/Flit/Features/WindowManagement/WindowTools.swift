@@ -160,6 +160,8 @@ extension WindowTarget {
     var count = 0
     for pid in pids {
       if Task.isCancelled { break }
+      // Each is asked of its own process, and of none this session was not told of.
+      guard DragSnapping.permitted(pid, among: DragSnapping.sessionPermitted) else { continue }
       let app = AXUIElementCreateApplication(pid)
       AXUIElementSetMessagingTimeout(app, 0.2)
       var windows: CFTypeRef?

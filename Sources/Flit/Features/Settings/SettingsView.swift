@@ -14,6 +14,8 @@ final class AppState {
   private(set) var settingsRequest = UUID()
   var storage: Storage?
   var storageFailed = false
+  /// Starts or stops the watcher of drags; set once the launcher exists.
+  var snappingRefresh: (() -> Void)?
   let writes = PendingWrites()
   let catalog: AppCatalog
   let links: Links
@@ -61,8 +63,10 @@ struct SettingsView: View {
   @AppStorage(WindowWidths.sideKey) private var side = WindowWidths.side.stored
   @AppStorage(WindowWidths.centerKey) private var center = WindowWidths.center.stored
   @AppStorage("animate") var animate = false
+  @AppStorage(DragSnapping.key) var snapDragging = false
   @AppStorage("screen") var screen = 0
   @State private var hovered: SettingsPage?
+  @State private var presets: [LayoutPreset] = []
 
   var body: some View {
     HStack(spacing: 0) {
@@ -181,6 +185,8 @@ struct SettingsView: View {
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
           access.refresh()
         }
+        // Granted while these settings are open: the watcher of drags follows at once.
+        .onChange(of: access.accessibility, initial: false) { _, _ in state.snappingRefresh?() }
         VStack(alignment: .leading, spacing: 8) {
           if !access.accessibility || !access.postEvents {
             Text(Strings.permissionHint).font(.callout).foregroundStyle(.secondary)
@@ -263,6 +269,15 @@ struct SettingsView: View {
     }.formStyle(.grouped)
   }
 
+  /// Deletes a saved layout here and now; the panel of layouts offers the same.
+  private func remove(_ preset: LayoutPreset) {
+    do {
+      try LayoutPresetStore.save(presets.filter { $0.id != preset.id }, to: Preferences.current)
+    } catch {
+      presets = LayoutPresetStore.load(Preferences.current)
+    }
+  }
+
   private var captureOptions: some View {
     Form {
       Section {
@@ -301,11 +316,43 @@ struct SettingsView: View {
         spacing(Strings.gap, value: $gap)
         Toggle(Strings.animate, isOn: $animate)
       }
+      Section {
+        Toggle(Strings.snapDragging, isOn: $snapDragging).accessibilityIdentifier("settings.snap")
+      } footer: {
+        Text(Strings.snapDraggingHint)
+      }
       Section(Strings.widthCycle, symbol: "arrow.left.and.right") {
         WidthEditor(title: Strings.sideWidths, stored: $side, fallback: .side)
         WidthEditor(title: Strings.centerWidths, stored: $center, fallback: .center)
       } footer: {
         Text(Strings.widthHint)
+      }
+      Section {
+        if presets.isEmpty {
+          Text(Strings.presetEmpty).foregroundStyle(.secondary)
+        }
+        ForEach(presets) { preset in
+          LabeledContent {
+            Button(Strings.delete) { remove(preset) }
+              .accessibilityIdentifier("settings.preset.delete.\(preset.name)")
+          } label: {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(verbatim: preset.name)
+              Text(verbatim: Strings.presetHas(preset.slots.count) + " · " + preset.slots.map(\.application).joined(separator: "、"))
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+          }
+          .accessibilityElement(children: .combine)
+        }
+      } header: {
+        SectionTitle(text: Strings.presetSection, symbol: "square.on.square.dashed")
+      } footer: {
+        Text(Strings.presetSectionHint)
+      }
+      .onAppear { presets = LayoutPresetStore.load(Preferences.current) }
+      // Any change of the preferences: a layout is saved through another object of the suite.
+      .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+        presets = LayoutPresetStore.load(Preferences.current)
       }
       Section(Strings.shortcuts, symbol: "keyboard") {
         ForEach(WindowCommand.allCases, id: \.id, content: shortcut)

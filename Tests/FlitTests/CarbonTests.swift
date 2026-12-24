@@ -123,7 +123,7 @@ private func deliver(_ identifier: EventHotKeyID) throws {
   let keys = Hotkeys(preferences: prefs) { id, key in registered[id] = key; return true }
   keys.start()
   #expect(registered == bindings)
-  #expect(WindowCommand.allCases.count == 17)
+  #expect(WindowCommand.allCases.count == 21)
   #expect(WindowCommand.allCases.contains(.fixedCenter))
   #expect(Set(WindowCommand.allCases).isDisjoint(with: WindowCommand.legacy))
   #expect(WindowCommand.supported.contains { $0.id == "window.thirdMiddle" })

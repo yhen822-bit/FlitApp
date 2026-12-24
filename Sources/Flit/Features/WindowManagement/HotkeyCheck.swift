@@ -70,7 +70,9 @@ extension Launcher {
       .fixedCenter, .reasonable, .moveExact, .resizeExact, .maximize,
       .next, .left, .right, .previous, .fullScreen, .fullScreen, .minimizeAll,
     ]
-    guard Set(sequence) == Set(WindowCommand.supported) else { return }
+    // The swap needs a pair; it follows below over two windows of the fixture.
+    guard Set(sequence) == Set(WindowCommand.supported.filter { $0 != .swapSides && !$0.isLayout })
+    else { return }
     let input: (WindowCommand, CGRect) -> CGRect = { command, frame in
       var result = frame
       if command == .moveExact {
@@ -172,6 +174,60 @@ extension Launcher {
       }
     }
     print("PASS: all window hotkeys (\(manual ? "manual" : "process-local events"))")
+    if !manual {
+      guard try await checkSwapHotkey(fixture: fixture, shortcut: shortcut, screens: screens) else { return }
+      print("PASS: swap over a pair, and one restore for both")
+    }
+  }
+
+  /// Two windows of the fixture put on opposite sides with hotkeys, exchanged with the swap
+  /// hotkey, and both put back with one restore.
+  private func checkSwapHotkey(
+    fixture: NSRunningApplication, shortcut: Shortcut, screens: [ScreenArea]
+  ) async throws -> Bool {
+    let pid = fixture.processIdentifier
+    func settled(_ target: WindowTarget, _ expected: CGRect?) async throws -> Bool {
+      let deadline = ContinuousClock.now + .seconds(3)
+      while await target.frame() != expected && ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(25))
+      }
+      try await Task.sleep(for: .milliseconds(150))
+      return await target.frame() == expected
+    }
+    guard let first = await WindowTarget(pid: pid), let original = await first.frame(),
+      let start = ScreenArea.best(screens, for: original),
+      let left = screens[start].target(.left, original: original, edge: 8, gap: 12),
+      try await trigger(WindowCommand.left.id, shortcut: shortcut, fixture: fixture, prompt: nil),
+      try await settled(first, left), fixture.isActive
+    else {
+      print("FAIL: swap pair, the left window")
+      return false
+    }
+    guard await first.raiseOtherFixtureWindow(), let second = await WindowTarget(pid: pid),
+      let secondOriginal = await second.frame(), await second.stillFocused(),
+      let right = screens[start].target(.right, original: secondOriginal, edge: 8, gap: 12),
+      try await trigger(WindowCommand.right.id, shortcut: shortcut, fixture: fixture, prompt: nil),
+      try await settled(second, right), try await settled(first, left), fixture.isActive
+    else {
+      print("FAIL: swap pair, the right window")
+      return false
+    }
+    // Each keeps its width and takes the other side.
+    let swapped = screens[start].anchored(.left, size: right.size, edge: 8)
+    let other = screens[start].anchored(.right, size: left.size, edge: 8)
+    guard try await trigger(WindowCommand.swapSides.id, shortcut: shortcut, fixture: fixture, prompt: nil),
+      try await settled(second, swapped), try await settled(first, other), await second.stillFocused()
+    else {
+      print("FAIL: swap hotkey: \(String(describing: await second.frame())) and \(String(describing: await first.frame()))")
+      return false
+    }
+    guard try await trigger(WindowCommand.restore.id, shortcut: shortcut, fixture: fixture, prompt: nil),
+      try await settled(second, secondOriginal), try await settled(first, original)
+    else {
+      print("FAIL: one restore for both: \(String(describing: await second.frame())) and \(String(describing: await first.frame()))")
+      return false
+    }
+    return true
   }
 
   private func checkPanelHotkeys(
