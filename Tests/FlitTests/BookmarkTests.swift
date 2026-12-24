@@ -364,6 +364,8 @@ struct BookmarkSearch {
     if favicons { try BookmarkFixture.writeFavicons(to: root) }
     suite = "Flit.Test." + UUID().uuidString
     defaults = try #require(UserDefaults(suiteName: suite))
+    // A user who chose that every launch reads; one never told waits (BookmarkUnchosenTests).
+    defaults.set(false, forKey: Bookmarks.onDemandKey)
     let model = Bookmarks(defaults: defaults, root: root)
     model.deliver = { [opened] in opened.addresses.append(($0, $1)) }
     // Never look at what this machine has installed.
@@ -728,6 +730,8 @@ struct BookmarkSearch {
   defer { defaults.removePersistentDomain(forName: suite) }
   let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: root) }
+  // A user who chose that every launch reads; one never told waits (BookmarkUnchosenTests).
+  defaults.set(false, forKey: Bookmarks.onDemandKey)
   let model = Bookmarks(defaults: defaults, root: root)
   #expect(!model.enabled && model.statusText == Strings.bookmarksOff)
   model.setEnabled(false)

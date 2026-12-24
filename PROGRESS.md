@@ -1271,3 +1271,38 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
   - 界面实测期间安装版 Flit 在运行（13:25 启动；本候选的脚本与驱动只启动自己构建的检查会话）。所有驱动都是隔离的检查会话，没有碰安装版、它的偏好或系统授权。
 - 现场已恢复：驱动的会话与它启动的临时进程（夹具、带合成文稿的「文本编辑」、临时配置的 Chrome）全部结束，镜像已卸载，对照用的基线工作树与临时目录已删除，下载的 0.7.0 镜像已删除；没有改动系统的权限、真实的浏览器配置与已安装的 Flit。
 - 提交：`9f611ac`（修复与单测）、`953b9a6`（驱动、夹具、检查接缝与包装脚本）、`3086fc1`（版本 0.7.1（58）、发行说明、README 与 SPEC）、`0611bb9`（夹具与驱动的两处编译诊断，不进应用），以及记有本节的提交（只改文档）。发布构建、镜像与回执对应记有本节的提交。作者为 noreply；只在本地分支 `yhen822-bit/fix-window-resize-regression`，没有安装、合入、推送或发布。
+
+## 2026-12-24 · Chrome 书签：未选择时启动不读取（基于 809f56a / v0.7.0，未升版）
+
+- 背景与结论：公司电脑从 0.6.2 升级到 0.7.0 后，启动时再次被 Chrome 书签的读取授权拦住，那台机器上按需模式是否开过未知。对比两版后确认拦截不来自 0.7.0 的新路径，而是旧缺省：按需开关「启动时不读取，需要时再读取」在两版都默认关闭，只在拨动时写入 `chromeBookmarkOnDemand`，所以「搜索已开、从未拨过开关」的偏好在升级后启动即读。本改动把「没有选择过」改为等同按需（启动等待），保留显式选择、来源与手动入口；普通查询不触发。
+- 改动：
+  - `Bookmarks`：`chromeBookmarkOnDemand` 按三态读取——`false` 每次启动读，`true` 按需，缺键或非布尔视为未选择、等同按需。新增只读 `onDemandChosen`，常量 `onDemandKey` 改为内部可见。`setOnDemand` 在值变化时记录选择。不新增键，启动不写偏好，没有迁移代码。
+  - 设置页（「设置…」→ 左栏「启动器」→「Chrome 书签」→「启动时不读取，需要时再读取」）：搜索开启且未选择时，在按需提示之后多一行「此前没有选择过这个开关，没有选择时启动也不读取。要每次启动自动读取，关闭它即可。」；搜索关闭时的提示按是否启动读取二选一。
+  - 测试：新增 `BookmarkUnchosenTests` 7 项；`BookmarkOnDemandTests` 把「未选择即自动」改为「未选择即等待」并新增三态读取 1 项；`DemandLauncher` 与 `DemandHome` 改为三态参数 `ReadingChoice`。代表「启动即读」用户的既有夹具显式种入 `false`：`BookmarkSearch`、`bookmarkPreferenceRoundTrip`、打包冒烟检查 `checkBookmarks`、`reviewProfiles`、手动入口 `bookmarkFolderConfirmationManual`、`BookmarkUpgradeTests` 的 `seedConfirmed` 与「从未确认过文件夹」、`bookmarkProcessRestart` 的种子阶段（在创建模型之前写入）。
+  - `scripts/BookmarkHarness.swift`：`--older` 升级步骤改为旧版启动即读；新版在它留下的偏好上启动 0 次、显示「尚未读取」、开关为开并带未选择说明；启动器选「读取 Chrome 书签」后读取一次。只做了类型检查，没有运行。
+  - `scripts/check-headless.py`：登记 `BookmarkUnchosenTests`、`BookmarkOnDemandTests`、`BookmarkOnDemandLauncherTests`、`BookmarkUpgradeTests`、`BookmarkRestartTests`。
+  - README 与 SPEC 同步；SPEC 新增「Chrome 书签：未选择时启动不读取」一节，含两版访问路径对比与可控、不可控清单。
+- 两版访问路径对比（v0.6.2 = 34bab68，v0.7.0 = 809f56a）：`git diff v0.6.2 v0.7.0 -- Sources/Flit/Features/Bookmarks Tests/FlitTests/Bookmark* Tests/FlitTests/ChromeProfileTests.swift Tests/FlitTests/FaviconTests.swift` 输出为空；`Flit.swift` 里 `state.bookmarks.start()` 的调用与条件未变。启动：存储就绪后调用，检查会话与冒烟会话不调用。更新器：`--finish-update` 辅助进程只等待旧进程退出、交换套件并经 Launch Services 重开新版本，不建立 `AppDelegate`。引用解析：`init` 只从引用数据取路径，解析只在读取里。设置、图标（只为索引中的行打开 `Favicons`）、监听（读取返回后才建立）、偏好（键名与格式不变、没有迁移）两版相同。
+- 系统提示与应用确认，分开处理：系统提示由 macOS 在 Flit 访问时自行决定，Flit 只看到读取被挂起或返回拒绝；应用确认是 Flit 自己的文件夹选择窗口，只在点击「授权访问…」且重读后仍被拒绝时出现。测试里系统用权限位和可控闸门模拟，应用确认用闭包计数，分别断言。不以签名一致或模拟通过推断授权会延续。
+- 可控的重复申请（Flit 自己发起的访问）与守住的方式：升级后的启动读取（本改动：未选择不再读）；等待中的定时重试、监视、开关关再开、重新扫描与「恢复自动识别」（断言 0 次）；被拒路径的重试、监视与下次启动（沿用排除记录，断言不再命名，再次请求也被记录挡住）；应用确认的重复打开（每次点击一次重读、至多一次确认，读取进行中再点击不发起）；读取未返回时的第二次请求（闸门测试：挂起期间只有 1 次）。
+- 测试与命令（本树：809f56a 加本改动；Swift 6.3.3；离线，依赖取自缓存）：
+  - `swift build --disable-automatic-resolution --skip-update`：基线退出 0（67.6 秒），改动后退出 0。
+  - 无界面书签测试（在屏幕上排窗口的 12 项与手动入口除外，共 80 项，`--no-parallel`）：基线 72 项通过、退出 0（32.7 秒）；改动后 80 项通过、退出 0（35.8 秒）。
+  - 反例：新增的 7 项在未改动的 809f56a 上运行，退出 1——6 项失败、27 处断言不成立（启动后即建立索引；两项测试里根目录分别被命名 75 次与 177 次，测试把定时重试设为 10 毫秒）。第 7 项「已拒配置等点击」在旧代码上通过，因为被拒记录本来就挡住了启动读取；随后补上「启动后状态为尚未读取」的断言。
+  - 第一次改动后运行有 2 项新测试失败，都是断言写错（夹具里的符号链接使读取成为「部分」，10 毫秒重试会继续读；`issue` 是 `.linked` 而不是 `nil`），改正断言后通过，没有改产品代码。
+  - `scripts/check-bookmark-restart.sh`：第一次种子阶段失败（选择写在了创建模型之后，没有生效，退出 1），改到创建模型之前后两个进程通过：`seed pid=80976 partial and root exclusions saved`，`restore pid=81065 seed=80976 probes=35 outside-readable-scope=0`，退出 0。
+  - `python3 scripts/check-headless.py`：退出 0，`ran 209 of 209 listed tests; failed none`，清单外 0、未运行 0（37.4 秒）。
+  - `swiftc -typecheck scripts/BookmarkHarness.swift`：退出 0。
+  - `scripts/build-app.sh --local`：退出 0（Release 构建 102.5 秒），产物 `build/local/Flit.app`，ad-hoc 签名，版本仍为 0.7.0（57），二进制里没有本机个人目录的绝对路径。没有启动它。
+- 没有执行（任务限定离线、无界面，不启动应用、不弹窗）：在屏幕上排窗口的 12 项书签测试（`BookmarkTests` 3 项、`BookmarkCopyTests` 6 项、`ChromeProfileTests` 2 项、`ReviewProbes` 1 项）只随测试目标编译通过，没有运行；手动入口 `bookmarkFolderConfirmationManual` 未启用；打包应用的冒烟检查与 `scripts/check-bookmark-demand.sh`（启动应用、发按键）没有运行；全套 `swift test` 没有运行。
+- 未验证：真实系统上 macOS 是否提示、是否放行、放行是否延续到下一次启动或下一个版本；受管理设备的策略。设置页在未选择状态多出一行提示，真实窗口内的布局没有看到（桌面 harness 的 `layout` 步骤会核对，新增行按前缀匹配）。公司电脑上按需是否开过没有查证：`defaults read org.yhen.flit chromeBookmarkOnDemand` 报键不存在即从未开过，为 1 即开过，为 0 即明确选过自动。
+- 兼容：`true` 与 `false` 在新旧版本含义相同；缺键在新版本改为等待，回滚到 0.7.0 及更早版本回到启动即读，除非回滚前先打开开关。没有新增 API，最低系统不变。此前依赖「开启搜索后启动即出现书签」而从未拨过开关的用户，升级后要在启动器选一次「读取 Chrome 书签」，或关闭开关恢复旧行为。
+- 已知问题：沿用 `UserDefaults(suiteName:)` 的既有测试与两进程脚本会在 `~/Library/Preferences` 留下空的测试套件文件（0.6.2 已记录）；新增的测试只用内存偏好。
+- 现场已恢复：失败的一次种子运行留下的临时文件夹与偏好域已删除；没有改动系统权限、真实的 Chrome 配置文件、钥匙串与已安装的 Flit；没有升版、安装、合并、推送或发布；`build/` 下的本地构建留在工作树里（被忽略）。
+- 系统实测方案（待排期，均未执行）：
+  1. 判定（只读）：在公司电脑读偏好里的 `chromeBookmarkOnDemand`，并只读地查 tccd 日志里 `kTCCServiceSystemPolicyAppData` 的记录，确认此前的拦截来自启动读取还是用户请求。
+  2. 升级后不读取：用 0.7.0 开启书签搜索、不碰按需开关并退出；换上修复版后正常启动（或经应用内更新器重开）。预期没有系统提示，设置页开关为开、索引为「尚未读取…」并带未选择说明；启动器里搜不到书签；选「读取 Chrome 书签」后才读取，系统提示若出现就在这时。
+  3. 拒绝分支：请求被拒（系统提示选不允许，或策略拒绝）后索引为「访问被拒绝」，数秒内没有新的系统请求；点「授权访问…」只重读一次，仍被拒才出现 Flit 自己的确认窗口（提示为「允许访问」），取消不改状态，读取进行中连点不多开。
+  4. 显式选择与回滚：关闭开关后本次立即读取，重开后启动即读；回滚到 0.7.0 核对缺键恢复启动即读、已拨到开的仍等待。
+  5. 界面自动验收（无人使用的解锁桌面）：`scripts/check-bookmark-demand.sh <修复版 Flit.app> --older <0.7.0 的 Flit.app> --tracer <记录库>`；拒绝仍由权限位模拟，不代表系统授权。
+- 下一步：排期真机实测第 2–4 项；升版时在发布说明里写明「从未拨过开关的用户升级后启动不再读取，关闭开关可恢复」。

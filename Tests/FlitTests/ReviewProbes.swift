@@ -7,6 +7,8 @@ import Testing
   let h = try UpdateHome.make()
   defer { h.clean() }
   h.defaults.set(true, forKey: Bookmarks.key)
+  // A user who chose that every launch reads.
+  h.defaults.set(false, forKey: Bookmarks.onDemandKey)
   let model = Bookmarks(
     defaults: h.defaults, root: h.root,
     connect: { url in

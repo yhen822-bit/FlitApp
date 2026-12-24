@@ -11,6 +11,9 @@ import os
   let id = try #require(UUID(uuidString: environment["FLIT_RESTART_ID"] ?? ""))
   let suite = "Flit.Test.Restart." + id.uuidString
   let defaults = try #require(UserDefaults(suiteName: suite))
+  // A user who chose that every launch reads. The seed writes the choice; the restore finds
+  // it, as the launch after a restart does.
+  if phase == "seed" { defaults.set(false, forKey: Bookmarks.onDemandKey) }
   let manager = FileManager.default
   let base = manager.temporaryDirectory.resolvingSymlinksInPath()
     .appending(path: suite, directoryHint: .isDirectory)

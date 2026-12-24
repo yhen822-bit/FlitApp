@@ -4,10 +4,11 @@ import Testing
 
 @testable import Flit
 
-/// On-demand reading: off for everyone until they turn it on, and then nothing of the Chrome
-/// folder is read until the user returns the launcher's command that asks, or rescans. These
-/// tests count the paths through the probe of every reading; the tests of the launcher drive
-/// its panel over the same folder.
+/// On-demand reading: nothing of the Chrome folder is read until the user returns the
+/// launcher's command that asks, or rescans. It is on unless the user turned the switch off;
+/// a session that was never told waits the same way, which BookmarkUnchosenTests follow over
+/// the preferences of a version that never asked. These tests count the paths through the
+/// probe of every reading; the tests of the launcher drive its panel over the same folder.
 
 private let onDemandKey = "chromeBookmarkOnDemand"
 private let folderReference = "chromeBookmarkFolder"
@@ -23,14 +24,18 @@ private struct DemandHome {
   /// `root` is the synthetic folder; `base` the folder it was created below.
   private(set) var base: URL = URL(fileURLWithPath: "/")
 
-  init(onDemand: Bool = true, enabled: Bool = true) throws {
+  init(reading: ReadingChoice = .onDemand, enabled: Bool = true) throws {
     let manager = FileManager.default
     base = manager.temporaryDirectory.resolvingSymlinksInPath()
       .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     home = AccessHome(folder: base.path, defaults: defaults)
     try home.write()
-    // As the settings leave them: no key until the user chooses, then what they chose.
-    if onDemand { defaults.set(true, forKey: onDemandKey) }
+    // As the settings leave them: nothing until the user chooses, then the side they chose.
+    switch reading {
+    case .onDemand: defaults.set(true, forKey: onDemandKey)
+    case .automatic: defaults.set(false, forKey: onDemandKey)
+    case .unchosen: break
+    }
     if enabled { defaults.set(true, forKey: Bookmarks.key) }
   }
 
@@ -48,28 +53,57 @@ private struct DemandHome {
   }
 }
 
-@Test @MainActor func bookmarkOnDemandIsOffUnlessChosen() async throws {
-  // Nothing chooses it: a launch reads at once, as every launch did before, and nothing of
-  // the choice is stored until the user makes one.
-  let d = try DemandHome(onDemand: false)
+/// Nothing chooses it: a launch does not read, and nothing of a choice is stored until the
+/// user makes one. Turning the switch off is that choice: it is kept, the session reads at
+/// once and so does every launch from here on.
+@Test @MainActor func bookmarkOnDemandIsOnUnlessTheSwitchIsTurnedOff() async throws {
+  let d = try DemandHome(reading: .unchosen)
   defer { d.clean() }
   let m = d.launch()
-  #expect(!m.onDemand && m.enabled)
+  #expect(m.onDemand && !m.onDemandChosen && m.enabled)
   #expect(d.defaults.object(forKey: onDemandKey) == nil)
   m.start()
-  try await d.wait { d.home.indexed(m) && !m.running }
-  #expect(!d.paths.isEmpty && m.sessionRequested)
-  m.setOnDemand(false)
+  try await Task.sleep(for: .milliseconds(100))
+  #expect(m.status == .waiting && d.paths.isEmpty)
+  // On again changes nothing, so nothing is stored.
+  m.setOnDemand(true)
   #expect(d.defaults.object(forKey: onDemandKey) == nil)
 
-  // A launch that reads automatically is not held back by a request it never needs.
+  // Off: read at once, and the choice kept.
+  m.setOnDemand(false)
+  try await d.wait { d.home.indexed(m) && !m.running }
+  #expect(!m.onDemand && m.onDemandChosen && m.sessionRequested)
+  #expect(d.defaults.object(forKey: onDemandKey) as? Bool == false)
+  m.setEnabled(false)
+  d.defaults.set(true, forKey: Bookmarks.key)
+
+  // A launch that reads by that choice is not held back by a request it never needs.
   let again = d.launch()
+  #expect(!again.onDemand && again.onDemandChosen)
   again.start()
   try await d.wait { d.home.indexed(again) && !again.running }
   let before = d.paths.count
   await again.request()
   try await Task.sleep(for: .milliseconds(100))
   #expect(d.paths.count == before)
+  again.setEnabled(false)
+}
+
+/// The switch is read as the user left it: on, off, or a value that is no switch at all,
+/// which is no choice and waits.
+@Test @MainActor func bookmarkOnDemandIsReadAsTheUserLeftIt() async throws {
+  for (reading, onDemand) in [(ReadingChoice.onDemand, true), (.automatic, false)] {
+    let d = try DemandHome(reading: reading)
+    defer { d.clean() }
+    let m = d.launch()
+    #expect(m.onDemand == onDemand && m.onDemandChosen)
+  }
+  // Not a switch: no choice, as nothing at all.
+  let d = try DemandHome(reading: .unchosen)
+  defer { d.clean() }
+  d.defaults.set("yes", forKey: onDemandKey)
+  let odd = d.launch()
+  #expect(odd.onDemand && !odd.onDemandChosen)
 }
 
 @Test @MainActor func bookmarkOnDemandReadsNothingBeforeTheRequest() async throws {

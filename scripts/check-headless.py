@@ -22,6 +22,8 @@ LayoutPanelTests SplitPairTests CarbonTests GeometryTests LauncherLayoutTests La
 RankingTests HistoryShortcutTests IndexTests InstantIntegrationTests InstantIsolationTests
 InstantMathTests InstantTimeTests InstantUnitsTests AwakeTests RetiredSelectionTests RoutingTests
 SnappingTests PresetTests LayoutSafetyTests LayoutIncidentTests SessionPermitTests
+BookmarkUnchosenTests BookmarkOnDemandTests BookmarkOnDemandLauncherTests BookmarkUpgradeTests
+BookmarkRestartTests
 """.split()
 
 

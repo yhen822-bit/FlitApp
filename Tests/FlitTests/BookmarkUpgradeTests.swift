@@ -60,12 +60,14 @@ private struct UpgradeHome {
     try BookmarkFixture.write(to: root)
   }
 
-  /// The switch on and the root confirmed once, as the version before leaves them, beside a
-  /// setting that has nothing to do with bookmarks. The reference is the data that version
-  /// wrote: its format is the same `Bookmarks.reference` of both versions, so neither
-  /// version needs a migration.
+  /// The switch on, every launch reading by the user's choice, and the root confirmed once,
+  /// as a version before leaves them for such a user, beside a setting that has nothing to do
+  /// with bookmarks. The reference is the data that version wrote: its format is the same
+  /// `Bookmarks.reference` of both versions, so neither version needs a migration. A version
+  /// before that was never told how to read is left to BookmarkUnchosenTests.
   func seedConfirmed() throws {
     defaults.set(true, forKey: Bookmarks.key)
+    defaults.set(false, forKey: Bookmarks.onDemandKey)
     defaults.set(try Bookmarks.reference(to: root), forKey: "chromeBookmarkAutomaticFolder")
     defaults.set(true, forKey: "automaticUpdates")
   }
@@ -203,8 +205,10 @@ private let indexed = Bookmarks.Status.indexed(count: 6, profiles: 2, partial: f
 @Test @MainActor func bookmarkUpgradeWithoutConfirmedFolder() async throws {
   let h = try UpgradeHome()
   defer { h.clean() }
-  // Authorized through the system prompt only: the switch is on and Flit holds no reference.
+  // Authorized through the system prompt only: the switch is on, every launch reads by the
+  // user's choice, and Flit holds no reference.
   h.defaults.set(true, forKey: Bookmarks.key)
+  h.defaults.set(false, forKey: Bookmarks.onDemandKey)
   try #require(chmod(h.root.path, 0) == 0)
   let m = h.launch()
   m.start()
@@ -292,7 +296,7 @@ private let indexed = Bookmarks.Status.indexed(count: 6, profiles: 2, partial: f
   #expect(NSDictionary(dictionary: h.defaults.dictionaryRepresentation().filter { $0.key == "unrelated" })
     .isEqual(to: before))
   let keys = h.defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("chromeBookmark") }
-  #expect(Set(keys) == ["chromeBookmarks", "chromeBookmarkAutomaticFolder"])
+  #expect(Set(keys) == ["chromeBookmarks", "chromeBookmarkAutomaticFolder", Bookmarks.onDemandKey])
   m.setEnabled(false)
 }
 

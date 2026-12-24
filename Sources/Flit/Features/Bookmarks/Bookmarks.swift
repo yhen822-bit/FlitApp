@@ -45,9 +45,13 @@ final class Bookmarks {
   private static let folderKey = "chromeBookmarkFolder"
   private static let automaticKey = "chromeBookmarkAutomaticFolder"
   private static let exclusionsKey = "chromeBookmarkDeniedSources"
-  /// Off unless the user turns it on: the folder is read only once they have asked for
-  /// bookmarks in the session, never by the launch, the switch, the retry or the watcher.
-  private static let onDemandKey = "chromeBookmarkOnDemand"
+  /// How a launch reads, as the user chose it with the switch of the settings. `true`: the
+  /// folder is read only once they have asked for bookmarks in the session, never by the
+  /// launch, the switch, the retry or the watcher. `false`: every launch reads. Only a
+  /// switch turned off writes `false`, here as in every version before, so it is always a
+  /// choice. No key at all is a version before that never asked, or a session that has not
+  /// come to it yet: both wait, as nothing of the folder is named at a launch unbidden.
+  static let onDemandKey = "chromeBookmarkOnDemand"
   /// A profile chosen while on-demand reading still waits, kept by its path alone: the
   /// folder is not opened, checked or made into a reference until a reading is asked for.
   /// The reference of the source before it stays until then, so that a wrong choice keeps
@@ -81,8 +85,11 @@ final class Bookmarks {
   private var building: Task<(BookmarkIndex, Bool), Never>?
   private(set) var status = Status.off
   private(set) var enabled: Bool
-  /// Reading on demand, kept in the preferences; off for everyone until they turn it on.
-  private(set) var onDemand = false
+  /// Reading on demand, kept in the preferences. On unless the user turned the switch off.
+  private(set) var onDemand = true
+  /// Whether the user has chosen how a launch reads. Nothing is stored until they do; a
+  /// session that was never told waits and says so in the settings.
+  private(set) var onDemandChosen = false
   /// Whether the user has asked for bookmarks in this session, or the folder was read in it.
   /// Kept in memory only: every launch starts by waiting again, since no index is stored.
   private(set) var sessionRequested = false
@@ -154,7 +161,12 @@ final class Bookmarks {
       selection = folder
     }
     enabled = defaults.bool(forKey: Self.key)
-    onDemand = defaults.bool(forKey: Self.onDemandKey)
+    // A launch after an update finds what the version before left. Without the key it never
+    // asked the user, and the folder is not named until they ask for bookmarks.
+    if let chosen = defaults.object(forKey: Self.onDemandKey) as? Bool {
+      onDemand = chosen
+      onDemandChosen = true
+    }
     icons = BookmarkIcons(root: root, connect: connect)
     icons.bookmarks = self
   }
@@ -179,8 +191,8 @@ final class Bookmarks {
     changed?()
   }
 
-  /// A launch reads at once, unless reading is on demand: then nothing of the folder is
-  /// touched until the user asks for bookmarks in this session.
+  /// A launch reads at once for a user who turned reading on demand off; otherwise nothing
+  /// of the folder is touched until the user asks for bookmarks in this session.
   func start() {
     guard enabled else { return }
     guard mayRead else {
@@ -204,12 +216,14 @@ final class Bookmarks {
   /// only by choice.
   func readCommand() -> ResultRow? { awaitingRequest ? Self.read : nil }
 
-  /// Turns reading on demand on or off. Off, a session that still waits reads at once, as
-  /// every session did before; on, a session that has already read keeps its index and its
+  /// Turns reading on demand on or off, and keeps the choice. Off, a session that still
+  /// waits reads at once, as every launch did before the choice was kept, and so does every
+  /// launch from here on; on, a session that has already read keeps its index and its
   /// watching until the next launch, which waits again.
   func setOnDemand(_ value: Bool) {
     guard value != onDemand else { return }
     onDemand = value
+    onDemandChosen = true
     defaults.set(value, forKey: Self.onDemandKey)
     guard !value, enabled, !sessionRequested else { return }
     Task { await refresh() }

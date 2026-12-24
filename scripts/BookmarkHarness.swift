@@ -661,14 +661,35 @@ func shoot(_ window: AXUIElement, pid: pid_t, to file: URL) throws {
       let state = try await bookmarkSettings(session)
       guard state.status.contains("已索引") else { throw Failure(description: "the earlier version at launch: '\(state.status)'") }
       session.quit()
-      // The step up from it, on what it left in the folder and the preferences: with the
-      // switch off, bookmarks are still read at the launch, and nothing of the earlier
-      // version is in the way.
-      let upgrade = try await launch(app, seed: ["chromeBookmarks": true])
-      try traced(upgrade, reading, "the launch after the step up, the switch off")
+      // The step up from it, on what it left in the folder and the preferences: the switch
+      // on and no choice of how to read. Nothing of the profile is named at the launch. The
+      // session waits, as one does whose switch of on-demand reading is on, and says so.
+      let upgrade = try await launch(app, seed: [:])
+      try await Task.sleep(for: .seconds(2))
+      try traced(upgrade, 0, "the launch after the step up, no choice made")
       let stepped = try await bookmarkSettings(upgrade)
-      guard stepped.status.contains("已索引") else { throw Failure(description: "after the step up: '\(stepped.status)'") }
-      ok("after the step up: read at the launch as before, '\(stepped.status)'")
+      guard stepped.status == "尚未读取，在启动器选「读取 Chrome 书签」", stepped.toggle != nil,
+        axBool(stepped.toggle!, kAXValueAttribute), stepped.hint != nil,
+        axAll(upgrade.settings!, role: "AXStaticText").contains(where: {
+          axString($0, kAXValueAttribute).hasPrefix("此前没有选择过这个开关")
+        })
+      else {
+        throw Failure(description: "after the step up: '\(stepped.status)', switch \(stepped.toggle.map { "\(ax($0, kAXValueAttribute).map { "\($0)" } ?? "missing")" } ?? "missing")")
+      }
+      ok("after the step up: nothing read at the launch, the switch on and its note shown; '\(stepped.status)'")
+      // Asked in the launcher, the reading is the one reading of a session that waits.
+      try await openLauncher(upgrade)
+      _ = try await query("读", upgrade)
+      try await returnCommand(upgrade, picture: "launcher-command-after-step-up.png")
+      guard try await upgrade.wait(10, { (upgrade.traced ?? reading) >= reading }) else {
+        throw Failure(description: "the command after the step up did not read: \(upgrade.traced.map { "\($0) calls" } ?? "not measured")")
+      }
+      try await settled(upgrade)
+      try traced(upgrade, reading, "the command after the step up")
+      guard try await bookmarkSettings(upgrade).status.contains("已索引") else {
+        throw Failure(description: "after the command: '\(try await bookmarkSettings(upgrade).status)'")
+      }
+      ok("after the step up: asked in the launcher, one reading; '\(try await bookmarkSettings(upgrade).status)'")
       upgrade.quit()
     }
 

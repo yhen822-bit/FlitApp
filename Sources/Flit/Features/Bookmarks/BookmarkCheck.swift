@@ -337,6 +337,8 @@ extension Launcher {
     let suite = "Flit.Test." + UUID().uuidString
     guard let defaults = UserDefaults(suiteName: suite) else { throw HistoryError.removed }
     defer { defaults.removePersistentDomain(forName: suite) }
+    // A user who chose that every launch reads: the check follows the reading of a launch.
+    defaults.set(false, forKey: Bookmarks.onDemandKey)
     let browser = Bundle.main.bundleURL
     let state = AppState()
     let model = Bookmarks(defaults: defaults, root: root)

@@ -413,7 +413,8 @@ struct LauncherBookmarkSection: View {
       Toggle(
         Strings.searchBookmarks,
         isOn: Binding(get: { bookmarks.enabled }, set: { bookmarks.setEnabled($0) }))
-      // Off for everyone until they turn it on; a session that waits shows why below.
+      // On until the user turns it off, which is the choice of a launch that reads; a
+      // session that waits shows why below.
       Toggle(
         Strings.bookmarkOnDemand,
         isOn: Binding(get: { bookmarks.onDemand }, set: { bookmarks.setOnDemand($0) }))
@@ -453,7 +454,12 @@ struct LauncherBookmarkSection: View {
           Text(bookmarks.rootDenied ? Strings.bookmarkDeniedHint : Strings.bookmarkPartialDeniedHint)
         } else if bookmarks.enabled && bookmarks.status == .waiting { Text(Strings.bookmarkOnDemandHint) }
         else if bookmarks.enabled && bookmarks.offersFallback { Text(Strings.bookmarkFallback) }
-        else if !bookmarks.enabled { Text(Strings.bookmarkAccessHint) }
+        else if !bookmarks.enabled {
+          // What turning the search on does depends on whether a launch reads.
+          Text(bookmarks.onDemand ? Strings.bookmarkOnDemandAccessHint : Strings.bookmarkAccessHint)
+        }
+        // Never told how a launch reads: it waits, and only the switch turned off changes that.
+        if bookmarks.enabled && !bookmarks.onDemandChosen { Text(Strings.bookmarkUnchosenHint) }
         Text(Strings.bookmarksHint)
       }
     }

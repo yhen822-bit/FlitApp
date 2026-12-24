@@ -12,6 +12,8 @@ import Testing
   defer { h.clean() }
   let managed = h.root.appending(path: "Chrome", directoryHint: .isDirectory)
   try BookmarkFixture.write(to: managed)
+  // A user who chose that every launch reads.
+  h.defaults.set(false, forKey: Bookmarks.onDemandKey)
   let m = Bookmarks(defaults: h.defaults, root: h.root, policy: { managed })
   defer { m.setEnabled(false) }
   try #require(chmod(managed.path, 0) == 0)

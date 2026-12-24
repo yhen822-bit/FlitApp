@@ -9,6 +9,9 @@ import Testing
 let readCommand = "bookmark.read"
 /// The preference that keeps a profile chosen while reading waits, by its path.
 let pendingFolder = "chromeBookmarkFolderPath"
+/// How a launch is told to read, as the preferences of three users leave them: the switch of
+/// on-demand reading turned on, turned off, or never touched.
+enum ReadingChoice { case onDemand, automatic, unchosen }
 
 /// A launcher over a synthetic Chrome folder whose reading waits on demand, with the probe
 /// of every reading. The panel is built and never shown: text goes in through the field
@@ -32,12 +35,15 @@ struct DemandLauncher {
   var rows: [ResultRow] { launcher.results.rows }
   var text: String { launcher.search.stringValue }
 
-  /// The switch on, reading on demand unless `onDemand` is false, nothing read yet, and
-  /// `apps` in the catalog.
-  init(home: AccessHome, onDemand: Bool = true, apps: [IndexedApp] = DemandLauncher.apps) throws {
+  /// The switch on, reading as `reading` leaves it, nothing read yet, and `apps` in the catalog.
+  init(home: AccessHome, reading: ReadingChoice = .onDemand, apps: [IndexedApp] = DemandLauncher.apps) throws {
     _ = NSApplication.shared
     self.home = home
-    if onDemand { home.defaults.set(true, forKey: "chromeBookmarkOnDemand") }
+    switch reading {
+    case .onDemand: home.defaults.set(true, forKey: Bookmarks.onDemandKey)
+    case .automatic: home.defaults.set(false, forKey: Bookmarks.onDemandKey)
+    case .unchosen: break
+    }
     home.defaults.set(true, forKey: Bookmarks.key)
     let seen = seen
     let model = home.launch { url in seen.withLock { $0.append(url.chromePath) } }

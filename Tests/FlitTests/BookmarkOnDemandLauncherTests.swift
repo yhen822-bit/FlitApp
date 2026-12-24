@@ -10,10 +10,10 @@ import Testing
 /// a window to open.
 @MainActor
 private func launcher(
-  _ onDemand: Bool = true, apps: [IndexedApp] = DemandLauncher.apps
+  _ reading: ReadingChoice = .onDemand, apps: [IndexedApp] = DemandLauncher.apps
 ) throws -> (DemandLauncher, TestHome) {
   let home = try TestHome()
-  return (try DemandLauncher(home: home.home, onDemand: onDemand, apps: apps), home)
+  return (try DemandLauncher(home: home.home, reading: reading, apps: apps), home)
 }
 
 /// A synthetic folder under preferences in memory.
@@ -239,7 +239,7 @@ private struct TestHome {
 
 /// A session that reads automatically never lists the command.
 @Test @MainActor func bookmarkOnDemandLauncherAutomaticSessionHasNoCommand() async throws {
-  let (d, base) = try launcher(false)
+  let (d, base) = try launcher(.automatic)
   defer {
     d.clean()
     base.clean()
