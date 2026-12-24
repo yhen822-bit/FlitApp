@@ -2,6 +2,26 @@ import CoreGraphics
 import Foundation
 
 extension ScreenArea {
+  /// The screens an inspection session is told of, in place of those the system has, for a
+  /// harness on a machine with one display: each `x,y,w,h:x,y,w,h`, the frame of the screen and
+  /// its usable area from the top left of the main display, one a `;`, in
+  /// FLIT_INSPECTION_SCREENS. They lie where the harness can have a window written and read, so
+  /// on the display the machine has. Only a session started with --inspect-ui reads it: the
+  /// installed Flit never has a screen but those the system has.
+  @MainActor static func told() -> [ScreenArea] {
+    guard Preferences.inspectionID != nil,
+      let text = ProcessInfo.processInfo.environment["FLIT_INSPECTION_SCREENS"], !text.isEmpty
+    else { return [] }
+    return text.split(separator: ";").compactMap { entry in
+      let rects = entry.split(separator: ":").map { $0.split(separator: ",").compactMap { Double($0) } }
+      guard rects.count == 2, rects.allSatisfy({ $0.count == 4 }) else { return nil }
+      func rect(_ numbers: [Double]) -> CGRect {
+        CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+      }
+      return ScreenArea(frame: rect(rects[0]), visible: rect(rects[1]))
+    }
+  }
+
   /// The least of a window a screen must have under it for the window to be had for on it: a
   /// narrower or a shorter piece is a corner no one takes hold of.
   static let hold: CGFloat = 24

@@ -13,7 +13,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build/layout/scope
 harness=(scripts/LayoutHarness.swift scripts/SnapPresetHarness.swift scripts/RealWindows.swift scripts/StandIns.swift
-  scripts/StandInHarness.swift scripts/TilingHarness.swift)
+  scripts/StandInHarness.swift scripts/TilingHarness.swift scripts/HotkeyPathHarness.swift)
 # (grep answers 1 when it finds nothing in any file, which is what is wanted.)
 posts=$(grep -c 'post(tap:' "${harness[@]}" | awk -F: '{ total += $2 } END { print total + 0 }' || true)
 if [[ $posts != 0 ]]; then

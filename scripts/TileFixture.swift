@@ -6,7 +6,14 @@ import AppKit
 // with FLIT_TILE_EXACT set only those asked for; FLIT_TILE_FIRST is the number of the first
 // name they take, that two processes of the fixture name their windows apart. Each takes its
 // content rectangle from FLIT_TILE_RECT_<name> (x,y,w,h in screen points, AppKit coordinates)
-// and its minimum width from FLIT_TILE_MIN_WIDTH_<name>; with FLIT_TILE_EDITABLE_<name> its
+// and its minimum width from FLIT_TILE_MIN_WIDTH_<name>, its greatest width from
+// FLIT_TILE_MAX_WIDTH_<name>, and with FLIT_TILE_GRID_<name> (a number of points) it keeps
+// its frame on a grid of that size, as a window that shows whole rows and columns does, or one
+// on a display whose pixels are not whole points; with FLIT_TILE_LAG_<name> (seconds) a change
+// asked from outside takes that long to happen, as it does in an application that resizes its
+// window on a later turn of its own; with FLIT_TILE_STICKY_<name> set it keeps its place, and with
+// FLIT_TILE_PINNED_<name> set it keeps its top left, taking a size and no place; with
+// FLIT_TILE_EDITABLE_<name> its
 // text can be edited, to tell whether keys meant for another window reached it. With
 // FLIT_TILE_COMMANDS set to a folder, each file named "cmd" there is executed and its reply
 // replaces "reply": front <n> brings that window to the front as the key window, frame <n>
@@ -14,7 +21,8 @@ import AppKit
 // <n> <dx> <dy> moves it by hand, close <n> closes it, show <n> brings a closed one back,
 // place <n> <x,y,w,h> puts it at a frame nothing asked Flit for, text <n> answers the text
 // of its document, insertion <n> answers where the insertion point of that text is, as
-// "location,length", minimize <n> and unminimize <n> take it to the Dock and back, sticky
+// "location,length", minimize <n> and unminimize <n> take it to the Dock and back, pinned
+// <n> <0|1> makes it keep its top left whatever is asked of it, sticky
 // <n> <0|1> makes it keep its place whatever is asked of it, as an application that will not
 // move a window does, writes <n> answers how many times the window's frame was set, as
 // "own,dragged,written,moved": by a command of the harness, while the left button was held,
@@ -55,24 +63,95 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
   /// to move, it stays where it is, though the asking is counted.
   final class Counted: NSWindow {
     var sticky = false
+    /// Keeps its top left: a size asked of it takes, a place does not.
+    var pinned = false
+    /// The grid its frame is kept on; 0 for none.
+    var grid: CGFloat = 0
+    /// The widest it will be; 0 for no limit.
+    var widest: CGFloat = 0
+    /// How long a change asked from outside waits before it takes, as a window of an
+    /// application that resizes it on a later turn of its own does; 0 for at once. Changes
+    /// asked while one waits are one when they take: the last of each place and each size.
+    var lag: TimeInterval = 0
+    private var pending: NSRect?
+    private var pendingDisplay = false
+    private var waiting: DispatchWorkItem?
     var own = 0, dragged = 0, written = 0, moved = 0
+
+    /// The frame the window takes for one it is asked for: no wider than it will be, and on
+    /// its grid where it has one.
+    private func taken(_ frame: NSRect) -> NSRect {
+      var result = frame
+      if widest > 0 { result.size.width = min(result.size.width, widest) }
+      if grid > 0 {
+        func snap(_ value: CGFloat) -> CGFloat { (value / grid).rounded() * grid }
+        result = CGRect(
+          x: snap(result.minX), y: snap(result.minY), width: snap(result.width), height: snap(result.height))
+      }
+      return result
+    }
+    private func take(_ frame: NSRect, _ flag: Bool) { super.setFrame(taken(frame), display: flag) }
+    /// Sets the frame now, or once the wait is over when it is one asked from outside.
+    private func settle(_ frame: NSRect, _ flag: Bool) {
+      guard lag > 0, !Fixture.serving else {
+        take(frame, flag)
+        return
+      }
+      // Of what is asked, each place and each size is had apart, as an application takes
+      // them that is asked for one and then the other: a window asked for a size alone keeps
+      // where its top left is, and one asked for a place alone keeps its size. A part that is
+      // not asked for is the one on its way, where there is one.
+      var next = pending ?? self.frame
+      var top = next.maxY
+      if frame.minX != self.frame.minX || frame.maxY != self.frame.maxY {
+        next.origin.x = frame.minX
+        top = frame.maxY
+      }
+      if frame.size != self.frame.size { next.size = frame.size }
+      next.origin.y = top - next.size.height
+      pending = next
+      pendingDisplay = flag
+      guard waiting == nil else { return }
+      let work = DispatchWorkItem { [weak self] in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          if let frame = self.pending { self.take(frame, self.pendingDisplay) }
+          self.pending = nil
+          self.waiting = nil
+        }
+      }
+      waiting = work
+      // A timer asked to be exact: the system otherwise lets one fire a little late.
+      RunLoop.main.add(Timer(timeInterval: lag, repeats: false) { _ in
+        MainActor.assumeIsolated { work.perform() }
+      }, forMode: .common)
+    }
     override func setFrameOrigin(_ point: NSPoint) {
       Fixture.received(&own, &dragged, &written)
-      guard !sticky else { return }
-      super.setFrameOrigin(point)
+      guard !sticky, !pinned else { return }
+      settle(CGRect(origin: point, size: self.frame.size), false)
     }
     override func setFrame(_ frame: NSRect, display flag: Bool) {
       Fixture.received(&own, &dragged, &written)
+      if pinned {
+        // Its top left stays where it is on the screen, whatever corner AppKit keeps.
+        let now = self.frame
+        super.setFrame(
+          CGRect(x: now.minX, y: now.maxY - frame.height, width: frame.width, height: frame.height),
+          display: flag)
+        return
+      }
       guard sticky else {
-        super.setFrame(frame, display: flag)
+        settle(frame, flag)
         return
       }
       super.setFrame(NSRect(origin: self.frame.origin, size: frame.size), display: flag)
     }
     override func setFrameTopLeftPoint(_ point: NSPoint) {
       Fixture.received(&own, &dragged, &written)
-      guard !sticky else { return }
-      super.setFrameTopLeftPoint(point)
+      guard !sticky, !pinned else { return }
+      let size = self.frame.size
+      settle(CGRect(x: point.x, y: point.y - size.height, width: size.width, height: size.height), false)
     }
   }
 
@@ -120,6 +199,11 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
       window.delegate = self
       let minimum = Int(environment["FLIT_TILE_MIN_WIDTH_\(name)"] ?? "") ?? 160
       window.minSize = NSSize(width: minimum, height: 120)
+      window.grid = CGFloat(Double(environment["FLIT_TILE_GRID_\(name)"] ?? "") ?? 0)
+      window.widest = CGFloat(Double(environment["FLIT_TILE_MAX_WIDTH_\(name)"] ?? "") ?? 0)
+      window.sticky = environment["FLIT_TILE_STICKY_\(name)"] == "1"
+      window.pinned = environment["FLIT_TILE_PINNED_\(name)"] == "1"
+      window.lag = Double(environment["FLIT_TILE_LAG_\(name)"] ?? "") ?? 0
       window.collectionBehavior = [.fullScreenPrimary]
       window.isReleasedWhenClosed = false
       // Disposable windows: nothing of them is to come back at the next launch, and a run that
@@ -266,6 +350,9 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
     case "sticky":
       window.sticky = words.count > 2 && words[2] == "1"
       reply(folder, window.sticky ? "sticky" : "free")
+    case "pinned":
+      window.pinned = words.count > 2 && words[2] == "1"
+      reply(folder, window.pinned ? "pinned" : "free")
     case "writes":
       reply(folder, "\(window.own),\(window.dragged),\(window.written),\(window.moved)")
     case "yield":

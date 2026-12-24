@@ -3,8 +3,11 @@ import Carbon.HIToolbox
 import SwiftUI
 
 extension ScreenArea {
-  /// The screens now, as window management sees them.
+  /// The screens now, as window management sees them: those the system has, or, in an
+  /// inspection session that its harness tells of others, those (`told()`).
   @MainActor static func now() -> [ScreenArea] {
+    let told = told()
+    if !told.isEmpty { return told }
     guard let primary = NSScreen.screens.first else { return [] }
     return NSScreen.screens.map {
       var area = ScreenArea.fromAppKit(
