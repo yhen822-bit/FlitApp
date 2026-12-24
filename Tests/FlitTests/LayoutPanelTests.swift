@@ -472,10 +472,15 @@ private func facts(_ frame: CGRect, title: String = "", standard: Bool = true, m
       == .applied(driving: CGRect(x: 0, y: 30, width: 960, height: 989), partner: nil))
   #expect(chosen.moves.isEmpty)
   #expect(Splitter.inPlace(chosen.frame!, on: .right, width: 1920 - current.frame!.width, screen: screen, edge: 0))
-  // A point off, another width, another edge margin, another side, or no side at all.
+  // Two points off, as a window kept on a grid of its application stands, is still that place,
+  // as it is for a layout confirmed unchanged. Three points off, a width three points other,
+  // another edge margin, another side, or no side at all are not.
   #expect(
-    !Splitter.inPlace(CGRect(x: 961, y: 30, width: 960, height: 989), on: .right, width: 960, screen: screen, edge: 0))
-  #expect(!Splitter.inPlace(standing, on: .right, width: 959, screen: screen, edge: 0))
+    Splitter.inPlace(CGRect(x: 962, y: 30, width: 960, height: 989), on: .right, width: 960, screen: screen, edge: 0))
+  #expect(
+    !Splitter.inPlace(CGRect(x: 963, y: 30, width: 960, height: 989), on: .right, width: 960, screen: screen, edge: 0))
+  #expect(Splitter.inPlace(standing, on: .right, width: 958, screen: screen, edge: 0))
+  #expect(!Splitter.inPlace(standing, on: .right, width: 957, screen: screen, edge: 0))
   #expect(!Splitter.inPlace(standing, on: .right, width: 960, screen: screen, edge: 8))
   #expect(!Splitter.inPlace(standing, on: .left, width: 960, screen: screen, edge: 0))
   #expect(!Splitter.inPlace(standing, on: .maximize, width: 960, screen: screen, edge: 0))

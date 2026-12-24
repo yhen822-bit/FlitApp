@@ -138,18 +138,20 @@ enum SplitOutcome: Equatable {
     return available - partnerMinimum
   }
 
-  /// Whether a window already takes one side of a screen exactly as a step would have placed
-  /// it: at its edge, the full height of the usable area and as wide as the share. The step
-  /// leaves it where it is; one moved or resized by hand is placed again.
+  /// Whether a window already takes one side of a screen as a step would have placed it: at its
+  /// edge, the full height of the usable area and as wide as the share, each within two points.
+  /// The step leaves it where it is; one moved or resized by hand is placed again. A window of
+  /// an application that keeps it on a grid of its own stands as near as it can, and is had as
+  /// placed: asked again for the share it would be moved by a point or two, and the step spent.
   static func inPlace(
     _ frame: CGRect, on side: WindowCommand, width: CGFloat, screen: ScreenArea, edge: CGFloat
   ) -> Bool {
     let region = screen.visible.insetBy(dx: edge, dy: edge)
     guard
-      side.isSide, width > 0, frame.width == width, abs(frame.height - region.height) <= 2,
+      side.isSide, width > 0, abs(frame.width - width) <= 2, abs(frame.height - region.height) <= 2,
       let anchor = screen.anchored(side, size: CGSize(width: width, height: frame.height), edge: edge)
     else { return false }
-    return frame.origin == anchor.origin
+    return abs(frame.minX - anchor.minX) <= 2 && abs(frame.minY - anchor.minY) <= 2
   }
 
   /// Whether the step of a side cycle is the layout already there, so that it moves nothing:
@@ -160,7 +162,7 @@ enum SplitOutcome: Equatable {
     other: CGRect?, available: CGFloat, link: Bool
   ) -> Bool {
     guard inPlace(frame, on: side, width: width, screen: screen, edge: edge) else { return false }
-    return !link || other?.width == available - width
+    return !link || other.map { abs($0.width - (available - width)) <= 2 } == true
   }
 
   /// Exchanges the sides of a pair. Each window keeps its width.

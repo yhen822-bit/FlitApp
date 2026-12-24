@@ -121,17 +121,27 @@ extension WindowTarget {
 extension WindowTarget: SplitPane {
   var current: CGRect? { frame() }
 
+  /// Whether the window is had where a frame has it on a side: as near as the grid its
+  /// application keeps it on allows.
+  private func atGrid(_ rect: CGRect) -> (CGRect) -> Bool { { $0.isNear(rect, by: Asking.onGrid) } }
+
   func place(_ side: WindowCommand, width: CGFloat, screen: ScreenArea, options: WindowOptions) -> CGRect? {
     let before = frame()
     let region = screen.visible.insetBy(dx: options.edge, dy: options.edge)
-    // The width is asked for first; a window that keeps another width is anchored again by it.
+    // The width and height asked for, within two points: a frame as wide or wider is not
+    // evidence that the window has taken what was written, as long as it has not changed.
+    func took(_ frame: CGRect) -> Bool {
+      abs(frame.width - width) <= 2 && abs(frame.height - region.height) <= 2
+    }
+    // The width is asked for first; a window that keeps another width, wider or narrower as its
+    // application insists, is anchored again by the one it keeps. Each reading waits for the
+    // window to take what was written: an application may resize its window on a later turn of
+    // its own, or keep its frame near where it was asked, not at.
     guard side.isSide, width > 0,
       let asked = screen.anchored(side, size: CGSize(width: width, height: region.height), edge: options.edge),
-      write(asked, resize: true), let actual = frame(),
-      abs(actual.height - region.height) <= 2, actual.width >= width - 2,
+      let actual = Asking.asking(self, asked, resize: true, until: took), abs(actual.height - region.height) <= 2,
       let anchor = screen.anchored(side, size: actual.size, edge: options.edge),
-      actual.origin == anchor.origin || write(anchor, resize: false),
-      let settled = frame(), settled.origin == anchor.origin
+      let settled = Asking.asking(self, anchor, resize: false, until: atGrid(anchor)), atGrid(anchor)(settled)
     else {
       if let before { _ = write(before, resize: true) }
       return nil
@@ -139,7 +149,9 @@ extension WindowTarget: SplitPane {
     return settled
   }
 
-  func putBack(_ rect: CGRect) -> Bool { write(rect, resize: true) && frame()?.isNear(rect) == true }
+  func putBack(_ rect: CGRect) -> Bool {
+    Asking.asking(self, rect, resize: true, until: atGrid(rect)).map(atGrid(rect)) == true
+  }
 
   /// One step of a side cycle for a window with a partner on the other side of its screen:
   /// the two share the width, each keeping the width its application insists on. Linked, the
@@ -190,7 +202,12 @@ extension WindowTarget: SplitPane {
       case .crowded:
         return Strings.splitCrowded
       case .failed:
-        return Strings.unsupported
+        // Both are back where they were. The window takes the step on its own, as it would with
+        // none on the other side: a step the other window could not follow ends the pair.
+        guard let now = frame(), now.isNear(before) else { return Strings.unsupported }
+        let alone = await applyCycle(start, before: before, animate: false, unfocused: unfocused)
+        if alone == nil { Self.sides.remove(other.element) }
+        return alone
       case .applied(let driving, let shared):
         cycle.actual = driving
         Self.cycle = cycle

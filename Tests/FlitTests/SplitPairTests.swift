@@ -3,17 +3,19 @@ import Testing
 
 @testable import Flit
 
-/// A window on a screen that keeps a minimum width, as an application's does.
+/// A window on a screen that keeps a minimum width, as an application's does, or a maximum.
 @AXWorker final class SplitPaneFake: SplitPane {
   var frame: CGRect?
   let minimum: CGFloat?
+  let maximum: CGFloat?
   var refuses = false
   var refusesBack = false
   var moves: [CGRect] = []
 
-  init(_ frame: CGRect, minimum: CGFloat? = nil) {
+  init(_ frame: CGRect, minimum: CGFloat? = nil, maximum: CGFloat? = nil) {
     self.frame = frame
     self.minimum = minimum
+    self.maximum = maximum
   }
 
   var current: CGRect? { frame }
@@ -21,7 +23,7 @@ import Testing
   func place(_ side: WindowCommand, width: CGFloat, screen: ScreenArea, options: WindowOptions) -> CGRect? {
     if refuses { return nil }
     let region = screen.visible.insetBy(dx: options.edge, dy: options.edge)
-    let kept = max(width, minimum ?? 0)
+    let kept = min(max(width, minimum ?? 0), maximum ?? .greatestFiniteMagnitude)
     guard let target = screen.anchored(
       side, size: CGSize(width: kept, height: region.height), edge: options.edge)
     else { return nil }
@@ -418,4 +420,49 @@ import Testing
   #expect(abs(carried.width - 1440 * 1280 / 1920) <= 1 && abs(carried.height - 800 * 1280 / 1920) <= 1)
   #expect(screen.carrying(big, from: tall, kept: CGSize(width: 700, height: 500)).map { screen.visible.contains($0) } == true)
   #expect(screen.carrying(big, from: tall, kept: CGSize(width: 1300, height: 500)) == nil)
+}
+
+@Test @AXWorker func aStepFindsItsLayoutWhereAGridKeepsTheWindow() {
+  // A window its application keeps on a grid stands a point or two off the share at its edge:
+  // that is the layout, and the step is not spent on moving it by that much. Three points off,
+  // as by hand, it is placed again.
+  let screen = wideScreen()
+  let half = CGRect(x: 0, y: 30, width: 960, height: 989)
+  func step(_ frame: CGRect, _ other: CGRect?) -> Bool {
+    Splitter.stepInPlace(
+      frame, side: .right, width: 960, screen: screen, edge: 0, other: other, available: 1920, link: true)
+  }
+  #expect(step(CGRect(x: 961, y: 30, width: 959, height: 987), half))
+  #expect(step(CGRect(x: 960, y: 30, width: 960, height: 989), CGRect(x: 0, y: 30, width: 961, height: 989)))
+  #expect(!step(CGRect(x: 963, y: 30, width: 957, height: 989), half))
+  #expect(!step(CGRect(x: 960, y: 30, width: 960, height: 989), CGRect(x: 0, y: 30, width: 956, height: 989)))
+}
+
+@Test @AXWorker func aStepLeavesAPartnerOnAGridWhereItStands() {
+  // The right window takes its half; the left, a point off the rest on its grid, is not moved.
+  let screen = wideScreen()
+  let left = SplitPaneFake(CGRect(x: 0, y: 30, width: 961, height: 989))
+  let right = SplitPaneFake(CGRect(x: 520, y: 268, width: 760, height: 512))
+  let outcome = Splitter.step(
+    side: .right, asked: 960, available: 1920, driving: right, partner: left, partnerMinimum: nil,
+    screen: screen, options: .init(), link: true)
+  #expect(outcome == .applied(driving: CGRect(x: 960, y: 30, width: 960, height: 989), partner: nil))
+  #expect(left.moves.isEmpty)
+}
+
+@Test @AXWorker func aPartnerThatCannotGrowToItsShareKeepsWhatItCan() {
+  // The left asks for a third; the right cannot be wider than a thousand: it stands at its edge
+  // with that, and the step is had, the left where it asked to be.
+  let screen = wideScreen()
+  let left = SplitPaneFake(CGRect(x: 0, y: 30, width: 960, height: 989))
+  let right = SplitPaneFake(CGRect(x: 960, y: 30, width: 960, height: 989), maximum: 1000)
+  let outcome = Splitter.step(
+    side: .left, asked: 640, available: 1920, driving: left, partner: right, partnerMinimum: nil,
+    screen: screen, options: .init(), link: true)
+  #expect(
+    outcome
+      == .applied(
+        driving: CGRect(x: 0, y: 30, width: 640, height: 989),
+        partner: CGRect(x: 920, y: 30, width: 1000, height: 989)))
+  #expect(left.frame == CGRect(x: 0, y: 30, width: 640, height: 989))
 }

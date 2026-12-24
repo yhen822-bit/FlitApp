@@ -282,8 +282,10 @@ struct WindowCycle<Key: Equatable> {
 }
 
 extension CGRect {
-  func isNear(_ other: CGRect) -> Bool {
-    abs(width - other.width) <= 2 && abs(height - other.height) <= 2
-      && abs(minX - other.minX) <= 2 && abs(minY - other.minY) <= 2
+  /// Whether this frame lies where `other` has it, each edge within `tolerance` of it: an
+  /// application may keep its window on a grid of its own, near where it was asked, not at.
+  func isNear(_ other: CGRect, by tolerance: CGFloat = 2) -> Bool {
+    abs(width - other.width) <= tolerance && abs(height - other.height) <= tolerance
+      && abs(minX - other.minX) <= tolerance && abs(minY - other.minY) <= tolerance
   }
 }

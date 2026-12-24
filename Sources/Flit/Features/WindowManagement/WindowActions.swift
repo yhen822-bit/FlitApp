@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 
 extension WindowTarget {
@@ -55,14 +56,22 @@ extension WindowTarget {
   ) -> (frame: CGRect?, tooLarge: Bool) {
     guard asked.width < now.width - 2 || asked.height < now.height - 2 else { return (asked, false) }
     var size = asked.size
-    guard mayWrite, let dimensions = AXValueCreate(.cgSize, &size),
-      AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, dimensions) == .success,
-      let kept = frame()?.size
+    guard mayWrite, let dimensions = AXValueCreate(.cgSize, &size), let from = frame(),
+      AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, dimensions) == .success
     else {
       _ = write(now, resize: true)
       return (nil, false)
     }
-    if abs(kept.width - asked.width) <= 2, abs(kept.height - asked.height) <= 2 { return (asked, false) }
+    // Read once the window has had time to take the size, or to show that it keeps another.
+    func took(_ frame: CGRect) -> Bool {
+      abs(frame.width - asked.width) <= 2 && abs(frame.height - asked.height) <= 2
+    }
+    guard let read = Asking.resting(self, from: from, until: took) else {
+      _ = write(now, resize: true)
+      return (nil, false)
+    }
+    if took(read) { return (asked, false) }
+    let kept = read.size
     guard let frame = screen.carrying(before, from: area, edge: edge, kept: kept) else {
       _ = write(now, resize: true)
       return (nil, true)
@@ -264,16 +273,16 @@ extension WindowTarget {
     if options.animate && command != .next && command != .previous {
       await animate(from: original, to: target, resize: resize)
     }
-    func matchesTarget() -> Bool { frame()?.isNear(target) == true }
-    let written = write(target, resize: resize)
-    var applied = written && matchesTarget()
-    if !applied && ScreenArea.best(screens, for: target) != index {
-      // AppKit may clamp the initial size to the source display until the move settles.
-      try? await Task.sleep(for: .milliseconds(80))
-      guard stillFocused() else { return Strings.missingWindow }
-      applied = matchesTarget() || (write(target, resize: resize) && matchesTarget())
-    }
-    guard applied else {
+    // AppKit may clamp the initial size to the source display until the move to another one
+    // settles. An application may take the frame on a later turn of its own, each write composed
+    // with the frame from before any of them. The window is asked again while its frame keeps
+    // changing short of the target, and read each time once it has come to rest.
+    let elsewhere = ScreenArea.best(screens, for: target) != index
+    let rest = Asking.asking(
+      self, target, resize: resize, until: { $0.isNear(target) },
+      pause: elsewhere ? .milliseconds(80) : .zero, again: { unfocused || stillFocused() })
+    guard let rest, rest.isNear(target) else {
+      if !unfocused, !stillFocused() { return Strings.missingWindow }
       _ = write(original, resize: resize)
       return Strings.unsupported
     }
@@ -340,13 +349,12 @@ extension WindowTarget {
   }
 
   /// Puts a pair back where each was before Flit laid it out; on a screen that is gone since,
-  /// where that one's successor has each frame by the same shares, both or neither.
+  /// where that one's successor has each frame by the same shares, both or not at all. Elsewhere
+  /// the two go back together, and where the other will not, the window asked goes back on its
+  /// own and the pair is at an end.
   private func applyPairRestore(with other: WindowTarget, screens: [ScreenArea]) -> String? {
     guard let mine = Self.undo.frames[element] else { return Strings.noUndo }
     let theirs = Self.undo.frames[other.element]
-    if theirs != nil, !(other.writable(kAXPositionAttribute) && other.writable(kAXSizeAttribute)) {
-      return Strings.unsupported
-    }
     func back(_ pane: WindowTarget, _ frame: CGRect) -> CGRect? {
       let now = ScreenArea.best(screens, for: pane.frame() ?? frame) ?? 0
       return ScreenArea.restored(frame, from: Self.undo.screens[pane.element] ?? screens[now], among: screens)
@@ -357,9 +365,14 @@ extension WindowTarget {
       guard let carried = back(other, frame) else { return Strings.restoreNoScreen }
       theirsTo = carried
     }
-    guard writable(kAXPositionAttribute), writable(kAXSizeAttribute),
-      Splitter.putBack(self, to: mine, other, to: theirsTo)
-    else { return Strings.unsupported }
+    // The screen the other stood on is gone since, and its frame is had elsewhere.
+    let elsewhere = theirsTo != theirs
+    let movable = writable(kAXPositionAttribute) && writable(kAXSizeAttribute)
+    if !movable || !Splitter.putBack(self, to: mine, other, to: theirsTo) {
+      // The two do not go back together: the window asked goes back on its own, and the pair
+      // is at an end. One that does not go back either is refused.
+      guard !elsewhere, movable, putBack(mine) else { return Strings.unsupported }
+    }
     Self.undo.remove(element)
     Self.undo.remove(other.element)
     Self.sides.remove(element)
@@ -442,18 +455,25 @@ extension WindowTarget {
     // Avoid moving a window when a narrower request resolves to its current width.
     // AppKit can limit growth to the free space below or to the right of the current origin.
     var size = target.size
-    guard mayWrite, let dimensions = AXValueCreate(.cgSize, &size),
-      AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, dimensions) == .success,
-      var resized = frame()
+    guard mayWrite, let dimensions = AXValueCreate(.cgSize, &size), let from = frame(),
+      AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, dimensions) == .success
     else { return nil }
+    // The size asked for, exactly: a frame that is as wide or wider already is not evidence
+    // that the window has taken what was written, as one that resizes on a later turn shows.
+    func sized(_ frame: CGRect) -> Bool {
+      abs(frame.width - target.width) <= 2 && abs(frame.height - target.height) <= 2
+    }
+    // Read once the window has had time to take the size, or to show that it keeps another.
+    guard var resized = Asking.resting(self, from: from, until: sized) else { return nil }
     if resized.width < target.width || abs(resized.height - target.height) > 2 {
-      guard write(target, resize: true), let adjusted = frame() else { return nil }
+      guard let adjusted = Asking.asking(self, target, resize: true, until: sized) else { return nil }
       resized = adjusted
     }
-    guard let anchored = cycle.screen.anchored(cycle.command, size: resized.size, edge: cycle.edge),
-      abs(anchored.height - target.height) <= 2,
-      resized.origin == anchored.origin || write(anchored, resize: false),
-      let actual = frame(), actual.isNear(anchored)
+    let anchored = cycle.screen.anchored(cycle.command, size: resized.size, edge: cycle.edge)
+    guard let anchored, abs(anchored.height - target.height) <= 2 else { return nil }
+    // Placed by the size it keeps; read once it has come to rest there.
+    guard let actual = Asking.asking(self, anchored, resize: false, until: { $0.isNear(anchored) }),
+      actual.isNear(anchored)
     else { return nil }
     return actual
   }
@@ -558,10 +578,18 @@ final class WindowActions {
       }
       if let problem = await window.apply(command, screens: screens, options: options(), exact: exact)
       {
+        // Which command was refused and what was said: nothing of the window, not its title.
+        Self.logger.info(
+          "window command \(command.id, privacy: .public) refused: \(problem, privacy: .public)")
         notify(problem)
       } else { success() }
     }
   }
+
+  /// Says in the log of the system when a window command is refused, that a report of one can
+  /// be told from the run it came from.
+  private static let logger = Logger(
+    subsystem: Bundle.main.bundleIdentifier ?? "Flit", category: "Windows")
 
   /// Watches for a display gone or moved. Of the windows Flit moved, those out of every screen
   /// after it are offered a way back in a notice; nothing moves until the user asks for it.

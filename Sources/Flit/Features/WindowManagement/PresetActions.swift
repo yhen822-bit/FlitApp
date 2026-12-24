@@ -5,11 +5,15 @@ extension WindowTarget: LayoutPane {
   /// at the left and top of the frame; it stands anywhere else and this is not done. Where it
   /// is and how it goes back are those of a split, `current` and `putBack`.
   func layOut(_ frame: CGRect) -> Bool {
-    guard writable(kAXPositionAttribute), writable(kAXSizeAttribute), write(frame, resize: true),
-      let actual = self.frame()
+    func stands(_ actual: CGRect) -> Bool {
+      abs(actual.minX - frame.minX) <= 2 && abs(actual.minY - frame.minY) <= 2
+        && abs(actual.height - frame.height) <= 2 && actual.width >= frame.width - 2
+    }
+    // Read once the window has had time to take the frame, as a window is after a command.
+    guard writable(kAXPositionAttribute), writable(kAXSizeAttribute),
+      let actual = Asking.asking(self, frame, resize: true, until: stands)
     else { return false }
-    return abs(actual.minX - frame.minX) <= 2 && abs(actual.minY - frame.minY) <= 2
-      && abs(actual.height - frame.height) <= 2 && actual.width >= frame.width - 2
+    return stands(actual)
   }
 }
 
