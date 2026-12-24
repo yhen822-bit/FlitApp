@@ -1356,3 +1356,20 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
   - 多显示器仍只有模拟证据，真实应用只验证了「文本编辑」与临时配置的 Chrome，与窗口候选的记录相同。
 - 现场已恢复：驱动的会话与它启动的临时进程（夹具、带合成文稿的「文本编辑」、临时配置的 Chrome）全部结束，镜像已卸载，临时目录已删除。用户自己的「文本编辑」与 Chrome（都启动于 12 月 20 日）和安装版 Flit（13:25 启动）在运行前后都在，启动时间未变。本轮驱动在偏好文件夹留下的 39 个空测试套件文件已按时间与大小确定并删除，其余 12,603 个是此前各处运行留下的，没有动。没有改动系统的权限、真实的 Chrome 配置文件与已安装的 Flit。下载的两个镜像与取出的应用在被忽略的 `build/joint/older/` 下，记录库与三态驱动在 `$TMPDIR/flit-tracer-joint/`，都不进仓库。
 - 提交：`902b809`（单独移植 be1407b）、`7c1d75c`（发行说明、README 摘要与 SPEC 标题），以及记有本节的提交（只改文档）。作者为 noreply；只在本地分支 `candidate/joint-071-window-bookmarks`，没有安装、合入、推送或发布。按任务要求回执的提交要等于 HEAD，发布构建、镜像与回执在记有本节的提交之上重新生成，结果写在随候选的汇报里，不写回本节。
+
+## 2026-12-24 · 0.7.1（58）联合候选：在记有上一节的提交上重新生成发布构建，并行全量的一处崩溃
+
+- 背景：上一节记在 `d42f6b5`。按任务要求回执的提交要等于 HEAD，所以在它之上重新执行发布流程。这一节记下那一步看到的失败、原因与复测；发布构建、镜像与回执再在记有本节的提交之上生成，哈希写在随候选的汇报里，不写回本节。
+- 第一次 `scripts/check.sh`（HEAD 为 `d42f6b5`）退出 1：swift build 退出 0，随后的并行 `swift test` 在开跑约 7.5 秒、完成 320 项后，测试辅助进程 `swiftpm-testing-helper` 整体退出：`*** Terminating app due to uncaught exception 'NSInternalInconsistencyException', reason: 'already on an AppKit thread'`。栈顶是 `ViewBridge` 的 `deferNSXPCInvocationOntoMainThread`，其下是 `-[NSRemoteView connection:handleInvocation:isReply:]` 与 `NSXPCConnection` 的事件处理。没有任何一项测试报失败。
+  - 复测：同一提交上再跑 `scripts/check.sh` 退出 0，520 项、7 个套件通过（33.8 秒）。之后单独跑并行全量三次，两次通过（34.5 秒、34.4 秒），一次以同样的方式崩溃（开跑约 6 秒、完成 318 项后，栈相同）。合计这个提交上并行全量 5 次、崩 2 次；此前在 `7c1d75c` 上并行 2 次都通过，两个提交之间只差 `PROGRESS.md`。`--no-parallel` 在这个提交上一次通过（520 项，140.4 秒），今天 `7c1d75c` 上两次（调试与发行配置）也通过。
+  - 两次崩溃前最后完成的测试并不相同，崩溃发生在并行进行到一半时，顺序执行没有出现。产品里会在进程内建系统远程视图的只有 `NSOpenPanel` 与 `NSSavePanel`（设置、截图、快捷链接、应用、剪贴板里的按钮动作），测试不点这些按钮；究竟是哪一个远程视图的调用撞上了主线程，没有定位到。两边新增的测试都不建窗口，推测是既有的竞态，并行的排布变了才显出来；窗口候选与书签修复各自单独是否也会崩，没有试。
+  - 影响：`scripts/check.sh` 在并行全量这一步有两次于五次的机会失败，重跑即过。没有为此改测试，也没有改 `check.sh`。发布前若要稳，可以让 `check.sh` 以 `--no-parallel` 跑全量，或找出建远程视图的测试排开，另议。
+  - 日志在被忽略的 `build/joint/B0-aborted/B-10-check.sh.log` 与 `build/joint/C-parallel-3.log`。
+- `d42f6b5` 上的发布流程（第二次）：
+  - `scripts/check.sh` 退出 0：全量 520 项、7 个套件；用固定发布证书构建 `build/Flit.app`，回执的提交等于 HEAD；完整冒烟 13 PASS。
+  - `--smoke-test --system-only --check-bookmarks --check-history` 退出 0，18 PASS；`scripts/check-signing.sh` 带公开发布的 0.7.0 与 0.6.2 镜像 38 通过、0 失败；`bash scripts/check-update.sh` 退出 0，16 PASS；`scripts/build-dmg.sh` 退出 0，镜像里的应用取出后通过签名校验、可执行文件与构建的哈希相同，冒烟 13 PASS。
+  - 哈希：可执行文件 SHA-256 `c5999e8917ba974e0728b3866096e6d17202d23647588dcea8b62f8b35d0ac60`；镜像 `7e48987c3bdd51ea01f9b623429a44096343c21c365f27ecff5f1944d66f737f`；回执的 cdhash `f5f6667ab1bbbd576681d02b63af722355b3583e`，与 `7c1d75c` 那次构建相同，两次构建的代码一致。可执行文件的 SHA-256 与上一节的不同（上一节为 `ffc4b823…2313`），因为签名带着签署时间（`Signed Time=Dec 24, 2026 at 18:29:48`）。
+  - 作废的一次尝试：第一次重跑时我自己的包装脚本把日志写到了别的目录，`check.sh` 没有被执行，随后的 `scripts/build-dmg.sh` 因为回执写的是 `7c1d75c` 而 HEAD 是 `d42f6b5` 拒绝打包（`built from 7c1d75c…, HEAD is d42f6b5…. Rebuild.`，退出 1）。这是回执闸口的一次真实反例，不是产品问题。
+- `d42f6b5` 的构建上的热键回归：`scripts/check-hotkey-path.sh build/Flit.app --chrome "/Applications/Google Chrome.app"` 退出 0，151/151，十二个配置的步数与上一节相同。开跑前核对了回执的提交等于 HEAD（`d42f6b5`）、cdhash 与包一致，键盘和指针已空闲 1134 秒。驱动启动的「文本编辑」、临时配置的 Chrome 与会话在结束后都不在，用户自己的三个进程启动时间未变。
+- 系统权限日志（被动，只读）：见上一节，覆盖的时间窗相同。
+- 提交：记有本节的提交（只改文档），在 `d42f6b5` 之上。作者为 noreply；只在本地分支 `candidate/joint-071-window-bookmarks`，没有安装、合入、推送或发布。
