@@ -19,6 +19,13 @@ private func target(_ x: CGFloat, _ y: CGFloat, _ screens: [ScreenArea] = [wide]
   Snapping.target(at: CGPoint(x: x, y: y), screens: screens)
 }
 
+/// The windows the process has, by object. A test that must order no window keeps them from
+/// before it starts and compares them with what the process has at its end: a parallel run has
+/// the windows of other tests up all the while, and whether any is visible says nothing.
+@MainActor private func windowsOfTheProcess() -> Set<ObjectIdentifier> {
+  Set(NSApp.windows.map(ObjectIdentifier.init))
+}
+
 @Test func eachEdgeOfAScreenHasItsZoneAndItsMiddleNone() {
   // Left and right edges: half of the screen. The top: all of it. The corners: a quarter.
   #expect(target(5, 500) == SnapTarget(command: .left, screen: wide))
@@ -218,9 +225,11 @@ private func sample(_ frame: CGRect, _ x: CGFloat, _ y: CGFloat) -> DragProof.Sa
 
 @Test @MainActor func thePreviewIsAPictureThatSizesItselfAndShowsNoWindow() {
   _ = NSApplication.shared
+  let before = windowsOfTheProcess()
   let host = NSHostingView(rootView: SnapPreviewShape(text: Strings.snapRelease(WindowCommand.left.title)))
   #expect(host.fittingSize == CGSize(width: 10, height: 10))
-  #expect(host.window == nil && NSApp.windows.allSatisfy { !$0.isVisible })
+  // The view is in no window, and none was ordered: the process has the windows it had.
+  #expect(host.window == nil && windowsOfTheProcess() == before)
   // What it says is the command the window would take, and the switch has a name and a hint.
   #expect(Strings.snapRelease(WindowCommand.topLeft.title) == "松开鼠标：左上四分之一")
   #expect(!Strings.snapDragging.isEmpty && Strings.snapDraggingHint.contains("默认关闭"))

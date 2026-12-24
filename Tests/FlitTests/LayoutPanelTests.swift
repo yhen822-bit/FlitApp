@@ -12,6 +12,13 @@ private let side = ScreenArea(
   displayID: 2, frame: CGRect(x: 1920, y: 0, width: 1280, height: 800),
   visible: CGRect(x: 1920, y: 23, width: 1280, height: 777))
 
+/// The windows the process has, by object. A test that must order no window keeps them from
+/// before it starts and compares them with what the process has at its end: a parallel run has
+/// the windows of other tests up all the while, and whether any is visible says nothing.
+@MainActor private func windowsOfTheProcess() -> Set<ObjectIdentifier> {
+  Set(NSApp.windows.map(ObjectIdentifier.init))
+}
+
 private func candidate(_ key: String, _ application: String, frame: CGRect, id: CGWindowID) -> LayoutCandidate<String> {
   LayoutCandidate(key: key, windowID: id, pid: 1, application: application, title: "", frame: frame)
 }
@@ -328,6 +335,7 @@ private func facts(_ frame: CGRect, title: String = "", standard: Bool = true, m
 
 @Test @MainActor func thePanelDrawsOffScreenForInventedWindows() {
   _ = NSApplication.shared
+  let before = windowsOfTheProcess()
   let samples = LayoutPanelRenderer.samples
   #expect(samples.map(\.name) == ["opening", "chosen", "mirror", "paired", "alone", "saving", "presets", "places", "none"])
   #expect(samples[0].model.listing && samples[0].model.choice.candidates.isEmpty)
@@ -345,7 +353,8 @@ private func facts(_ frame: CGRect, title: String = "", standard: Bool = true, m
     #expect(host.fittingSize.height > 300 && host.fittingSize.height < 900)
     #expect(host.window == nil)
   }
-  #expect(NSApp.windows.allSatisfy { !$0.isVisible })
+  // Nothing was ordered: the process has the windows it had, and no more.
+  #expect(windowsOfTheProcess() == before)
 }
 
 @Test @AXWorker func aPanelShareYieldsToTheMinimumOfTheChosenWindow() {
@@ -376,6 +385,7 @@ private func facts(_ frame: CGRect, title: String = "", standard: Bool = true, m
 
 @Test @MainActor func thePanelIsAsTallWhileItReadsTheListAsWithAFullOne() {
   _ = NSApplication.shared
+  let before = windowsOfTheProcess()
   func height(_ model: LayoutPanelModel) -> CGFloat {
     LayoutPanelHost(rootView: LayoutPanelContent(model: model, press: { _ in }))
       .fittingSize.height
@@ -415,7 +425,8 @@ private func facts(_ frame: CGRect, title: String = "", standard: Bool = true, m
     LayoutPanelMetrics.listHeight
       == LayoutPanelMetrics.row * CGFloat(LayoutPanelMetrics.listRows)
       + LayoutPanelMetrics.listSpacing * CGFloat(LayoutPanelMetrics.listRows - 1))
-  #expect(NSApp.windows.allSatisfy { !$0.isVisible })
+  // Nothing was ordered: the process has the windows it had, and no more.
+  #expect(windowsOfTheProcess() == before)
 }
 
 @Test @MainActor func theHostAnswersOnlyTheKeysOfThePanel() {
@@ -580,10 +591,12 @@ private var offered: [PresetCandidate] {
 
 @Test @MainActor func theNewPagesAreOneSizeWithTheSplitAndShowNoWindow() {
   _ = NSApplication.shared
+  let before = windowsOfTheProcess()
   for sample in LayoutPanelRenderer.samples where ["saving", "presets", "places", "none"].contains(sample.name) {
     let host = LayoutPanelHost(rootView: LayoutPanelContent(model: sample.model, press: { _ in }))
     #expect(host.fittingSize == CGSize(width: 560, height: 560), Comment(rawValue: sample.name))
     #expect(host.window == nil)
   }
-  #expect(NSApp.windows.allSatisfy { !$0.isVisible })
+  // Nothing was ordered: the process has the windows it had, and no more.
+  #expect(windowsOfTheProcess() == before)
 }
