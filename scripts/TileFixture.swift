@@ -75,7 +75,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var lag: TimeInterval = 0
     private var pending: NSRect?
     private var pendingDisplay = false
-    private var waiting: DispatchWorkItem?
+    private var waiting = false
     var own = 0, dragged = 0, written = 0, moved = 0
 
     /// The frame the window takes for one it is asked for: no wider than it will be, and on
@@ -111,20 +111,20 @@ final class Fixture: NSObject, NSApplicationDelegate, NSWindowDelegate {
       next.origin.y = top - next.size.height
       pending = next
       pendingDisplay = flag
-      guard waiting == nil else { return }
-      let work = DispatchWorkItem { [weak self] in
-        MainActor.assumeIsolated {
-          guard let self else { return }
-          if let frame = self.pending { self.take(frame, self.pendingDisplay) }
-          self.pending = nil
-          self.waiting = nil
-        }
-      }
-      waiting = work
-      // A timer asked to be exact: the system otherwise lets one fire a little late.
-      RunLoop.main.add(Timer(timeInterval: lag, repeats: false) { _ in
-        MainActor.assumeIsolated { work.perform() }
+      guard !waiting else { return }
+      waiting = true
+      // A timer asked to be exact: the system otherwise lets one fire a little late. It fires
+      // on the run loop of the main thread, the one the window is had on.
+      RunLoop.main.add(Timer(timeInterval: lag, repeats: false) { [weak self] _ in
+        MainActor.assumeIsolated { self?.takePending() }
       }, forMode: .common)
+    }
+
+    /// Takes what was asked since the wait began, as one change.
+    private func takePending() {
+      if let frame = pending { take(frame, pendingDisplay) }
+      pending = nil
+      waiting = false
     }
     override func setFrameOrigin(_ point: NSPoint) {
       Fixture.received(&own, &dragged, &written)

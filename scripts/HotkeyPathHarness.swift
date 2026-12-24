@@ -295,7 +295,7 @@ final class Session {
     // The session runs the file of the bundle, and the code the bundle was read with.
     guard let hash = cdhash(app.appending(path: "Contents/MacOS/Flit").path) else {
       process.terminate()
-      try fail("the code signature of the bundle cannot be read")
+      throw Failure(description: "the code signature of the bundle cannot be read")
     }
     do { _ = try BundleProof.running(pid, app: app, cdhash: hash) } catch {
       process.terminate()
