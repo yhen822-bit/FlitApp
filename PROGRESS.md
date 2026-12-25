@@ -1373,3 +1373,11 @@ P2 默认跳过浏览器标签填充及跨 Space 移动调研。
 - `d42f6b5` 的构建上的热键回归：`scripts/check-hotkey-path.sh build/Flit.app --chrome "/Applications/Google Chrome.app"` 退出 0，151/151，十二个配置的步数与上一节相同。开跑前核对了回执的提交等于 HEAD（`d42f6b5`）、cdhash 与包一致，键盘和指针已空闲 1134 秒。驱动启动的「文本编辑」、临时配置的 Chrome 与会话在结束后都不在，用户自己的三个进程启动时间未变。
 - 系统权限日志（被动，只读）：见上一节，覆盖的时间窗相同。
 - 提交：记有本节的提交（只改文档），在 `d42f6b5` 之上。作者为 noreply；只在本地分支 `candidate/joint-071-window-bookmarks`，没有安装、合入、推送或发布。
+
+### 2026-12-25 启动器输入卡死复查（未复现，未改产品行为）
+
+- arm64，origin/main 7e09a3d，0.7.1。反馈版本与触发字符未知。新增 quicklinkLastCharacterSurvivesRefreshAndRecomposition，在隔离面板的字段编辑器五轮模拟普通前缀、索引通知、短码末键、退格、拼音组词和中文提交。复测用 swift test --filter quicklinkLastCharacterSurvivesRefreshAndRecomposition。
+- 本机证据 build/hang/REPORT.md、probe.patch、baseline 与 repeat 的 .log 和 .stack，均不入库。固定证书构建基线及临时测量版，--smoke-test --system-only --probe-input，透明面板直接赋值并调用 update。两独立进程各跑 500 与 20000 个合成应用，每组 20 轮 × 8 步，共 640 步。总耗时 P95/最慢（ms）第一轮进程 500 项短码 9.25/25.81、普通 6.98/9.69，20000 项短码 18.07/24.27、普通 53.09/56.33、刷新 150.60/160.11。两进程主线程 10 ms 心跳 P95/最慢 25.31/249.14、19.19/70.48，≥500 ms 均 0 次。sample 仅采隔离进程，主线程多在事件循环，没看到持续互等。大索引主线程重建、缓存未命中的应用图标同步读取仍有风险。未复现反馈，无修复前后对比。
+- 首次发现 HID 活动暂停前台；空闲后单次尝试在输入前因前台进程、面板和编辑器联合检查未通过而停止上报。真实冷启即输、热唤起、物理按键、真实中文候选和不同卷图标未验。不能据保护退出判断失焦。下一步需要复发版本、输入类型与可重复条件，继续在合成环境采样，不收集原文或链接。
+- 首次 swift build 因中途加入测量代码退出 1，重建退出 0。针对 quicklink、bookmarkOnDemand、largeTemplate 的 swift test 退出 0，37 项通过。移除临时测量代码后 swift build 退出 0。
+- 全量 swift test 退出 0，521 项、7 套件通过（34.839 秒）。scripts/build-app.sh 退出 0，固定发布签名验证通过，arm64。前台保护退出后未再跑交互冒烟。仅本地提交测试及记录。

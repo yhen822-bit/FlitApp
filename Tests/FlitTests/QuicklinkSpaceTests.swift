@@ -389,3 +389,34 @@ private struct LinkSearch {
   search.results.renaming = true
   #expect(!search.key(kVK_Space))
 }
+
+@Test @MainActor func quicklinkLastCharacterSurvivesRefreshAndRecomposition() async throws {
+  let search = try LinkSearch()
+  defer { search.launcher.hide() }
+  try search.showWithoutTakingFocus()
+  let catalog = search.launcher.state.catalog
+  catalog.apps = (0..<500).map { i in
+    IndexedApp(id: "org.example.zeta\(i)", name: "Zeta \(i)", version: "1",
+      url: Bundle.main.bundleURL, terms: ["zeta", "中文"])
+  }
+  for _ in 0..<5 {
+    search.replace("z")
+    catalog.changed?()
+    search.editor.insertText("q", replacementRange: search.editor.selectedRange())
+    catalog.changed?()
+    try await Task.sleep(for: .milliseconds(30))
+    try #require(search.results.rows.map(\.id) == ["link:Zeta Docs"])
+    #expect(search.results.parameterShortcut?.query == "zq")
+    #expect(search.results.mainSearch && search.editor.string == "zq")
+    search.editor.deleteBackward(nil)
+    try await search.waitForResults()
+    #expect(search.results.parameterShortcut == nil && search.results.rows.count >= 500)
+    search.editor.setMarkedText(
+      "zhong", selectedRange: NSRange(location: 5, length: 0),
+      replacementRange: NSRange(location: 0, length: 1))
+    try #require(search.editor.hasMarkedText())
+    search.editor.insertText("中文", replacementRange: search.editor.markedRange())
+    try await search.waitForResults()
+    #expect(search.editor.string == "中文" && search.results.rows.count >= 500)
+  }
+}
