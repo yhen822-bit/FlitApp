@@ -33,6 +33,7 @@ cleanup() {
   [[ -z $pid ]] || kill "$pid" 2>/dev/null || true
   if [[ -n $mount ]]; then
     hdiutil detach -quiet "$mount" >/dev/null 2>&1 || hdiutil detach -force -quiet "$mount" >/dev/null 2>&1 || true
+    rmdir "$mount" 2>/dev/null || true
   fi
   exit "$status"
 }

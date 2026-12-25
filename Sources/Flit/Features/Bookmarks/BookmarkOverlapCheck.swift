@@ -56,7 +56,11 @@ enum BookmarkOverlapCheck {
     let root = manager.temporaryDirectory.appending(
       path: "Flit.Test.SelfCheck." + UUID().uuidString, directoryHint: .isDirectory)
     report.folders.append(root)
-    defer { try? manager.removeItem(at: root) }
+    defer {
+      // A profile left refused cannot be taken out of: a folder of the check is opened first.
+      _ = chmod(root.appending(path: "Profile 1").path, 0o700)
+      try? manager.removeItem(at: root)
+    }
     var lines = ["scenario \(confirmation)"]
     var complete = true
     do {
