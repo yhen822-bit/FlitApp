@@ -303,3 +303,30 @@ enum AppIcons {
     return image
   }
 }
+
+/// File icon lookup can wait for metadata. Keep both the lookup and AppKit's
+/// image representation selection out of the launcher's layout pass.
+actor LauncherIcons {
+  static let shared = LauncherIcons()
+  private let cache = NSCache<NSString, CGImage>()
+  private let lookup: @Sendable (String) -> NSImage
+
+  init(lookup: @escaping @Sendable (String) -> NSImage = { NSWorkspace.shared.icon(forFile: $0) }) {
+    self.lookup = lookup
+    cache.countLimit = 256
+    cache.totalCostLimit = 16 * 1024 * 1024
+  }
+
+  func image(for path: String) -> CGImage? {
+    guard !Task.isCancelled else { return nil }
+    if let image = cache.object(forKey: path as NSString) { return image }
+    let icon = lookup(path)
+    guard !Task.isCancelled else { return nil }
+    var frame = CGRect(x: 0, y: 0, width: 68, height: 68)
+    guard let image = icon.cgImage(forProposedRect: &frame, context: nil, hints: nil) else {
+      return nil
+    }
+    cache.setObject(image, forKey: path as NSString, cost: image.bytesPerRow * image.height)
+    return image
+  }
+}

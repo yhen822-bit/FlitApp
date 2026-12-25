@@ -308,7 +308,7 @@ struct ResultsView: View {
     } else if let url = item.site {
       SiteIcon(url: url)
     } else if let path = item.iconPath {
-      Image(nsImage: AppIcons.icon(path)).resizable().frame(width: 34, height: 34)
+      LauncherAppIcon(path: path)
     } else if item.id.hasPrefix(BookmarkIndex.prefix), let icons = model.icons,
       let request = icons.request(for: item.id)
     {
@@ -487,5 +487,26 @@ final class LauncherCommands {
     self.visible = LauncherFeature.allCases.flatMap(visibleRows)
     defaults.set(overrides, forKey: Self.key)
     changed?()
+  }
+}
+
+private struct LauncherAppIcon: View {
+  let path: String
+  @State private var loaded: (path: String, image: CGImage)?
+
+  var body: some View {
+    Group {
+      if let loaded, loaded.path == path {
+        Image(decorative: loaded.image, scale: 2).resizable().scaledToFit()
+      } else {
+        Image(systemName: "app")
+      }
+    }
+    .frame(width: 34, height: 34)
+    .task(id: path) {
+      let image = await LauncherIcons.shared.image(for: path)
+      guard !Task.isCancelled else { return }
+      loaded = image.map { (path, $0) }
+    }
   }
 }
