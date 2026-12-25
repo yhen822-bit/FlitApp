@@ -41,7 +41,9 @@ private func fixtureIcon() -> NSImage {
   #expect(await icons.image(for: "first") === first)
 }
 
-@Test @MainActor func launcherIconSkipsCancelledQueueOnReopen() async throws {
+// Drive cancellation independently of unrelated UI tests occupying the main
+// actor. The separate responsiveness test issues its request on the main actor.
+@Test func launcherIconSkipsCancelledQueueOnReopen() async throws {
   let (started, signal) = AsyncStream<Void>.makeStream()
   let release = DispatchSemaphore(value: 0)
   let icons = LauncherIcons { path in

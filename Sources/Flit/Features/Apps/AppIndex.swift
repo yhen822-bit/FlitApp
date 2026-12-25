@@ -185,7 +185,7 @@ final class AppCatalog {
   private let systemOnly: Bool
   init(
     writes: PendingWrites = PendingWrites(),
-    systemOnly: Bool = CommandLine.arguments.contains("--smoke-test")
+    systemOnly: Bool = (CommandLine.arguments.contains("--smoke-test") || Preferences.inspectionID != nil)
       && CommandLine.arguments.contains("--system-only")
   ) {
     self.writes = writes
