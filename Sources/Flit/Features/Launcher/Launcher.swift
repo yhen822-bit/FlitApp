@@ -65,7 +65,8 @@ final class Launcher: NSObject, NSWindowDelegate, NSTextFieldDelegate {
   private let solidBackground = NSBox()
   private let magnifier = NSImageView()
   private lazy var list = NSHostingView(rootView: ResultsView(model: results))
-  private var anchor: CGRect = .zero
+  // Set by a toggle to the screen it opens on; an offscreen fixture names its own.
+  var anchor: CGRect = .zero
   private var layoutPreferences = LauncherPreferences()
   private var generation = 0
   private var previousQuery = ""

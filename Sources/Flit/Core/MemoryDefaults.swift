@@ -1,9 +1,9 @@
 import Foundation
 
-/// Preferences of one test, kept in memory: nothing is written to the user's Preferences
-/// folder, where a suite leaves a file behind that the preferences daemon may write back
-/// after the test removed it. For a test whose model lives in one process; a reading that
-/// has to survive a process, as after an update, still needs a real suite.
+/// Preferences of one test or of one check of the packaged app, kept in memory: nothing is
+/// written to the user's Preferences folder, where a suite leaves a file behind that the
+/// preferences daemon may write back after the test removed it. For a model that lives in one
+/// process; a reading that has to survive a process, as after an update, still needs a real suite.
 ///
 /// `UserDefaults` documents that a subclass overrides every accessor, since the typed ones
 /// need not call the general ones.

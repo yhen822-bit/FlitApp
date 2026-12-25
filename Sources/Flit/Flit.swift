@@ -6,6 +6,11 @@ import os
 enum Flit {
   static func main() {
     Installer.finishIfNeeded()
+    // An isolated self-check, refused unless an inspection session asks for it by name. It
+    // runs before the application, its state or any window is made, and exits.
+    if let request = SelfCheck.requested(CommandLine.arguments, inspection: Preferences.inspectionID) {
+      SelfCheck.launch(request)
+    }
     // Images of the split layout panel, drawn off screen in an isolated session, then exit:
     // before the application, its state or any window is made.
     if let index = CommandLine.arguments.firstIndex(of: "--render-split-panel"),
