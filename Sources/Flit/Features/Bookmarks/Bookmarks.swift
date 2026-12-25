@@ -302,14 +302,14 @@ final class Bookmarks {
     guard chosen.isFileURL, (chosen.host(percentEncoded: false) ?? "").isEmpty,
       chosen.chromePath == target.chromePath
     else { selectionError = .invalidPath; return }
-    await saveFolder(chosen, single: manual)
+    await saveFolder(chosen, single: manual, confirming: true)
   }
 
   func selectFolder(_ url: URL?) async {
     await saveFolder(url, single: url != nil)
   }
 
-  private func saveFolder(_ url: URL?, single: Bool) async {
+  private func saveFolder(_ url: URL?, single: Bool, confirming: Bool = false) async {
     selectionToken += 1
     let token = selectionToken
     selectionError = nil
@@ -355,6 +355,16 @@ final class Bookmarks {
     selection = single ? url : nil
     manual = single
     clear()
+    if confirming && running {
+      // A rescan may have started while the picker was open. Its cancelled run
+      // cannot publish this confirmation or clear the saved denial. Wait for
+      // it to drain, then join or start a forced read of the confirmed source.
+      let confirmed = revision
+      await withCheckedContinuation { waiting.append($0) }
+      guard enabled, revision == confirmed else { return }
+      await reread()
+      return
+    }
     await refresh(force: url != nil)
   }
 

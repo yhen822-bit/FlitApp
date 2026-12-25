@@ -823,3 +823,35 @@ private func pressTwice(_ m: Bookmarks, asked: OSAllocatedUnfairLock<Int>, in h:
   await cold.refresh(force: true)
   #expect(cold.index.entries.count == 9 && cold.issue == nil)
 }
+
+@Test @MainActor func bookmarkAuthorizationWaitsForOverlappingManualRefresh() async throws {
+  let h = try BookmarkSearch()
+  defer { h.clean() }
+  let folder = h.root.appending(path: "Profile 1", directoryHint: .isDirectory)
+  let gate = ReadingGate(folder: folder.chromePath)
+  let m = Bookmarks(defaults: h.defaults, root: h.root, probe: gate.probe)
+  defer { gate.open(); m.setEnabled(false) }
+  m.setEnabled(true)
+  try await h.waitForIndex { !m.running && m.index.entries.count == 6 }
+  await m.selectFolder(folder)
+  try #require(m.manual && m.index.entries.count == 1)
+  try #require(chmod(folder.path, 0) == 0)
+  defer { _ = chmod(folder.path, 0o700) }
+  await m.refresh(force: true)
+  try await h.waitForIndex { m.issue == .denied && !m.running }
+  await m.authorize { target in
+    // A rescan is still reading when the picker returns the confirmed folder.
+    gate.hold()
+    Task { await m.refresh(force: true) }
+    try? await h.waitForIndex { m.running && gate.held == 1 }
+    guard chmod(target.path, 0o700) == 0 else { Issue.record("Fixture permission"); return nil }
+    // Release the superseded scan exactly when confirmation invalidates it.
+    m.invalidated = { gate.open() }
+    return target
+  }
+  #expect(m.manual && m.index.entries.count == 1)
+  let cold = Bookmarks(defaults: h.defaults, root: h.root)
+  await cold.refresh()
+  #expect(cold.manual && cold.index.entries.count == 1)
+  cold.setEnabled(false)
+}
