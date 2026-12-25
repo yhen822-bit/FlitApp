@@ -39,6 +39,7 @@ enum SelfCheck {
   /// Exits, always. 0 when the check ran to its end, 1 when it stopped at a mismatch, 2 when
   /// the request was refused or the check stopped for what it saw, 3 when the desktop was not
   /// left to a check that shows a window.
+  @MainActor
   static func launch(_ request: Result<Name, Refusal>) -> Never {
     switch request {
     case .failure(let refusal):

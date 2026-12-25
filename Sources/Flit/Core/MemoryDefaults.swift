@@ -8,9 +8,9 @@ import Foundation
 /// `UserDefaults` documents that a subclass overrides every accessor, since the typed ones
 /// need not call the general ones.
 ///
-/// The one `@unchecked` of these tests: a property list value is `Any`, which is not
-/// `Sendable`. Every reading and writing of `values` is under `lock`, on any thread.
-final class MemoryDefaults: UserDefaults, @unchecked Sendable {
+/// A property list value is `Any`, which is not `Sendable`: every reading and writing of
+/// `values` is under `lock`, on any thread.
+final class MemoryDefaults: UserDefaults {
   private let lock = NSLock()
   private var values: [String: Any] = [:]
 
